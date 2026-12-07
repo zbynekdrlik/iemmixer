@@ -49,6 +49,12 @@ with a fixed reason
 - napi: iem-napi enabled and active, irqbalance not running; on the Dante
   interface of /etc/iemmixer/iem-dante.env threaded NAPI 1, each of its NAPI
   threads SCHED_FIFO 60 on core 0, each of its interrupts on core 0.
+- nic_standard: dstack's own read-only checker (#148; the pinned
+  /usr/local/lib/iemmixer/nic-standard-check.py with the pinned
+  nic-standard.json beside it, both provision's) run with `--profile
+  low_latency --all` exits 0: every wired NIC, up or down, at dstack's NIC
+  standard. Its output names interfaces, so only the keys of its FAIL rows
+  are named.
 - idle: /etc/tmpfiles.d/iemmixer-idle.conf keeps the CPUs out of C6, C8 and
   C10, and no CPU may enter them (a receiver read 490 us against 240 us, #72).
 - display: /etc/udev/rules.d/60-iemmixer-display.rules holds exactly the rule
@@ -120,6 +126,8 @@ KEEP_AWAKE = 'ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{class}=="0x03*", ATTR{p
 OLD_DISPLAY_CONF = "/etc/tmpfiles.d/iemmixer-display.conf"
 PCI_DEVICES = "/sys/bus/pci/devices"
 IDLE_CONF = "/etc/tmpfiles.d/iemmixer-idle.conf"
+NIC_STANDARD = "/usr/local/lib/iemmixer/nic-standard.json"
+NIC_CHECK = "/usr/local/lib/iemmixer/nic-standard-check.py"
 IDLE_STATES = (2, 3, 4)   # C6, C8, C10 on the N100
 WAKE_DEVICE = "/dev/cpu_dma_latency"
 WAKE_GRANT = f"z {WAKE_DEVICE} 0660 root iemmixer - -"
@@ -127,7 +135,7 @@ MDNS_TABLE = ("inet", "dstack_mdns_cap")
 MDNS_RATES = ("limit rate over 10/second", "limit rate over 50/second")
 IDLE_OFF = (*(f"w /sys/devices/system/cpu/cpu*/cpuidle/state{n}/disable - - - - 1" for n in IDLE_STATES), WAKE_GRANT)
 CHECKS = ("user", "units", "boot", "sudoers", "pepper", "no_test_pepper", "state", "journal", "realtime", "apt",
-          "sleep", "swap", "clock", "napi", "display", "idle", "mdns_cap")
+          "sleep", "swap", "clock", "napi", "nic_standard", "display", "idle", "mdns_cap")
 
 
 class Failed(Exception):
@@ -472,6 +480,28 @@ def check_napi(box: Box) -> None:
     for irq in irqs:
         if read(f"/proc/irq/{irq}/smp_affinity_list").strip() != CORE:
             raise Failed("an interrupt of the Dante interface is not on core 0 alone")
+
+
+def check_nic_standard(box: Box) -> None:
+    if not os.path.isfile(at(NIC_STANDARD)) or not os.path.isfile(at(NIC_CHECK)):
+        raise Failed("dstack's NIC standard or its checker is not installed (provision installs them)")
+    try:
+        r = subprocess.run([sys.executable, "-I", at(NIC_CHECK), "--standard", at(NIC_STANDARD),
+                            "--profile", "low_latency", "--all"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise Failed("dstack's checker did not answer within 120 s") from None
+    if r.returncode == 0:
+        return
+    if r.returncode != 1:
+        raise Failed(f"dstack's checker could not read the standard (exit {r.returncode})")
+    keys: list[str] = []
+    for line in r.stdout.splitlines():
+        words = line.split()
+        if len(words) >= 3 and words[0] == "FAIL" and words[2] not in keys:
+            keys.append(words[2])
+    fails = sum(1 for line in r.stdout.splitlines() if line.startswith("FAIL"))
+    raise Failed(f"dstack's checker found {fails} FAIL: {', '.join(keys) or '(no key)'}")
 
 
 def check_idle(box: Box) -> None:

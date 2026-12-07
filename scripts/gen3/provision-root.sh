@@ -4,7 +4,9 @@
 set -euo pipefail
 # The Gen 3 box's provisioning, run as root on the box (#72 phase D; rules in .claude/rules/gen3.md). provision.sh copies it with
 # sudo-lines.txt, iem-napi.service, napi-priority, iem-mdns-cap.service,
-# dante-mdns-cap.nft and the two values into the admin's ~/.cache/iem-gen3-provision and runs it there:
+# dante-mdns-cap.nft, nic-standard-apply, dstack's nic-standard.json and
+# nic-standard-check.py (fetched at the tag scripts/gen3/nic-standard.ref
+# pins) and the two values into the admin's ~/.cache/iem-gen3-provision and runs it there:
 #
 #   sudo -n bash .cache/iem-gen3-provision/provision-root.sh --admin <user>
 #        --ntp-file <file: the ops dantesync config's ntp_server>
@@ -78,6 +80,15 @@ set -euo pipefail
 #   clock     NTP off in timedatectl, systemd-timesyncd, chrony, ntp and
 #             time-sync-coordinator disabled and stopped, dantesync enabled
 #             and running: the box's one time owner, nothing beside it.
+#   nic-standard  dstack's NIC standard (#148): nic-standard-apply, the
+#             pinned nic-standard.json and dstack's read-only checker
+#             nic-standard-check.py in /usr/local/lib/iemmixer, then the apply
+#             with the low_latency profile on every wired NIC, up or down:
+#             each value that reads and differs from the standard is set and
+#             read back, nothing else (a NIC already at it is only read; an
+#             ethtool -G or -C on a running r8169 link restarts it). Changed
+#             when a file was written or a value set. iem-napi.service runs
+#             the same apply at every boot; verify_box.py runs the checker.
 #   napi      napi-priority at /usr/local/lib/iemmixer/napi-priority and
 #             iem-napi.service, enabled (at boot before dantesync and the
 #             stack); irqbalance masked (it would move the interrupt off its
@@ -145,6 +156,9 @@ AUTO_UPGRADES=/etc/apt/apt.conf.d/20auto-upgrades
 SWAPFILE=/swapfile
 NAPI_HELPER=/usr/local/lib/iemmixer/napi-priority
 NAPI_UNIT=/etc/systemd/system/iem-napi.service
+NIC_APPLY=/usr/local/lib/iemmixer/nic-standard-apply
+NIC_STANDARD=/usr/local/lib/iemmixer/nic-standard.json
+NIC_CHECK=/usr/local/lib/iemmixer/nic-standard-check.py
 MDNS_CAP=/etc/iemmixer/dante-mdns-cap.nft
 MDNS_UNIT=/etc/systemd/system/iem-mdns-cap.service
 MDNS_TABLE=(inet dstack_mdns_cap)
@@ -213,7 +227,8 @@ done < "$roster_file"
 [ "${#members[@]}" -gt 0 ] || usage "--roster-file holds no member id"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-for name in sudo-lines.txt iem-napi.service napi-priority iem-mdns-cap.service dante-mdns-cap.nft; do
+for name in sudo-lines.txt iem-napi.service napi-priority iem-mdns-cap.service dante-mdns-cap.nft \
+  nic-standard-apply nic-standard.json nic-standard-check.py; do
   [ -f "$here/$name" ] || die "$here/$name is missing: provision.sh copies it beside this script"
 done
 
@@ -835,6 +850,19 @@ env_iface() {
   printf '%s' "$value"
 }
 
+step_nic_standard() {
+  local out set_count
+  put_file 0755 root root "$NIC_APPLY" "$here/nic-standard-apply"
+  put_file 0644 root root "$NIC_STANDARD" "$here/nic-standard.json"
+  put_file 0644 root root "$NIC_CHECK" "$here/nic-standard-check.py"
+  out="$(IEM_NIC_SYS="$R/sys/class/net" "$R$NIC_APPLY" --standard "$R$NIC_STANDARD" --profile low_latency)" ||
+    die "nic-standard-apply failed (above): a NIC value of dstack's standard could not be set"
+  printf '%s\n' "$out"
+  set_count="$(sed -n 's/^nic-standard-apply: set \([0-9][0-9]*\) value(s) on .*/\1/p' <<< "$out")"
+  [ -n "$set_count" ] || die "nic-standard-apply did not say what it set"
+  [ "$set_count" = 0 ] || changed=1
+}
+
 napi_check() {
   IEM_NAPI_SYS="$R/sys" IEM_NAPI_PROC="$R/proc" "$R$NAPI_HELPER" --check "$1"
 }
@@ -1002,7 +1030,8 @@ step_idle() {
   done
 }
 
-for step in user folders state pepper phase-c journal realtime apt sleep swap clock napi display idle mdns_cap stack sudoers; do
+for step in user folders state pepper phase-c journal realtime apt sleep swap clock nic-standard napi display idle \
+  mdns_cap stack sudoers; do
   changed=0
   "step_${step//-/_}"
   if [ "$changed" = 1 ]; then

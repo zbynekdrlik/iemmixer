@@ -17,13 +17,22 @@ set -euo pipefail
 #   {member}), and with --band-roster the band roster's ids too, each once
 #   (the live gate mints a band member's token); no value is
 #   ever printed.
+# - dstack's NIC standard (#148): docs/nic-standard.json and
+#   tools/linux/nic-standard-check.py of zbynekdrlik/dstack at the tag
+#   scripts/gen3/nic-standard.ref pins (one line, vX.Y.Z), fetched with curl
+#   from $NIC_STANDARD_BASE/<tag>/ (default
+#   https://raw.githubusercontent.com/zbynekdrlik/dstack; a test seam) before
+#   anything is sent: the standard must be dstack-nic-standard/2 of version
+#   10 or later, the checker Python. dstack owns the values: a value we need
+#   changed is asked of dstack, never patched here.
 # - On the box: `id -un` (the admin user, the sudo rule's; never root) and
 #   `systemctl is-active iem-server iem-engine iem-dante`: a unit of the stack
 #   that is not inactive or failed refuses the run before anything is copied
 #   (provision never touches a running stack).
 # - One scp into ~/.cache/iem-gen3-provision (overwritten, never deleted):
 #   provision-root.sh, sudo-lines.txt, iem-napi.service, napi-priority,
-#   iem-mdns-cap.service, dante-mdns-cap.nft and the two values as files (ntp-server, roster-ids); then
+#   iem-mdns-cap.service, dante-mdns-cap.nft, nic-standard-apply, the fetched
+#   nic-standard.json and nic-standard-check.py and the two values as files (ntp-server, roster-ids); then
 #   `sudo -n bash .cache/iem-gen3-provision/provision-root.sh --admin <user>
 #   --ntp-file ... --roster-file ...`, the steps' lines on stdout. That call
 #   runs on the admin's own passwordless rule (phase D's test box; the rule
@@ -42,7 +51,9 @@ set -euo pipefail
 
 STAGE=.cache/iem-gen3-provision
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
-FILES=(provision-root.sh sudo-lines.txt iem-napi.service napi-priority iem-mdns-cap.service dante-mdns-cap.nft)
+FILES=(provision-root.sh sudo-lines.txt iem-napi.service napi-priority iem-mdns-cap.service dante-mdns-cap.nft
+  nic-standard-apply)
+NIC_STANDARD_BASE="${NIC_STANDARD_BASE:-https://raw.githubusercontent.com/zbynekdrlik/dstack}"
 
 die() {
   echo "provision.sh: $*" >&2
@@ -94,6 +105,7 @@ for name in "${FILES[@]}"; do
   [ -f "$here/$name" ] || die "$here/$name is missing"
 done
 [ -f "$verify" ] || die "$verify is missing"
+[ -f "$here/nic-standard.ref" ] || die "$here/nic-standard.ref is missing"
 [ -f "$roster" ] || die "$roster is missing"
 
 work="$(mktemp -d)"
@@ -137,6 +149,36 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
 PY
   die "the test roster or --band-roster: its [[people]] ids could not be read"
 
+# dstack's NIC standard and its checker at the pinned tag.
+tag="$(cat -- "$here/nic-standard.ref")"
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "nic-standard.ref is not one dstack tag (vX.Y.Z): nothing was sent"
+for path in docs/nic-standard.json tools/linux/nic-standard-check.py; do
+  curl -fsSL --max-time 30 -o "$work/${path##*/}" "$NIC_STANDARD_BASE/$tag/$path" ||
+    die "dstack's $path could not be fetched at $tag: nothing was sent"
+done
+why="$(python3 -I - "$work/nic-standard.json" "$work/nic-standard-check.py" << 'PY'
+import ast, json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        std = json.load(f)
+    ok = (isinstance(std, dict) and std.get("schema") == "dstack-nic-standard/2"
+          and isinstance(std.get("version"), int) and std["version"] >= 10)
+except ValueError:
+    ok = False
+if not ok:
+    print("nic-standard.json is not dstack's NIC standard (dstack-nic-standard/2, version 10 or later)")
+    sys.exit(0)
+try:
+    with open(sys.argv[2], encoding="utf-8") as f:
+        ast.parse(f.read())
+except (SyntaxError, ValueError):
+    print("nic-standard-check.py is not Python")
+    sys.exit(0)
+print("")
+PY
+)" || die "the fetched NIC standard could not be read (python3 above): nothing was sent"
+[ -z "$why" ] || die "dstack's $why at $tag: nothing was sent"
+
 # The admin user (never printed) and the stack's state.
 admin="$(on_box id -un)" || die "ssh to the box failed (id -un): nothing was sent"
 [[ "$admin" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "the box's ssh user is not a plain user name: nothing was sent"
@@ -160,7 +202,8 @@ sources=()
 for name in "${FILES[@]}"; do
   sources+=("$here/$name")
 done
-scp -q "${SSH_OPTS[@]}" "${sources[@]}" "$work/ntp-server" "$work/roster-ids" "$host:$STAGE/"
+scp -q "${SSH_OPTS[@]}" "${sources[@]}" "$work/nic-standard.json" "$work/nic-standard-check.py" \
+  "$work/ntp-server" "$work/roster-ids" "$host:$STAGE/"
 echo "provision.sh: copied to the box's ~/$STAGE"
 
 refuse_event "copied to ~/$STAGE, nothing changed on the box"
