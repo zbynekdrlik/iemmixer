@@ -36,7 +36,38 @@ TEMPLATE = HERE / "sudo-lines.txt"
 MDNS_NFT = HERE / "dante-mdns-cap.nft"
 MDNS_UNIT = HERE / "iem-mdns-cap.service"
 STAGE_FILES = ("provision-root.sh", "sudo-lines.txt", "iem-napi.service", "napi-priority", "iem-mdns-cap.service",
-               "dante-mdns-cap.nft")
+               "dante-mdns-cap.nft", "nic-standard-apply")
+# dstack's NIC standard and its checker (#148): provision.sh fetches them at
+# the tag nic-standard.ref pins and stages them beside the files above.
+NIC_REF = HERE / "nic-standard.ref"
+FETCHED = ("nic-standard.json", "nic-standard-check.py")
+NIC_LIB = "/usr/local/lib/iemmixer"
+# A synthetic standard of dstack's schema 2 shape: the rules and one entry
+# for the world's NICs (its values the stand-in ethtool cannot read are never
+# set; EEE it reads is).
+STANDIN_STANDARD = json.dumps({
+    "schema": "dstack-nic-standard/2", "version": 10,
+    "eee": {"name": "EEE off", "linux": {"off": ["disabled", "not supported"]}},
+    "every_nic": {"name": "pause off", "linux": {"keys": ["pause:rx", "pause:tx"], "off": ["off", "not supported"]}},
+    "adapters": [{"id": "chip-linux", "os": "linux", "match": {"pci": ["10ec:8168"]}, "driver": {"modules": ["r8169"]},
+                  "values": [{"key": "eee:status", "expected": ["disabled", "not supported"]},
+                             {"key": "feature:tcp-segmentation-offload", "expected": "off",
+                              "profile": "low_latency"}]}],
+}, indent=1) + "\n"
+# dstack's checker stands in here (it reads the real /sys): it logs its
+# command line and answers FAKE_ROOT/fake-nic-check.json ({rc, out}), else
+# a clean run.
+STANDIN_CHECK = """import json, os, sys
+with open(os.path.join(os.environ["FAKE_WORLD"], "nic-check.log"), "a", encoding="utf-8") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+answer = os.path.join(os.environ["FAKE_ROOT"], "fake-nic-check.json")
+if os.path.exists(answer):
+    with open(answer, encoding="utf-8") as f:
+        a = json.load(f)
+    sys.stdout.write(a["out"])
+    sys.exit(a["rc"])
+print("2 Realtek NIC(s) checked, 0 FAIL")
+"""
 # dstack's mDNS cap (#127, dstack#288): v0.6.191's tools/linux/dante-mdns-cap.nft
 # by its sha256, vendored with one header line (its second) naming its origin.
 MDNS_UPSTREAM_SHA256 = "d3ad269f6f626c18032e4d13b5faed301196859e06f8fac94d6f1a803fbc751b"
@@ -66,9 +97,9 @@ INTERRUPTS = f"""            CPU0       CPU1       CPU2       CPU3
 """
 SWAPS_HEADER = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"
 STEPS = ("user", "folders", "state", "pepper", "phase-c", "journal", "realtime", "apt", "sleep", "swap", "clock",
-         "napi", "display", "idle", "mdns_cap", "stack", "sudoers")
+         "nic-standard", "napi", "display", "idle", "mdns_cap", "stack", "sudoers")
 CHECKS = ("user", "units", "boot", "sudoers", "pepper", "no_test_pepper", "state", "journal", "realtime", "apt",
-          "sleep", "swap", "clock", "napi", "display", "idle", "mdns_cap")
+          "sleep", "swap", "clock", "napi", "nic_standard", "display", "idle", "mdns_cap")
 # verify's information beside the checks, never part of pass.
 INFO = ("tpm2", "realtime_running")
 # The realtime step on a 4-CPU box (#72 phase F): the kernel the stand-in
@@ -140,7 +171,7 @@ name = os.path.basename(sys.argv[0])
 args = sys.argv[1:]
 DB = os.path.join(WORLD, "db.json")
 READS = {"id", "getent", "stat", "dpkg-query", "visudo", "sudo", "find", "nproc", "uname"}
-READ_ARGS = {"ethtool": "--show-eee"}
+ETHTOOL_SETS = ("-K", "-A", "-C", "-G", "-s", "--set-eee")
 UNIT_DEFAULT = {"LoadState": "not-found", "UnitFileState": "", "ActiveState": "inactive", "User": "",
                 "DropInPaths": ""}
 REAL_VISUDO = next((p for p in ("/usr/sbin/visudo", "/usr/bin/visudo", "/sbin/visudo") if os.access(p, os.X_OK)), None)
@@ -165,8 +196,8 @@ def is_write():
         return args[:1] == ["encrypt"]
     if name == "grub-editenv":
         return args != ["list"]
-    if name in READ_ARGS:
-        return args[:1] != [READ_ARGS[name]]
+    if name == "ethtool":
+        return args[:1] != [] and args[0] in ETHTOOL_SETS
     if name == "nft":
         return args[:1] != ["list"]
     return True
@@ -668,8 +699,11 @@ elif name == "udevadm":
                 for name_, value in assigns:
                     with open(os.path.join(dev, name_), "w", encoding="utf-8") as f:
                         f.write(value + "\n")
+elif name == "ethtool" and args[0] in ("-k", "-g", "-c", "-a"):
+    # The world's NICs hold EEE only: every other read is not supported.
+    fail("netlink error: Operation not supported", 75)
 elif name == "ethtool":
-    # EEE only: its state is FAKE_ROOT/fake-eee/<interface> (no such file: the
+    # EEE: its state is FAKE_ROOT/fake-eee/<interface> (no such file: the
     # NIC has no EEE, as ethtool says "not supported").
     assert args[0] in ("--show-eee", "--set-eee"), args
     state_file = os.path.join(ROOT, "fake-eee", args[1])
@@ -681,11 +715,12 @@ elif name == "ethtool":
             with open(state_file, "w", encoding="utf-8") as f:
                 f.write("disabled\n")
     else:
-        state = open(state_file, encoding="utf-8").read().strip() if os.path.exists(state_file) else "not supported"
+        if not os.path.exists(state_file):
+            fail("netlink error: Operation not supported", 75)
+        state = open(state_file, encoding="utf-8").read().strip()
         print(f"EEE settings for {args[1]}:")
         print(f"\tEEE status: {state}")
-        if state != "not supported":
-            print("\tTx LPI: disabled")
+        print("\tTx LPI: disabled")
 elif name == "nft":
     db = load()
     tables = db.setdefault("nft", {})
@@ -777,6 +812,10 @@ def kernel_trees(root: Path, applied: bool) -> None:
     them): the Dante interface and another one whose name starts with it."""
     for iface in (IFACE, OTHER):
         write(root / "sys/class/net" / iface / "threaded", "1\n" if applied and iface == IFACE else "0\n")
+        write(root / "sys/class/net" / iface / "type", "1\n")
+        for leaf, value in (("vendor", "0x10ec"), ("device", "0x8168"), ("class", "0x020000"),
+                            ("power/control", "on")):
+            write(root / "sys/class/net" / iface / "device" / leaf, value + "\n")
     for pid, comm in {**NAPI_THREADS, **OTHER_THREADS}.items():
         mine = applied and pid in NAPI_THREADS
         write(root / "proc" / pid / "comm", comm + "\n")
@@ -814,6 +853,8 @@ class World(unittest.TestCase):
             p.chmod(0o755)
         for name in STAGE_FILES:
             shutil.copyfile(HERE / name, self.stage / name)
+        write(self.stage / "nic-standard.json", STANDIN_STANDARD)
+        write(self.stage / "nic-standard-check.py", STANDIN_CHECK)
         write(self.stage / "ntp-server", NTP + "\n")
         write(self.stage / "roster-ids", "".join(p + "\n" for p in roster_people()))
         self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
@@ -1030,7 +1071,6 @@ class ProvisionRootTests(World):
         napi_calls = []
         for pid in sorted(NAPI_THREADS):
             napi_calls += [["chrt", "-f", "-p", "60", pid], ["taskset", "-p", "-c", "0", pid]]
-        napi_calls.append(["ethtool", "--set-eee", IFACE, "eee", "off"])
         self.assertEqual(self.writes(), [
             ["groupadd", "--system", "iemmixer"],
             ["useradd", "--system", "--gid", "iemmixer", "--no-create-home", "--home-dir", "/nonexistent",
@@ -1065,6 +1105,14 @@ class ProvisionRootTests(World):
             ["timedatectl", "set-ntp", "false"],
             ["systemctl", "disable", "--now", "systemd-timesyncd.service"],
             ["systemctl", "enable", "--now", "dantesync.service"],
+            ["install", "-D", "-m", "0755", "-o", "root", "-g", "root", "--", "<stage>/nic-standard-apply",
+             f"{NIC_LIB}/nic-standard-apply"],
+            ["install", "-D", "-m", "0644", "-o", "root", "-g", "root", "--", "<stage>/nic-standard.json",
+             f"{NIC_LIB}/nic-standard.json"],
+            ["install", "-D", "-m", "0644", "-o", "root", "-g", "root", "--", "<stage>/nic-standard-check.py",
+             f"{NIC_LIB}/nic-standard-check.py"],
+            ["ethtool", "--set-eee", IFACE, "eee", "off"],
+            ["ethtool", "--set-eee", OTHER, "eee", "off"],
             ["install", "-D", "-m", "0755", "-o", "root", "-g", "root", "--", "<stage>/napi-priority",
              "/usr/local/lib/iemmixer/napi-priority"],
             ["install", "-D", "-m", "0644", "-o", "root", "-g", "root", "--", "<stage>/iem-napi.service",
@@ -1104,6 +1152,14 @@ class ProvisionRootTests(World):
         self.assertEqual((r / "usr/local/lib/iemmixer/napi-priority").read_bytes(), NAPI.read_bytes())
         self.assertEqual((r / "usr/local/lib/iemmixer/napi-priority").stat().st_mode & 0o777, 0o755)
         self.assertEqual((r / "etc/systemd/system/iem-napi.service").read_bytes(), NAPI_UNIT.read_bytes())
+        for name, mode in (("nic-standard-apply", 0o755), ("nic-standard.json", 0o644),
+                           ("nic-standard-check.py", 0o644)):
+            self.assertEqual((r / NIC_LIB.lstrip("/") / name).read_bytes(), (self.stage / name).read_bytes(), name)
+            self.assertEqual((r / NIC_LIB.lstrip("/") / name).stat().st_mode & 0o777, mode, name)
+        # dstack's standard on every wired NIC, not the Dante one's alone.
+        for iface in (IFACE, OTHER):
+            self.assertEqual((r / "fake-eee" / iface).read_text(encoding="utf-8").strip(), "disabled", iface)
+        self.assertIn("nic-standard-apply: set 2 value(s) on 2 wired NIC(s)", r.stdout)
         display = (r / DISPLAY_RULE.lstrip("/")).read_text(encoding="utf-8")
         self.assertTrue(display.endswith(KEEP_AWAKE), display)
         self.assertEqual((r / DISPLAY_RULE.lstrip("/")).stat().st_mode & 0o777, 0o644)
@@ -1924,7 +1980,8 @@ class NapiTests(unittest.TestCase):
         unit = NAPI_UNIT.read_text(encoding="utf-8")
         tc = "ExecStartPost=/usr/sbin/tc "
         wanted = [
-            "ExecStartPost=/usr/sbin/ethtool -K ${IEM_DANTE_IFACE} tso off gso off\n",
+            "ExecStartPost=/usr/local/lib/iemmixer/nic-standard-apply --standard /usr/local/lib/iemmixer/nic-standard.json"
+            " --profile low_latency\n",
             tc + "qdisc replace dev ${IEM_DANTE_IFACE} root noqueue\n",
             tc + "qdisc replace dev ${IEM_DANTE_IFACE} root handle 1: prio bands 3\n",
             tc + "qdisc replace dev ${IEM_DANTE_IFACE} parent 1:1 handle 10: pfifo limit 1000\n",
@@ -1940,7 +1997,7 @@ class NapiTests(unittest.TestCase):
     def test_it_sets_every_value_and_reads_it_back(self) -> None:
         r = self.napi()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("2 NAPI threads SCHED_FIFO 60 on core 0; 2 interrupts on core 0; EEE disabled", r.stdout)
+        self.assertIn("2 NAPI threads SCHED_FIFO 60 on core 0; 2 interrupts on core 0\n", r.stdout)
         self.assertEqual(self.read(f"sys/class/net/{IFACE}/threaded"), "1")
         for pid in NAPI_THREADS:
             fields = self.read(f"proc/{pid}/stat").rsplit(") ", 1)[1].split()
@@ -1951,10 +2008,7 @@ class NapiTests(unittest.TestCase):
         expected = []
         for pid in sorted(NAPI_THREADS):
             expected += [["chrt", "-f", "-p", "60", pid], ["taskset", "-p", "-c", "0", pid]]
-        show = ["ethtool", "--show-eee", IFACE]
-        expected += [show, ["ethtool", "--set-eee", IFACE, "eee", "off"], show, show]
         self.assertEqual(self.calls(), expected)
-        self.assertEqual(self.read(f"fake-eee/{IFACE}"), "disabled")
         # The other interface (its name starts with the Dante one's) and
         # every other thread are untouched.
         self.assertEqual(self.read(f"sys/class/net/{OTHER}/threaded"), "0")
@@ -1974,33 +2028,24 @@ class NapiTests(unittest.TestCase):
             self.assertIn(f"NAPI thread {pid} runs on cores 0-3, not 0", r.stderr)
         for irq in IRQS:
             self.assertIn(f"interrupt {irq} runs on cores 0-3, not 0", r.stderr)
-        self.assertIn("EEE is 'enabled - inactive' on the Dante interface, not disabled", r.stderr)
-        show = ["ethtool", "--show-eee", IFACE]
-        self.assertEqual(self.calls(), [show], "reads only")
+        self.assertNotIn("EEE", r.stderr)
+        self.assertEqual(self.calls(), [], "reads only")
         self.assertEqual(self.read(f"sys/class/net/{IFACE}/threaded"), "0")
         kernel_trees(self.root, applied=True)
         r = self.napi("--check", IFACE)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr, "")
-        self.assertEqual(self.calls(), [show, show], "reads only")
+        self.assertEqual(self.calls(), [], "reads only")
 
-    def test_eee_goes_off_and_a_nic_without_it_is_left_as_it_is(self) -> None:
-        # #72 phase F (Waves SoundGrid's network rules): EEE's low-power idle
-        # wakes the link late. A NIC without EEE needs nothing.
-        (self.root / "fake-eee" / IFACE).unlink()
+    def test_eee_is_left_to_dstack_s_standard(self) -> None:
+        # #148: EEE (and every other NIC value) is nic-standard-apply's, on
+        # every wired NIC: napi-priority neither sets nor checks it.
         r = self.napi()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("EEE not supported", r.stdout)
-        self.assertNotIn(["ethtool", "--set-eee", IFACE, "eee", "off"], self.calls())
-        # EEE that does not go off, or a refused set, fails the run.
-        write(self.root / "fake-eee" / IFACE, "enabled - active\n")
-        r = self.napi(FAKE_EEE_IGNORED="1")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("EEE is 'enabled - active' on the Dante interface, not disabled", r.stderr)
-        r = self.napi(FAKE_ETHTOOL_RC="75")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("ethtool --set-eee of the Dante interface failed", r.stderr)
-        self.assertNotIn(IFACE, r.stdout + r.stderr)
+        self.assertFalse([c for c in self.calls() if c[0] == "ethtool"])
+        self.assertEqual(self.read(f"fake-eee/{IFACE}"), "enabled - inactive")
+        self.assertNotIn("EEE", NAPI.read_text(encoding="utf-8"))
+        self.assertNotIn("ethtool", NAPI.read_text(encoding="utf-8"))
 
     def test_a_value_that_does_not_take_fails(self) -> None:
         r = self.napi(FAKE_CHRT_IGNORED="1")
@@ -2143,6 +2188,14 @@ class VerifyTests(World):
                      "a CPU may enter deep idle"),
             "mdns_cap": (db_change(lambda db: db["nft"].pop(MDNS_TABLE)),
                          "the mDNS cap's table is not loaded (sudo -n /usr/sbin/nft list table)"),
+            "nic_standard": (lambda: write(self.root / "fake-nic-check.json", json.dumps({"rc": 1, "out": (
+                "PASS  ethz9  ring:rx  expected=256  actual=256\n"
+                "FAIL  ethz90  feature:tcp-segmentation-offload  expected=off  actual=on  (x)\n"
+                "FAIL  ethz90  feature:generic-segmentation-offload  expected=off  actual=on  (x)\n"
+                "FAIL  ethz9  feature:tcp-segmentation-offload  expected=off  actual=on  (x)\n"
+                "2 Realtek NIC(s) checked, 3 FAIL\n")})),
+                "dstack's checker found 3 FAIL: feature:tcp-segmentation-offload, "
+                "feature:generic-segmentation-offload"),
             "realtime": (lambda: write(self.root / GRUB.lstrip("/"),
                                        GRUB_AFTER.replace(RT_CMDLINE, RT_CMDLINE + " quiet"), 0o644),
                          "/etc/default/grub does not boot the saved entry with the engine's CPUs isolated"),
@@ -2277,6 +2330,13 @@ class VerifyTests(World):
              "the mDNS cap's table has no 'limit rate over 10/second' rule"),
             ("mdns_cap", drop_rule("50/second"),
              "the mDNS cap's table has no 'limit rate over 50/second' rule"),
+            ("nic_standard", lambda: write(self.root / "fake-nic-check.json",
+                                           json.dumps({"rc": 2, "out": "FAIL  the standard is malformed\n"})),
+             "dstack's checker could not read the standard (exit 2)"),
+            ("nic_standard", lambda: (self.root / NIC_LIB.lstrip("/") / "nic-standard.json").unlink(),
+             "dstack's NIC standard or its checker is not installed (provision installs them)"),
+            ("nic_standard", lambda: (self.root / NIC_LIB.lstrip("/") / "nic-standard-check.py").unlink(),
+             "dstack's NIC standard or its checker is not installed (provision installs them)"),
         ]
         for check, change, reason in cases:
             with self.subTest(reason=reason):
@@ -2286,6 +2346,14 @@ class VerifyTests(World):
                 self.assertEqual(r.returncode, 1, r.stdout)
                 self.assertEqual(self.verify_line(r)[check], 0)
                 self.assertIn(f"verify_box: {check}: {reason}", r.stderr)
+
+    def test_dstack_s_checker_runs_with_the_low_latency_profile_on_every_nic(self) -> None:
+        self.good_box()
+        r = self.verify()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        log = (self.world / "nic-check.log").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.loads(line) for line in log], [[
+            "--standard", f"{self.root}{NIC_LIB}/nic-standard.json", "--profile", "low_latency", "--all"]])
 
     def test_a_box_without_a_display_device_passes_display_on_the_rule_alone(self) -> None:
         # The other class's device, allowed to suspend, is not looked at.
@@ -2450,8 +2518,14 @@ class ProvisionShTests(unittest.TestCase):
         self.ops = self.tmp / "gen3-dantesync.json"
         self.ops.write_text(json.dumps({"ntp_server": NTP, "system": {"gm_allowlist": ["10.0.0.11"]}}),
                             encoding="utf-8")
+        # dstack's repository at the pinned tag, read over file:// (the
+        # seam NIC_STANDARD_BASE; raw.githubusercontent.com on the dev box).
+        self.tag = NIC_REF.read_text(encoding="utf-8").strip()
+        self.dstack = self.tmp / "dstack"
+        write(self.dstack / self.tag / "docs/nic-standard.json", STANDIN_STANDARD)
+        write(self.dstack / self.tag / "tools/linux/nic-standard-check.py", STANDIN_CHECK)
         self.env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_BOX": str(self.box),
-                    "IEMMIXER_EVENT_NOW": str(self.flag)}
+                    "IEMMIXER_EVENT_NOW": str(self.flag), "NIC_STANDARD_BASE": self.dstack.as_uri()}
 
     def provision(self, *argv: str, **env: str) -> subprocess.CompletedProcess:
         args = list(argv) or ["--host", HOST, "--ntp-from", str(self.ops)]
@@ -2488,7 +2562,10 @@ class ProvisionShTests(unittest.TestCase):
             self.assertEqual((stage / name).read_bytes(), (HERE / name).read_bytes(), name)
         self.assertEqual((stage / "ntp-server").read_text(), NTP + "\n")
         self.assertEqual((stage / "roster-ids").read_text().split(), roster_people())
-        self.assertEqual(sorted(p.name for p in stage.iterdir()), sorted([*STAGE_FILES, "ntp-server", "roster-ids"]))
+        self.assertEqual((stage / "nic-standard.json").read_text(), STANDIN_STANDARD)
+        self.assertEqual((stage / "nic-standard-check.py").read_text(), STANDIN_CHECK)
+        self.assertEqual(sorted(p.name for p in stage.iterdir()),
+                         sorted([*STAGE_FILES, *FETCHED, "ntp-server", "roster-ids"]))
         # verify_box.py goes to the box's python3 on stdin, nothing left there.
         self.assertEqual(self.calls()[-1]["stdin"], VERIFY.read_text(encoding="utf-8"))
         self.assertIn("user changed", r.stdout)
@@ -2532,6 +2609,34 @@ class ProvisionShTests(unittest.TestCase):
                 r = self.provision("--host", HOST, "--ntp-from", str(self.ops), "--band-roster", str(path))
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn(want, r.stderr)
+                self.assertEqual(self.calls(), [])
+
+    def test_the_standard_is_pinned_by_one_dstack_tag_with_the_pause_rule(self) -> None:
+        # dstack v0.6.251 is version 10, the first with every_nic's Linux pause rule.
+        self.assertRegex(self.tag, r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertGreaterEqual(tuple(map(int, self.tag[1:].split("."))), (0, 6, 251))
+        self.assertEqual(NIC_REF.read_text(encoding="utf-8"), self.tag + "\n")
+
+    def test_a_standard_that_cannot_be_fetched_or_read_refuses_before_anything_is_sent(self) -> None:
+        std = self.dstack / self.tag / "docs/nic-standard.json"
+        check = self.dstack / self.tag / "tools/linux/nic-standard-check.py"
+        for change, want in (
+                (lambda: std.unlink(), "docs/nic-standard.json could not be fetched"),
+                (lambda: check.unlink(), "tools/linux/nic-standard-check.py could not be fetched"),
+                (lambda: std.write_text("{not json"), "is not dstack's NIC standard"),
+                (lambda: std.write_text(STANDIN_STANDARD.replace('"version": 10', '"version": 9')),
+                 "is not dstack's NIC standard"),
+                (lambda: check.write_text("def broken(:\n"), "is not Python"),
+        ):
+            with self.subTest(want=want):
+                write(std, STANDIN_STANDARD)
+                write(check, STANDIN_CHECK)
+                (self.box / "calls.log").unlink(missing_ok=True)
+                change()
+                r = self.provision()
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn(want, r.stderr)
+                self.assertIn("nothing was sent", r.stderr)
                 self.assertEqual(self.calls(), [])
 
     def test_the_flag_refuses_before_any_call_and_right_before_the_root_script(self) -> None:
