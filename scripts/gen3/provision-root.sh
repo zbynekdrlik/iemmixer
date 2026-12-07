@@ -855,9 +855,10 @@ step_nic_standard() {
   put_file 0755 root root "$NIC_APPLY" "$here/nic-standard-apply"
   put_file 0644 root root "$NIC_STANDARD" "$here/nic-standard.json"
   put_file 0644 root root "$NIC_CHECK" "$here/nic-standard-check.py"
-  out="$(IEM_NIC_SYS="$R/sys/class/net" "$R$NIC_APPLY" --standard "$R$NIC_STANDARD" --profile low_latency)" ||
-    die "nic-standard-apply failed (above): a NIC value of dstack's standard could not be set"
+  local rc=0
+  out="$(IEM_NIC_SYS="$R/sys/class/net" "$R$NIC_APPLY" --standard "$R$NIC_STANDARD" --profile low_latency)" || rc=$?
   printf '%s\n' "$out"
+  [ "$rc" = 0 ] || die "nic-standard-apply failed (exit $rc, above): a NIC value of dstack's standard could not be set"
   set_count="$(sed -n 's/^nic-standard-apply: set \([0-9][0-9]*\) value(s) on .*/\1/p' <<< "$out")"
   [ -n "$set_count" ] || die "nic-standard-apply did not say what it set"
   [ "$set_count" = 0 ] || changed=1

@@ -153,7 +153,7 @@ PY
 tag="$(cat -- "$here/nic-standard.ref")"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "nic-standard.ref is not one dstack tag (vX.Y.Z): nothing was sent"
 for path in docs/nic-standard.json tools/linux/nic-standard-check.py; do
-  curl -fsSL --max-time 30 -o "$work/${path##*/}" "$NIC_STANDARD_BASE/$tag/$path" ||
+  curl -fsSL --proto '=https,file' --max-time 30 -o "$work/${path##*/}" "$NIC_STANDARD_BASE/$tag/$path" ||
     die "dstack's $path could not be fetched at $tag: nothing was sent"
 done
 why="$(python3 -I - "$work/nic-standard.json" "$work/nic-standard-check.py" << 'PY'

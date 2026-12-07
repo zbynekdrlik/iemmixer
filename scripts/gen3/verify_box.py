@@ -498,8 +498,13 @@ def check_nic_standard(box: Box) -> None:
     keys: list[str] = []
     for line in r.stdout.splitlines():
         words = line.split()
-        if len(words) >= 3 and words[0] == "FAIL" and words[2] not in keys:
-            keys.append(words[2])
+        if len(words) < 3 or words[0] != "FAIL":
+            continue
+        # `FAIL  <nic>  <key>  expected=…`; a chip the standard has no entry
+        # for reads `FAIL  <nic>  <bus> <id>: no standard …`.
+        key = "no entry" if "no standard for this" in line else words[2]
+        if key not in keys:
+            keys.append(key)
     fails = sum(1 for line in r.stdout.splitlines() if line.startswith("FAIL"))
     raise Failed(f"dstack's checker found {fails} FAIL: {', '.join(keys) or '(no key)'}")
 

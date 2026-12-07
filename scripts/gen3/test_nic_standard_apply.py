@@ -6,6 +6,9 @@ synthetic one of dstack's schema 2 shape (the real one is pinned by tag and
 fetched at provision; its checker is verify_box's verdict)."""
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -13,10 +16,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 APPLY = HERE / "nic-standard-apply"
+NIC_REF = HERE / "nic-standard.ref"
+DSTACK_RAW = "https://raw.githubusercontent.com/zbynekdrlik/dstack"
 
 FAKE_ETHTOOL = r'''
 import json, os, sys
@@ -52,9 +59,17 @@ def refuse(nic, option):
         sys.exit(75)
 
 
+if len(args) == 1:
+    # `ethtool <nic>`: the link (dstack's checker reads it).
+    nic = load(args[0])
+    print(f"Settings for {args[0]}:\n\tSpeed: 1000Mb/s\n\tDuplex: Full\n\tAuto-negotiation: on\n"
+          "\tLink detected: yes")
+    sys.exit(0)
 option, iface = args[0], args[1]
 nic = load(iface)
-if option == "-k":
+if option == "-i":
+    print(f"driver: r8169\nversion: 7.0.0-test\nfirmware-version: {nic.get('firmware', 'rtl8168h-2_0.0.2 02/26/15')}")
+elif option == "-k":
     print(f"Features for {iface}:")
     for name, value in nic["features"].items():
         print(f"{name}: {value}" + (" [fixed]" if name in nic.get("fixed", []) else ""))
@@ -143,7 +158,7 @@ STANDARD = {
 AT_STANDARD = {
     "features": {"rx-checksumming": "on", "tx-checksumming": "on", "scatter-gather": "on",
                  "tcp-segmentation-offload": "off", "generic-segmentation-offload": "off",
-                 "generic-receive-offload": "on", "rx-vlan-offload": "on"},
+                 "generic-receive-offload": "on", "rx-vlan-offload": "on", "tx-vlan-offload": "on"},
     "ring": {"rx": "256", "tx": "256"},
     "coalesce": {"rx-usecs": "0", "tx-usecs": "0"},
     "pause": {"rx": "off", "tx": "off"},
@@ -152,13 +167,13 @@ AT_STANDARD = {
 ALL_WRONG = {
     "features": {"rx-checksumming": "off", "tx-checksumming": "on", "scatter-gather": "off",
                  "tcp-segmentation-offload": "on", "generic-segmentation-offload": "on",
-                 "generic-receive-offload": "off", "rx-vlan-offload": "off"},
+                 "generic-receive-offload": "off", "rx-vlan-offload": "off", "tx-vlan-offload": "on"},
     "ring": {"rx": "128", "tx": "64"},
     "coalesce": {"rx-usecs": "50", "tx-usecs": "0"},
     "pause": {"rx": "on", "tx": "on"},
     "eee": "enabled - inactive",
 }
-READS = {"-k", "-g", "-c", "-a", "--show-eee"}
+READS = {"-k", "-g", "-c", "-a", "--show-eee", "-i"}
 
 
 class Box(unittest.TestCase):
@@ -240,7 +255,7 @@ class ApplyTests(Box):
         self.assertEqual(r.stdout.strip().splitlines()[-1], "nic-standard-apply: set 0 value(s) on 2 wired NIC(s)")
         # Every NIC was read, each family once.
         for name in ("nicz1", "nicz2"):
-            self.assertEqual(sorted(c[0] for c in self.calls() if c[1] == name), sorted(READS))
+            self.assertEqual(sorted(c[0] for c in self.calls() if c[1] == name), sorted(READS - {"-i"}))
 
     def test_the_live_box_s_case_sets_only_the_down_nic_s_tso_and_gso(self) -> None:
         # 7.12: the Dante NIC at the standard, the down NIC with TSO and GSO on.
@@ -342,10 +357,36 @@ class ApplyTests(Box):
         self.nic("nicz1", ALL_WRONG, refuse=["-G"])
         r = self.run_apply()
         self.assertEqual(r.returncode, 1)
-        self.assertIn("nic-standard-apply: ethtool -G failed (exit 75): netlink error: Operation not supported",
-                      r.stderr)
-        self.assertNotIn("nicz", r.stderr)
-        self.assertNotIn("set 11 value(s)", r.stdout)
+        self.assertIn("nic-standard-apply: wired NIC 1 (r8169, pci 10ec:8168, chip-linux): ethtool -G failed (exit 75): "
+                      "netlink error: Operation not supported", r.stderr)
+        self.assertIn("nic-standard-apply: 1 wired NIC(s) not at the standard (above)", r.stderr)
+        self.assertNotIn("nicz", r.stdout + r.stderr)
+        # Every family before the rings was set and counted; the rings are not said set.
+        self.assertNotIn("set ring:", r.stdout)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "nic-standard-apply: set 8 value(s) on 1 wired NIC(s)")
+
+    def test_a_nic_that_fails_leaves_the_others_set(self) -> None:
+        self.nic("nicz1", ALL_WRONG, refuse=["-K"])
+        self.nic("nicz2", ALL_WRONG)
+        r = self.run_apply()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("wired NIC 1 (r8169, pci 10ec:8168, chip-linux): ethtool -K failed", r.stderr)
+        nic2 = self.get("nicz2")
+        self.assertEqual((nic2["ring"], nic2["eee"], nic2["features"]["tcp-segmentation-offload"]),
+                         ({"rx": "256", "tx": "256"}, "disabled", "off"))
+        # The failed NIC's families after the one that failed were not tried.
+        self.assertEqual(self.get("nicz1")["ring"], {"rx": "128", "tx": "64"})
+
+    def test_an_entry_applies_only_to_a_realtek_nic_as_the_checker_judges_it(self) -> None:
+        std = json.loads(json.dumps(STANDARD))
+        std["adapters"][1]["match"]["pci"].append("8086:15f3")
+        self.write_standard(std)
+        self.nic("nicz1", ALL_WRONG, ids=("0x8086", "0x15f3"), driver="igc")
+        r = self.run_apply()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.writes(), [["-A", "nicz1", "rx", "off", "tx", "off"],
+                                         ["--set-eee", "nicz1", "eee", "off"]])
+        self.assertIn("wired NIC 1 (igc, pci 8086:15f3, no entry)", r.stdout)
 
     def test_a_fixed_feature_that_cannot_change_fails_the_run(self) -> None:
         self.nic("nicz1", {**AT_STANDARD, "features": {**AT_STANDARD["features"], "tcp-segmentation-offload": "on"},
@@ -358,8 +399,8 @@ class ApplyTests(Box):
         self.nic("nicz1", {**AT_STANDARD, "eee": "enabled - active"}, ignore=True)
         r = self.run_apply()
         self.assertEqual(r.returncode, 1)
-        self.assertIn("nic-standard-apply: wired NIC 1: eee:status reads enabled after it was set to disabled",
-                      r.stderr)
+        self.assertIn("nic-standard-apply: wired NIC 1 (r8169, pci 10ec:8168, chip-linux): eee:status reads enabled "
+                      "after it was set to disabled", r.stderr)
 
     def test_a_standard_it_cannot_read_is_exit_2_with_nothing_read(self) -> None:
         self.nic("nicz1", ALL_WRONG)
@@ -379,6 +420,72 @@ class ApplyTests(Box):
                 self.assertEqual(self.calls(), [])
         r = subprocess.run([str(APPLY)], env=self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 2)
+
+
+class CheckerParityTests(Box):
+    """The apply against dstack's own checker and standard at the pinned tag
+    (fetched: a fetch that fails fails these tests). The safety rule: the
+    apply never plans a value the checker passes (a needless ethtool -G/-C
+    restarts a running link), and after it ran no value of a family it sets
+    fails the checker."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        tag = NIC_REF.read_text(encoding="utf-8").strip()
+        cls.fetched = Path(tempfile.mkdtemp())
+        for path in ("docs/nic-standard.json", "tools/linux/nic-standard-check.py"):
+            with urllib.request.urlopen(f"{DSTACK_RAW}/{tag}/{path}", timeout=30) as r:
+                (cls.fetched / Path(path).name).write_bytes(r.read())
+        spec = importlib.util.spec_from_file_location("dstack_nic_check", cls.fetched / "nic-standard-check.py")
+        cls.checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.checker)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.fetched, True)
+
+    def setUp(self) -> None:
+        super().setUp()
+        shutil.copyfile(self.fetched / "nic-standard.json", self.standard)
+
+    def checker_fails(self) -> set[str]:
+        """The keys dstack's checker FAILs (low_latency, every NIC)."""
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.checker.main(["--standard", str(self.standard), "--profile", "low_latency", "--all"],
+                              sysfs=str(self.net))
+        return {line.split()[2] for line in out.getvalue().splitlines()
+                if line.startswith("FAIL") and len(line.split()) >= 3}
+
+    def planned(self) -> set[str]:
+        r = self.run_apply("--profile", "low_latency", "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return {line.split(" would set ")[1].split()[0] for line in r.stdout.splitlines() if " would set " in line
+                and "): would set " in line}
+
+    def test_the_apply_plans_only_what_the_checker_fails_and_leaves_none_of_its_families_failing(self) -> None:
+        settable = ("feature:", "pause:", "eee:", "coalesce:", "ring:", "pci:power/control")
+        live = {**AT_STANDARD, "features": {**AT_STANDARD["features"], "tcp-segmentation-offload": "on",
+                                            "generic-segmentation-offload": "on"}}
+        for name, state, power in (("at the standard", AT_STANDARD, "on"), ("the live box", live, "on"),
+                                   ("all wrong", ALL_WRONG, "auto"),
+                                   ("eee inactive", {**AT_STANDARD, "eee": "enabled - inactive"}, "on")):
+            with self.subTest(state=name):
+                for leaf in self.net.iterdir():
+                    shutil.rmtree(leaf) if not leaf.is_symlink() else leaf.unlink()
+                shutil.rmtree(self.sys / "devices", True)
+                self.nic("nicz1", state, power=power)
+                fails = self.checker_fails()
+                plan = self.planned()
+                self.assertLessEqual(plan, fails, f"planned what the checker passes: {plan - fails}")
+                r = self.run_apply()
+                self.assertEqual(r.returncode, 0, r.stderr)
+                left = {k for k in self.checker_fails() if k.startswith(settable)}
+                self.assertEqual(left, set(), name)
+        # At the standard: nothing planned, the checker clean.
+        self.nic("nicz2", AT_STANDARD)
+        self.assertEqual(self.planned(), set())
 
 
 if __name__ == "__main__":

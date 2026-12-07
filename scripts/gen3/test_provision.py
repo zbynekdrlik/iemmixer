@@ -1521,6 +1521,24 @@ class ProvisionRootTests(World):
         self.assertEqual(self.steps(r)["swap"], "unchanged")
         self.assertFalse([c for c in self.writes() if c[0] in ("fallocate", "mkswap", "swapon")])
 
+    def test_a_nic_value_that_cannot_be_set_fails_the_run_and_says_what_was_set(self) -> None:
+        # #148: the apply sets every NIC it can and fails at its end; the
+        # run stops before napi, its lines printed.
+        r = self.provision(FAKE_ETHTOOL_RC="75")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("nic-standard-apply failed (exit 1, above)", r.stderr)
+        for n in (1, 2):
+            self.assertIn(f"nic-standard-apply: wired NIC {n} ((unknown), pci 10ec:8168, chip-linux): "
+                          "ethtool --set-eee failed (exit 75)", r.stderr)
+        self.assertIn("nic-standard-apply: set 0 value(s) on 2 wired NIC(s)", r.stdout)
+        self.assertNotIn("nic-standard", self.steps(r))
+        self.assertNotIn("napi", self.steps(r))
+        self.assertNotIn(IFACE, r.stdout + r.stderr)
+        # Fixed, the next run sets them.
+        r = self.provisioned()
+        self.assertEqual(self.steps(r)["nic-standard"], "changed")
+        self.assertIn("nic-standard-apply: set 2 value(s) on 2 wired NIC(s)", r.stdout)
+
     def test_no_site_value_is_printed(self) -> None:
         r = self.provisioned()
         r2 = self.provision()
@@ -1981,8 +1999,6 @@ class NapiTests(unittest.TestCase):
         unit = NAPI_UNIT.read_text(encoding="utf-8")
         tc = "ExecStartPost=/usr/sbin/tc "
         wanted = [
-            "ExecStartPost=/usr/local/lib/iemmixer/nic-standard-apply --standard /usr/local/lib/iemmixer/nic-standard.json"
-            " --profile low_latency\n",
             tc + "qdisc replace dev ${IEM_DANTE_IFACE} root noqueue\n",
             tc + "qdisc replace dev ${IEM_DANTE_IFACE} root handle 1: prio bands 3\n",
             tc + "qdisc replace dev ${IEM_DANTE_IFACE} parent 1:1 handle 10: pfifo limit 1000\n",
@@ -1990,6 +2006,12 @@ class NapiTests(unittest.TestCase):
             tc + "qdisc replace dev ${IEM_DANTE_IFACE} parent 1:3 handle 30: tbf rate 100mbit burst 3028 limit 100000\n",
             tc + "filter add dev ${IEM_DANTE_IFACE} parent 1: protocol ip prio 1 u32 match ip protocol 17 0xff match ip dport 319 0xffff flowid 1:1\n",
             tc + "filter add dev ${IEM_DANTE_IFACE} parent 1: protocol ip prio 1 u32 match ip protocol 17 0xff match ip dport 320 0xffff flowid 1:1\n",
+            # dstack's NIC standard on every wired NIC after the shaping (a
+            # NIC it cannot set never costs the Dante interface its shaping),
+            # then the priority read again (#148).
+            "ExecStartPost=/usr/local/lib/iemmixer/nic-standard-apply --standard /usr/local/lib/iemmixer/nic-standard.json"
+            " --profile low_latency\n",
+            "ExecStartPost=/usr/local/lib/iemmixer/napi-priority --check ${IEM_DANTE_IFACE}\n",
         ]
         at = [unit.find(line) for line in wanted]
         self.assertNotIn(-1, at, unit)
@@ -2194,9 +2216,10 @@ class VerifyTests(World):
                 "FAIL  ethz90  feature:tcp-segmentation-offload  expected=off  actual=on  (x)\n"
                 "FAIL  ethz90  feature:generic-segmentation-offload  expected=off  actual=on  (x)\n"
                 "FAIL  ethz9  feature:tcp-segmentation-offload  expected=off  actual=on  (x)\n"
-                "2 Realtek NIC(s) checked, 3 FAIL\n")})),
-                "dstack's checker found 3 FAIL: feature:tcp-segmentation-offload, "
-                "feature:generic-segmentation-offload"),
+                "FAIL  ethz91  pci 10ec:8136: no standard for this Realtek chip on Linux\n"
+                "3 Realtek NIC(s) checked, 4 FAIL\n")})),
+                "dstack's checker found 4 FAIL: feature:tcp-segmentation-offload, "
+                "feature:generic-segmentation-offload, no entry"),
             "realtime": (lambda: write(self.root / GRUB.lstrip("/"),
                                        GRUB_AFTER.replace(RT_CMDLINE, RT_CMDLINE + " quiet"), 0o644),
                          "/etc/default/grub does not boot the saved entry with the engine's CPUs isolated"),
@@ -2212,6 +2235,7 @@ class VerifyTests(World):
                 self.assertEqual({k: v for k, v in line.items() if v == 0 and k not in INFO},
                                  {"pass": 0, check: 0})
                 self.assertEqual(r.stderr.splitlines(), [f"verify_box: {check}: {reason}"])
+                self.assertNotIn("ethz", r.stdout + r.stderr)
 
     def test_more_ways_each_check_fails(self) -> None:
         self.good_box()
