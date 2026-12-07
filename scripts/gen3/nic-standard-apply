@@ -1,0 +1,460 @@
+#!/usr/bin/python3 -I
+"""Applies dstack's NIC standard to the Gen 3 box's wired NICs (#148; rules in
+.claude/rules/gen3.md). dstack owns the values (zbynekdrlik/dstack
+docs/nic-standard.json, pinned by tag in scripts/gen3/nic-standard.ref);
+this only sets them, and dstack's own read-only checker
+(tools/linux/nic-standard-check.py, the same tag) is the verdict
+(verify_box.py's `nic_standard` check).
+
+    nic-standard-apply --standard <nic-standard.json> [--profile normal|low_latency] [--dry-run]
+
+Every wired physical NIC of the box, up or down (an interface with a device
+node, not wireless, of type 1; wireless out as the checker leaves it out),
+gets the standard's vendor-independent rules (`eee`, `every_nic`) and, when
+it is a Realtek NIC and the standard has an entry for its chip (its PCI or
+USB id, os linux; the checker judges entries on Realtek NICs only), that
+entry's values in the profile (`low_latency` adds the values only the
+lowest-latency hosts need). Read first, set only a mismatch: a value is set
+only when it reads, differs from every value the standard accepts, and its
+family is one this sets:
+
+- feature:<name>  `ethtool -K <nic> <name> on|off` (one call for the NIC)
+- pause:rx|tx     `ethtool -A <nic> rx|tx on|off` (one call)
+- eee:status      `ethtool --set-eee <nic> eee off|on`
+- coalesce:rx-usecs|tx-usecs  `ethtool -C <nic> ...` (one call)
+- ring:rx|tx      `ethtool -G <nic> ...` (one call)
+- <bus>:power/control  the NIC's runtime-PM node in sysfs
+
+Never set: a value with status `report` or no expected value, one of
+another profile, one judged other than `equals`, the driver and firmware,
+link speed, duplex and auto-negotiation (each would restart the link), and
+a value that does not read (the checker fails those). An `ethtool -G` or
+`-C` on a running r8169 link restarts it: on a box already at the standard
+this sets nothing. Each value set is read back; one that does not hold
+fails the run.
+
+Output names NICs by their place in the sorted list (`wired NIC 2`), never
+by name (P6), one line a value set (`would set` with --dry-run), and last
+`nic-standard-apply: set <n> value(s) on <m> wired NIC(s)` (provision-root.sh
+reads <n>). A NIC whose set fails or does not hold is named and the others
+are still set. Exit 0 when every mismatch it sets was set and held, 1 when a
+set failed or did not hold on any NIC, 2 for its command line or a standard
+it cannot read. IEM_NIC_SYS (default /sys/class/net) is the tests' seam; ethtool is
+called by name.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+SYSFS_NET = os.environ.get("IEM_NIC_SYS", "/sys/class/net")
+SCHEMA = "dstack-nic-standard/2"
+# The first version with every_nic's Linux pause rule (dstack v0.6.251).
+MIN_VERSION = 10
+PROFILES = ("normal", "low_latency")
+PCI_CLASS_WIRELESS = "0x0280"
+# The checker judges an entry only on a Realtek NIC (its realtek_plan): an
+# entry is applied only there too, so nothing is set that it never judges.
+REALTEK = {"usb": "0bda", "pci": "10ec"}
+# ethtool -k prints the legacy features by their long names; -K takes their
+# short names (ethtool's off_flag_def), and any other feature by its own name.
+SHORT_FEATURES = {
+    "rx-checksumming": "rx",
+    "tx-checksumming": "tx",
+    "scatter-gather": "sg",
+    "tcp-segmentation-offload": "tso",
+    "udp-fragmentation-offload": "ufo",
+    "generic-segmentation-offload": "gso",
+    "generic-receive-offload": "gro",
+    "large-receive-offload": "lro",
+    "rx-vlan-offload": "rxvlan",
+    "tx-vlan-offload": "txvlan",
+    "ntuple-filters": "ntuple",
+    "receive-hashing": "rxhash",
+}
+ON_OFF = ("on", "off")
+NUMBER = re.compile(r"[0-9]{1,9}")
+# The order the families are set in: the ones that restart a running r8169
+# link last.
+FAMILIES = ("power", "feature", "pause", "eee", "coalesce", "ring")
+
+
+class StandardError(Exception):
+    """The standard cannot be read or is not the shape this applies."""
+
+
+class Failed(Exception):
+    """A value could not be set or did not hold."""
+
+
+def say(text: str) -> None:
+    print(f"nic-standard-apply: {text}", flush=True)
+
+
+# ------------------------------------------------------------ the standard
+
+
+def load_standard(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            std = json.load(f)
+    except (OSError, ValueError) as e:
+        raise StandardError(f"the standard could not be read ({type(e).__name__})") from None
+    if not isinstance(std, dict) or std.get("schema") != SCHEMA:
+        raise StandardError(f"the standard is not {SCHEMA}")
+    version = std.get("version")
+    if not isinstance(version, int) or version < MIN_VERSION:
+        raise StandardError(f"the standard's version is not {MIN_VERSION} or later")
+    try:
+        off = std["eee"]["linux"]["off"]
+        keys, nic_off = std["every_nic"]["linux"]["keys"], std["every_nic"]["linux"]["off"]
+        adapters = std["adapters"]
+    except (KeyError, TypeError):
+        raise StandardError("the standard has no eee, every_nic or adapters for linux") from None
+    for value in (off, keys, nic_off):
+        if not isinstance(value, list) or not value or not all(isinstance(x, str) and x for x in value):
+            raise StandardError("the standard's eee or every_nic rule is not a list of words")
+    if not isinstance(adapters, list) or not all(isinstance(a, dict) for a in adapters):
+        raise StandardError("the standard's adapters are not a list of entries")
+    for entry in adapters:
+        if entry.get("os") != "linux":
+            continue
+        if not isinstance(entry.get("values"), list) or not isinstance(entry.get("match"), dict):
+            raise StandardError(f"entry {entry.get('id')!r} has no values or match")
+        for v in entry["values"]:
+            if not isinstance(v, dict) or not isinstance(v.get("key"), str):
+                raise StandardError(f"entry {entry.get('id')!r} has a value without a key")
+    return std
+
+
+def expected_of(spec: dict) -> list[str] | None:
+    """The values a spec accepts, or None when it gives none."""
+    want = spec.get("expected")
+    if isinstance(want, str):
+        return [want]
+    if isinstance(want, list) and want and all(isinstance(x, str) for x in want):
+        return want
+    return None
+
+
+def find_entry(std: dict, bus: str, ident: str) -> dict | None:
+    if REALTEK.get(bus) != ident.split(":")[0]:
+        return None
+    for entry in std["adapters"]:
+        if entry.get("os") == "linux" and ident in entry["match"].get(bus, []):
+            return entry
+    return None
+
+
+def judged(spec: dict, profile: str) -> bool:
+    """Whether the checker gives the spec a verdict in this profile (the
+    every-NIC rules leave such a key to the entry)."""
+    return spec.get("status", "settled") != "report" and spec.get("profile", "normal") in ("normal", profile)
+
+
+def wanted(std: dict, entry: dict | None, profile: str) -> dict[str, list[str]]:
+    """key -> the values the standard accepts, for every value this may set
+    on a NIC with that entry (or none)."""
+    out: dict[str, list[str]] = {}
+    entry_keys = set()
+    if entry is not None:
+        for spec in entry["values"]:
+            if not judged(spec, profile):
+                continue
+            entry_keys.add(spec["key"].casefold())
+            want = expected_of(spec)
+            if want is None or spec.get("compare", "equals") != "equals":
+                continue
+            out[spec["key"]] = want
+    if "eee:status" not in entry_keys:
+        out["eee:status"] = list(std["eee"]["linux"]["off"])
+    for key in std["every_nic"]["linux"]["keys"]:
+        if key.casefold() not in entry_keys:
+            out[key] = list(std["every_nic"]["linux"]["off"])
+    return out
+
+
+# ------------------------------------------------------------ this box
+
+
+def read_text(path: str) -> str | None:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        # Missing, or unreadable (EIO, EACCES): never a traceback naming the
+        # NIC's sysfs path (P6); the value reads as absent and is not set.
+        return None
+
+
+def is_wireless(iface: str) -> bool:
+    base = os.path.join(SYSFS_NET, iface)
+    if os.path.exists(os.path.join(base, "wireless")) or os.path.exists(os.path.join(base, "phy80211")):
+        return True
+    pci_class = read_text(os.path.join(base, "device", "class"))
+    return pci_class is not None and pci_class.lower().startswith(PCI_CLASS_WIRELESS)
+
+
+def wired_nics() -> list[str]:
+    """Every wired physical NIC, sorted (the checker's list)."""
+    out = []
+    for iface in sorted(os.listdir(SYSFS_NET)):
+        base = os.path.join(SYSFS_NET, iface)
+        if not os.path.exists(os.path.join(base, "device")) or is_wireless(iface):
+            continue
+        kind = read_text(os.path.join(base, "type"))
+        if kind is not None and kind != "1":
+            continue
+        out.append(iface)
+    return out
+
+
+def nic_ids(iface: str) -> tuple[str, str] | None:
+    dev = os.path.join(SYSFS_NET, iface, "device")
+    vendor, device = read_text(os.path.join(dev, "vendor")), read_text(os.path.join(dev, "device"))
+    if vendor and device:
+        return ("pci", f"{vendor.lower().replace('0x', '')}:{device.lower().replace('0x', '')}")
+    vendor, product = read_text(os.path.join(dev, "..", "idVendor")), read_text(os.path.join(dev, "..", "idProduct"))
+    if vendor and product:
+        return ("usb", f"{vendor.lower()}:{product.lower()}")
+    return None
+
+
+def nic_driver(iface: str) -> str:
+    link = os.path.join(SYSFS_NET, iface, "device", "driver")
+    return os.path.basename(os.path.realpath(link)) if os.path.exists(link) else "(unknown)"
+
+
+def power_node(iface: str, bus: str) -> str:
+    """The NIC's own runtime-PM node (a USB NIC's is its USB device's)."""
+    parts = ["device", ".."] if bus == "usb" else ["device"]
+    return os.path.join(SYSFS_NET, iface, *parts, "power", "control")
+
+
+def ethtool(*args: str) -> tuple[int, str]:
+    """ethtool's exit and its stdout and stderr together."""
+    try:
+        r = subprocess.run(["ethtool", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=10, check=False)
+    except FileNotFoundError:
+        raise Failed("ethtool is not on the box") from None
+    except subprocess.TimeoutExpired:
+        raise Failed(f"ethtool {args[0]} did not answer within 10 s") from None
+    return r.returncode, r.stdout + r.stderr
+
+
+def pairs(text: str) -> dict[str, str]:
+    out = {}
+    for line in text.splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def parse_features(text: str) -> dict[str, str]:
+    """`ethtool -k`: feature:<name> -> on/off, and whether it is fixed."""
+    out = {}
+    for line in text.splitlines():
+        if ":" not in line or line.startswith("Features for"):
+            continue
+        k, v = line.split(":", 1)
+        words = v.split()
+        if words:
+            out["feature:" + k.strip()] = words[0] + (" [fixed]" if "[fixed]" in words else "")
+    return out
+
+
+def parse_ring(text: str) -> dict[str, str]:
+    """`ethtool -g`: the current RX and TX ring sizes."""
+    out, current = {}, False
+    for line in text.splitlines():
+        if line.startswith("Current hardware settings"):
+            current = True
+        elif current and ":" in line:
+            k, v = (x.strip() for x in line.split(":", 1))
+            if k in ("RX", "TX") and v != "n/a":
+                out["ring:" + k.lower()] = v
+    return out
+
+
+def parse_coalesce(text: str) -> dict[str, str]:
+    return {"coalesce:" + k: v for k, v in pairs(text).items() if k in ("rx-usecs", "tx-usecs") and v != "n/a"}
+
+
+def parse_pause(text: str) -> dict[str, str]:
+    names = {"RX": "pause:rx", "TX": "pause:tx"}
+    return {names[k]: v for k, v in pairs(text).items() if k in names}
+
+
+def parse_eee(text: str) -> dict[str, str]:
+    """`ethtool --show-eee`: disabled, enabled ("enabled - inactive" too) or
+    not supported (ethtool's answer for a driver without EEE)."""
+    m = re.search(r"EEE status:\s*(.+)", text)
+    if m:
+        status = m.group(1).strip()
+        return {"eee:status": "enabled" if status.startswith("enabled") else status}
+    if re.search(r"^(netlink error|Cannot get EEE settings): Operation not supported", text, re.MULTILINE):
+        return {"eee:status": "not supported"}
+    return {}
+
+
+READERS = {
+    "feature": (("-k",), parse_features),
+    "ring": (("-g",), parse_ring),
+    "coalesce": (("-c",), parse_coalesce),
+    "pause": (("-a",), parse_pause),
+    "eee": (("--show-eee",), parse_eee),
+}
+
+
+def family(key: str) -> str | None:
+    prefix, _, rest = key.partition(":")
+    if prefix in ("feature", "ring", "coalesce", "pause") and rest:
+        return prefix
+    if key == "eee:status":
+        return "eee"
+    if rest == "power/control" and prefix in ("pci", "usb"):
+        return "power"
+    return None
+
+
+def read_family(iface: str, bus: str, fam: str) -> dict[str, str]:
+    if fam == "power":
+        value = read_text(power_node(iface, bus))
+        return {} if value is None else {f"{bus}:power/control": value}
+    args, parse = READERS[fam]
+    _, text = ethtool(*args, iface)
+    return parse(text)
+
+
+# ------------------------------------------------------------ deciding
+
+
+def target(key: str, fam: str, want: list[str]) -> str | None:
+    """The value to set for a key the standard accepts `want` for, or None
+    when no accepted value is one this sets."""
+    for value in want:
+        v = value.casefold()
+        if fam in ("feature", "pause") and v in ON_OFF:
+            return v
+        if fam == "eee" and v in ("disabled", "enabled"):
+            return v
+        if fam in ("ring", "coalesce") and NUMBER.fullmatch(value):
+            return value
+        if fam == "power" and v in ("on", "auto"):
+            return v
+    return None
+
+
+def holds(actual: str, want: list[str]) -> bool:
+    plain = actual.split(" [fixed]")[0].strip().casefold()
+    return any(plain == w.casefold() for w in want)
+
+
+def plan_nic(iface: str, bus: str, want: dict[str, list[str]]) -> list[tuple[str, str, str, str]]:
+    """(family, key, actual, value to set) for every mismatch this sets."""
+    out = []
+    for fam in FAMILIES:
+        keys = [k for k in want if family(k) == fam]
+        if not keys:
+            continue
+        facts = read_family(iface, bus, fam)
+        for key in keys:
+            if family(key) == "power" and not key.startswith(bus + ":"):
+                continue
+            actual = facts.get(key)
+            if actual is None or holds(actual, want[key]):
+                continue
+            value = target(key, fam, want[key])
+            if value is None:
+                continue
+            out.append((fam, key, actual, value))
+    return out
+
+
+def set_family(iface: str, bus: str, fam: str, items: list[tuple[str, str]]) -> None:
+    """Sets one family's values on the NIC in one call."""
+    if fam == "power":
+        for _key, value in items:
+            try:
+                with open(power_node(iface, bus), "w", encoding="utf-8") as f:
+                    f.write(value + "\n")
+            except OSError as e:
+                raise Failed(f"power/control could not be written ({type(e).__name__})") from None
+        return
+    if fam == "eee":
+        args = ["--set-eee", iface, "eee", "off" if items[0][1] == "disabled" else "on"]
+    else:
+        option = {"feature": "-K", "pause": "-A", "coalesce": "-C", "ring": "-G"}[fam]
+        args = [option, iface]
+        for key, value in items:
+            name = key.split(":", 1)[1]
+            args += [SHORT_FEATURES.get(name, name) if fam == "feature" else name, value]
+    rc, text = ethtool(*args)
+    if rc != 0:
+        reason = text.strip().splitlines()[-1] if text.strip() else f"exit {rc}"
+        raise Failed(f"ethtool {args[0]} failed (exit {rc}): {reason.replace(iface, '<nic>')}")
+
+
+def apply_nic(n: int, iface: str, bus: str, label: str, plan, dry_run: bool, done: list[int]) -> None:
+    """Sets the plan family by family; `done[0]` counts the values set (or
+    planned, in a dry run) as each family holds."""
+    for fam in FAMILIES:
+        items = [(key, value) for f, key, _actual, value in plan if f == fam]
+        if not items:
+            continue
+        if not dry_run:
+            set_family(iface, bus, fam, items)
+            facts = read_family(iface, bus, fam)
+            for key, value in items:
+                now = facts.get(key)
+                if now is None or not holds(now, [value]):
+                    raise Failed(f"{key} reads {now or '(nothing)'} after it was set to {value}")
+        # Said once the family holds (a failed one is named on stderr).
+        for f, key, actual, value in plan:
+            if f == fam:
+                say(f"wired NIC {n} ({label}): {'would set' if dry_run else 'set'} {key} {actual} -> {value}")
+        done[0] += len(items)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="nic-standard-apply",
+                                 description="Set the box's wired NICs to dstack's NIC standard (mismatches only).")
+    ap.add_argument("--standard", required=True, help="the pinned docs/nic-standard.json")
+    ap.add_argument("--profile", choices=PROFILES, default="normal")
+    ap.add_argument("--dry-run", action="store_true", help="print what would be set, set nothing")
+    a = ap.parse_args(argv)
+    try:
+        std = load_standard(a.standard)
+    except StandardError as e:
+        print(f"nic-standard-apply: {e}", file=sys.stderr)
+        return 2
+    nics = wired_nics()
+    say(f"nic-standard v{std['version']}, profile {a.profile}, {len(nics)} wired NIC(s)")
+    done, failed = [0], 0
+    for n, iface in enumerate(nics, 1):
+        ids = nic_ids(iface)
+        bus, ident = ids if ids is not None else ("none", "")
+        entry = find_entry(std, bus, ident) if ids is not None else None
+        label = f"{nic_driver(iface)}, {bus} {ident or '?'}, {entry['id'] if entry else 'no entry'}"
+        try:
+            plan = plan_nic(iface, bus, wanted(std, entry, a.profile))
+            apply_nic(n, iface, bus, label, plan, a.dry_run, done)
+        except Failed as e:
+            # The other NICs are still set; the run fails at its end.
+            print(f"nic-standard-apply: wired NIC {n} ({label}): {e}", file=sys.stderr)
+            failed += 1
+    say(f"{'would set' if a.dry_run else 'set'} {done[0]} value(s) on {len(nics)} wired NIC(s)")
+    if failed:
+        print(f"nic-standard-apply: {failed} wired NIC(s) not at the standard (above)", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

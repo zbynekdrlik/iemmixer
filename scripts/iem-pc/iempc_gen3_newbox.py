@@ -80,6 +80,7 @@ CHECKOUT_FILES = {
     "/etc/systemd/system/iem-mdns-cap.service": "iem-mdns-cap.service",
     "/etc/iemmixer/dante-mdns-cap.nft": "dante-mdns-cap.nft",
     "/usr/local/lib/iemmixer/napi-priority": "napi-priority",
+    "/usr/local/lib/iemmixer/nic-standard-apply": "nic-standard-apply",
     "/opt/iemmixer/lib/band_receive.py": "band_receive.py",
     "/opt/iemmixer/lib/band_send.py": "band_send.py",
     # The template the box's sudoers was rendered from: provision leaves it in its stage.

@@ -31,10 +31,9 @@ ExecStart=/usr/local/lib/iemmixer/napi-priority ${IEM_DANTE_IFACE}
 # Non-audio traffic on the Dante interface is limited (#72, 2026-11-01): 300 kB
 # of TCP from the box queued in the shared switch and took audio to 650 us at a
 # receiver; the stack's counters end at send and see none of it. Audio itself
-# goes past the qdisc (dstack v0.4.15, AF_PACKET); PTP stays unlimited. TSO and
-# GSO off: one 64 kB segment is 525 us on the wire. noqueue first empties the
-# root, so a restart does not stack the filters.
-ExecStartPost=/usr/sbin/ethtool -K ${IEM_DANTE_IFACE} tso off gso off
+# goes past the qdisc (dstack v0.4.15, AF_PACKET); PTP stays unlimited.
+# noqueue first empties the root, so a restart does not stack the filters.
+#
 ExecStartPost=/usr/sbin/tc qdisc replace dev ${IEM_DANTE_IFACE} root noqueue
 ExecStartPost=/usr/sbin/tc qdisc replace dev ${IEM_DANTE_IFACE} root handle 1: prio bands 3
 ExecStartPost=/usr/sbin/tc qdisc replace dev ${IEM_DANTE_IFACE} parent 1:1 handle 10: pfifo limit 1000
@@ -42,6 +41,18 @@ ExecStartPost=/usr/sbin/tc qdisc replace dev ${IEM_DANTE_IFACE} parent 1:2 handl
 ExecStartPost=/usr/sbin/tc qdisc replace dev ${IEM_DANTE_IFACE} parent 1:3 handle 30: tbf rate 100mbit burst 3028 limit 100000
 ExecStartPost=/usr/sbin/tc filter add dev ${IEM_DANTE_IFACE} parent 1: protocol ip prio 1 u32 match ip protocol 17 0xff match ip dport 319 0xffff flowid 1:1
 ExecStartPost=/usr/sbin/tc filter add dev ${IEM_DANTE_IFACE} parent 1: protocol ip prio 1 u32 match ip protocol 17 0xff match ip dport 320 0xffff flowid 1:1
+# Every wired NIC's own values (EEE, TSO and GSO off: one 64 kB segment is
+# 525 us on the wire; pause, rings, coalescing) are dstack's NIC standard
+# (#148): nic-standard-apply sets each value that differs from it, after
+# the helper waited for the opened interface (an open may reset a value set
+# before it), and sets nothing on a NIC already at it. Last but the check:
+# a NIC it cannot set fails the unit without costing the Dante interface its
+# shaping above. Then napi-priority --check reads the priority again, since a
+# ring or coalescing change restarts an r8169 link. The standard and the
+# checker are pinned by dstack tag (scripts/gen3/nic-standard.ref) and
+# installed by provision-root.sh.
+ExecStartPost=/usr/local/lib/iemmixer/nic-standard-apply --standard /usr/local/lib/iemmixer/nic-standard.json --profile low_latency
+ExecStartPost=/usr/local/lib/iemmixer/napi-priority --check ${IEM_DANTE_IFACE}
 # The helper's own waits (30 s for the interface, 5 s for its threads, 20 s
 # for its interrupts: 55 s) fit with the forks of each try (the review of PR
 # #84); a stop runs nothing (the values stay until the next boot) and is
