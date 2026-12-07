@@ -1065,6 +1065,7 @@ class World(unittest.TestCase):
 class ProvisionRootTests(World):
     def test_the_first_run_changes_every_step_in_order_and_starts_nothing_of_the_stack(self) -> None:
         r = self.provisioned()
+        first_out = r.stdout
         self.assertEqual(self.steps(r), {step: "changed" for step in STEPS})
         self.assertEqual([line.split()[0] for line in r.stdout.splitlines() if line.endswith("changed")], list(STEPS))
         tmp_install = ["install", "-D", "-m", "0644", "-o", "root", "-g", "root", "--", "<tmp>"]
@@ -1159,7 +1160,7 @@ class ProvisionRootTests(World):
         # dstack's standard on every wired NIC, not the Dante one's alone.
         for iface in (IFACE, OTHER):
             self.assertEqual((r / "fake-eee" / iface).read_text(encoding="utf-8").strip(), "disabled", iface)
-        self.assertIn("nic-standard-apply: set 2 value(s) on 2 wired NIC(s)", r.stdout)
+        self.assertIn("nic-standard-apply: set 2 value(s) on 2 wired NIC(s)", first_out)
         display = (r / DISPLAY_RULE.lstrip("/")).read_text(encoding="utf-8")
         self.assertTrue(display.endswith(KEEP_AWAKE), display)
         self.assertEqual((r / DISPLAY_RULE.lstrip("/")).stat().st_mode & 0o777, 0o644)
