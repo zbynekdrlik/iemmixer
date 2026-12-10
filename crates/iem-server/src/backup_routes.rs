@@ -217,6 +217,9 @@ async fn restore(
             pending: None,
         }
     });
+    // What the restore sends is what it changes (#153): the mirror after it
+    // may already hold a page's later change, which is that page's.
+    let changes = crate::audit::diff(&before, &import);
     state
         .engine
         .request_applied(Cmd::ImportState { state: import }, None)
@@ -229,7 +232,7 @@ async fn restore(
             )
         })?;
     // Every field the restore changed, the engineer's (#153).
-    state.audit_import(&actor, &before);
+    state.audit_import(&actor, changes);
     if let Some(running) = &running {
         crate::roster_watch::note_running(&store, running);
     }

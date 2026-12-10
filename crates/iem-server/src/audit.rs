@@ -33,7 +33,6 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use iem_core::ApiError;
-use iem_engine_proto::MixState;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -248,19 +247,15 @@ pub async fn device_cookie(mut req: Request, next: Next) -> Response {
     res
 }
 
-/// The client's address and origin: `CF-Connecting-IP` only from this host
-/// (the tunnel connector), as the login guard decides it, but never reduced.
+/// The client's whole address and `lan`/`tunnel`, as the login guard trusts
+/// them (`login_guard::trusted_client`).
 pub fn client_addr(state: &AppState, peer: IpAddr, headers: &HeaderMap) -> (IpAddr, &'static str) {
-    let peer = peer.to_canonical();
-    if state.login_guard.is_host(peer)
-        && let Some(ip) = headers
-            .get("cf-connecting-ip")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.trim().parse::<IpAddr>().ok())
-    {
-        return (ip, "tunnel");
-    }
-    (peer, "lan")
+    let (ip, origin) = state.login_guard.trusted(peer, headers);
+    let origin = match origin {
+        crate::login_guard::Origin::Lan => "lan",
+        crate::login_guard::Origin::Tunnel => "tunnel",
+    };
+    (ip, origin)
 }
 
 impl FromRequestParts<AppState> for Device {
@@ -270,18 +265,12 @@ impl FromRequestParts<AppState> for Device {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        // axum's own extractor (it also reads a test router's MockConnectInfo).
+        let peer = ConnectInfo::<SocketAddr>::from_request_parts(parts, state)
+            .await
+            .ok()
+            .map(|c| c.0);
         let headers = &parts.headers;
-        // The server's `ConnectInfo`; a test router's `MockConnectInfo`.
-        let peer = parts
-            .extensions
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|c| c.0)
-            .or_else(|| {
-                parts
-                    .extensions
-                    .get::<axum::extract::connect_info::MockConnectInfo<SocketAddr>>()
-                    .map(|c| c.0)
-            });
         let (addr, origin) = match peer {
             Some(peer) => {
                 let (ip, origin) = client_addr(state, peer.ip(), headers);
@@ -337,7 +326,6 @@ impl AppState {
         let (people, lineup) = self.audit_context(&keys);
         let ts_ms = Timestamp::now().as_millisecond();
         let now = Instant::now();
-        let coalesce = !matches!(actor.via, Via::Restore | Via::Roster);
         for ((key, old, new), person) in changes.into_iter().zip(people) {
             let entry = Entry {
                 ts_ms,
@@ -354,11 +342,7 @@ impl AppState {
                 new,
                 device: actor.device.clone(),
             };
-            if coalesce {
-                self.audit.recorder.note(actor.ctx, entry, now);
-            } else {
-                self.audit.recorder.now(entry);
-            }
+            self.audit.recorder.note(actor.ctx, entry, now);
         }
     }
 
@@ -389,15 +373,9 @@ impl AppState {
         });
     }
 
-    /// The running state, to compare an import against
-    /// ([`AppState::audit_import`]).
-    pub fn audit_before(&self) -> MixState {
-        self.engine.mirror().state.clone()
-    }
-
-    /// Notes every field an import changed: `before` against the mirror now.
-    pub fn audit_import(&self, actor: &Actor, before: &MixState) {
-        let changes = diff(before, &self.engine.mirror().state);
+    /// Notes every field an import changed (`diff` of the state before and
+    /// the state sent), written as they are.
+    pub fn audit_import(&self, actor: &Actor, changes: Vec<(Key, Value, Value)>) {
         tracing::info!(via = ?actor.via, sub = %actor.sub, fields = changes.len(), "audit: an import's changes noted");
         self.audit_changes(actor, None, changes);
     }

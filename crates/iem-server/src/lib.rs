@@ -18,6 +18,7 @@ pub mod cf_token;
 #[cfg(feature = "tls")]
 pub mod cloudflare;
 pub mod console;
+pub mod day_files;
 pub mod engine;
 pub mod lineup_routes;
 pub mod lineup_store;
@@ -604,8 +605,14 @@ impl AppState {
                 .collect::<Result<Vec<_>, _>>()?;
             (sent, old)
         };
+        // Every answer is awaited and the change noted even when one failed:
+        // the engine may hold some of them (a lost answer, an earlier one of
+        // several), and a field it does not hold reads as before (no entry).
+        let mut done = Ok(());
         for s in sent {
-            s.applied().await?;
+            if let Err(e) = s.applied().await {
+                done = Err(e);
+            }
         }
         let new = self.audit_read(&keys);
         let changes = keys
@@ -614,7 +621,7 @@ impl AppState {
             .map(|(k, (o, n))| (k, o, n))
             .collect();
         self.audit_changes(actor, Some(page), changes);
-        Ok(())
+        Ok(done?)
     }
 
     /// The values of `keys` in the mirror now.

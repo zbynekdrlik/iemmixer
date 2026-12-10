@@ -362,6 +362,23 @@ async fn a_pending_switch_answers_202_and_is_announced_once_done() {
     );
     assert!(state.frozen_now());
     assert!(seen.lock().unwrap().is_empty(), "not switched yet");
+    // #153: a pending switch is the leader's entry already (the replay
+    // finishes it).
+    state.audit_flush().await;
+    let found = state
+        .audit
+        .store
+        .query(&crate::audit::AuditQuery::default())
+        .unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (
+            found[0].control.as_str(),
+            found[0].sub.as_str(),
+            &found[0].new
+        ),
+        ("lineup", "member3", &serde_json::json!("youth"))
+    );
     let mut peer = fake::accept(&mut peers, test_topology()).await;
     fake::sync(&state.engine, &mut peer, 2, MixState::default()).await;
     fake::imports(&mut peer, 3).await;

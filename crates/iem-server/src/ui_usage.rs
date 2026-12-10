@@ -7,8 +7,8 @@
 //! cannot crowd out the band's. `GET` is the engineer's summary.
 
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::io::{self, BufRead};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use axum::extract::{DefaultBodyLimit, Query, State};
@@ -24,6 +24,7 @@ use jiff::{Timestamp, ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
+use crate::day_files::DayFiles;
 
 /// Over a year, so a control used once a year still shows.
 pub const KEEP_DAYS: u32 = 400;
@@ -66,29 +67,28 @@ struct Written {
 }
 
 pub struct UsageStore {
-    dir: PathBuf,
+    files: DayFiles,
     /// One writer at a time: the caps are checked before the append.
     written: Mutex<Written>,
-    max_day_bytes: u64,
     max_public_bytes: u64,
 }
 
 impl UsageStore {
     pub fn new(config_dir: &Path) -> Self {
         Self {
-            dir: config_dir.join("ui-usage"),
+            files: DayFiles::new(
+                &config_dir.join("ui-usage"),
+                MAX_DAY_BYTES,
+                KEEP_DAYS,
+                "ui usage",
+            ),
             written: Mutex::default(),
-            max_day_bytes: MAX_DAY_BYTES,
             max_public_bytes: MAX_PUBLIC_BYTES,
         }
     }
 
     fn written(&self) -> MutexGuard<'_, Written> {
         self.written.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn file(&self, day: Date) -> PathBuf {
-        self.dir.join(format!("{day}.jsonl"))
     }
 
     /// Stores `events`, which arrived at `now`; returns how many were stored
@@ -130,7 +130,7 @@ impl UsageStore {
             let size = text.len() as u64;
             let room =
                 sender == Sender::Band || written.public_bytes + size <= self.max_public_bytes;
-            if !room || !self.write(day, today, &text)? {
+            if !room || !self.files.append(day, today, &text)? {
                 if !written.warned.contains(&sender) {
                     written.warned.push(sender);
                     tracing::warn!(%day, ?sender, "ui usage: no room left today, events are dropped");
@@ -145,78 +145,12 @@ impl UsageStore {
         Ok(stored)
     }
 
-    /// Appends `text` to `day`'s file; false when the file is full.
-    fn write(&self, day: Date, today: Date, text: &str) -> io::Result<bool> {
-        std::fs::create_dir_all(&self.dir)?;
-        let path = self.file(day);
-        if !path.try_exists()?
-            && let Err(e) = self.prune(today)
-        {
-            // An old file that stays is no reason to lose today's.
-            tracing::error!(error = %e, "ui usage: pruning failed");
-        }
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .read(true)
-            .append(true)
-            .open(&path)?;
-        let size = file.metadata()?.len();
-        if size + text.len() as u64 > self.max_day_bytes {
-            return Ok(false);
-        }
-        // A line a power cut left unfinished must not swallow the next one.
-        let mut last = *b"\n";
-        if size > 0 {
-            file.seek(SeekFrom::End(-1))?;
-            file.read_exact(&mut last)?;
-        }
-        if last != *b"\n" {
-            file.write_all(b"\n")?;
-        }
-        file.write_all(text.as_bytes())?;
-        Ok(true)
-    }
-
-    /// The stored days with their files, oldest first.
-    fn days(&self) -> io::Result<Vec<(Date, PathBuf)>> {
-        let entries = match std::fs::read_dir(&self.dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e),
-        };
-        let mut days = Vec::new();
-        for entry in entries {
-            let path = entry?.path();
-            let day = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.strip_suffix(".jsonl"))
-                .and_then(|n| n.parse::<Date>().ok());
-            if let Some(day) = day {
-                days.push((day, path));
-            }
-        }
-        days.sort();
-        Ok(days)
-    }
-
-    fn prune(&self, today: Date) -> io::Result<()> {
-        let oldest = first_day(today, KEEP_DAYS);
-        for (day, path) in self.days()? {
-            if day < oldest {
-                std::fs::remove_file(&path)?;
-                tracing::info!(%day, "ui usage: pruned");
-            }
-        }
-        Ok(())
-    }
-
     /// Each control's use over the last `days` days, today included, most
     /// used first. A line cut short by a power cut is skipped.
     pub fn summary(&self, today: Date, days: u32) -> io::Result<Vec<UsageRow>> {
         let oldest = first_day(today, days);
         let mut rows: BTreeMap<(UsagePage, String, UsageKind), (UsageRow, Date)> = BTreeMap::new();
-        for (day, path) in self.days()? {
+        for (day, path) in self.files.days()? {
             if day < oldest {
                 continue;
             }

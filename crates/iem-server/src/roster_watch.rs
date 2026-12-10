@@ -1247,7 +1247,7 @@ async fn transition(
                 } else {
                     // What the roster's rules changed, the server's (#153).
                     let actor = crate::audit::Actor::server(state, crate::audit::Via::Roster);
-                    state.audit_import(&actor, &current);
+                    state.audit_import(&actor, crate::audit::diff(&current, &next));
                 }
                 sent
             }

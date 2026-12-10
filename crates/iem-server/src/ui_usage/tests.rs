@@ -74,7 +74,13 @@ fn a_use_before_midnight_belongs_to_its_own_local_day() {
             &east,
         )
         .unwrap();
-    let days: Vec<Date> = store.days().unwrap().into_iter().map(|(d, _)| d).collect();
+    let days: Vec<Date> = store
+        .files
+        .days()
+        .unwrap()
+        .into_iter()
+        .map(|(d, _)| d)
+        .collect();
     assert_eq!(days, [day("2026-12-10"), day("2026-12-11")]);
     assert_eq!(store.summary(day("2026-12-11"), 400).unwrap()[0].days, 2);
 }
@@ -100,10 +106,10 @@ fn an_impossible_age_is_cut_to_an_hour() {
 fn a_new_day_prunes_what_is_older_than_400_days() {
     let dir = tempfile::tempdir().unwrap();
     let store = UsageStore::new(dir.path());
-    std::fs::create_dir_all(&store.dir).unwrap();
+    std::fs::create_dir_all(&store.files.dir).unwrap();
     // 2026-12-10 is day 400 counted from 2025-11-06.
     for name in ["2025-11-05.jsonl", "2025-11-06.jsonl", "notes.txt"] {
-        std::fs::write(store.dir.join(name), "").unwrap();
+        std::fs::write(store.files.dir.join(name), "").unwrap();
     }
     store
         .append(
@@ -113,9 +119,15 @@ fn a_new_day_prunes_what_is_older_than_400_days() {
             &TimeZone::UTC,
         )
         .unwrap();
-    let days: Vec<Date> = store.days().unwrap().into_iter().map(|(d, _)| d).collect();
+    let days: Vec<Date> = store
+        .files
+        .days()
+        .unwrap()
+        .into_iter()
+        .map(|(d, _)| d)
+        .collect();
     assert_eq!(days, [day("2025-11-06"), day("2026-12-10")]);
-    assert!(store.dir.join("notes.txt").exists());
+    assert!(store.files.dir.join("notes.txt").exists());
 }
 
 #[test]
@@ -130,10 +142,10 @@ fn a_full_day_takes_no_more_and_the_next_day_does() {
             .unwrap(),
         1
     );
-    let line = std::fs::metadata(store.file(day("2026-12-10")))
+    let line = std::fs::metadata(store.files.file(day("2026-12-10")))
         .unwrap()
         .len();
-    store.max_day_bytes = 2 * line;
+    store.files.max_day_bytes = 2 * line;
     assert_eq!(
         store
             .append(&[event("mute", 0)], Sender::Band, now, &utc)
@@ -162,7 +174,7 @@ fn no_use_yet_is_an_empty_summary_and_an_unreadable_log_an_error() {
     let store = UsageStore::new(dir.path());
     assert_eq!(store.summary(day("2026-12-10"), 1).unwrap(), []);
     // A file where the folder belongs.
-    std::fs::write(&store.dir, "").unwrap();
+    std::fs::write(&store.files.dir, "").unwrap();
     assert!(store.summary(day("2026-12-10"), 1).is_err());
 }
 
@@ -178,7 +190,7 @@ fn a_line_cut_short_is_skipped() {
             &TimeZone::UTC,
         )
         .unwrap();
-    let path = store.file(day("2026-12-10"));
+    let path = store.files.file(day("2026-12-10"));
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, format!("{text}{}", &text[..20])).unwrap();
     assert_eq!(store.summary(day("2026-12-10"), 1).unwrap()[0].count, 1);
@@ -199,7 +211,7 @@ fn an_old_day_that_cannot_be_pruned_stops_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let store = UsageStore::new(dir.path());
     // A folder: `remove_file` refuses it.
-    std::fs::create_dir_all(store.dir.join("2020-01-01.jsonl")).unwrap();
+    std::fs::create_dir_all(store.files.dir.join("2020-01-01.jsonl")).unwrap();
     let now = at("2026-12-10T12:00:00Z");
     let stored = store.append(&[event("mute", 0)], Sender::Band, now, &TimeZone::UTC);
     assert_eq!(stored.unwrap(), 1);
@@ -214,7 +226,7 @@ fn strangers_fill_only_their_part_of_a_day_and_each_full_part_is_logged_once() {
     let now = at("2026-12-10T12:00:00Z");
     let one = [event("mute", 0)];
     assert_eq!(store.append(&one, Sender::Public, now, &utc).unwrap(), 1);
-    let line = std::fs::metadata(store.file(day("2026-12-10")))
+    let line = std::fs::metadata(store.files.file(day("2026-12-10")))
         .unwrap()
         .len();
     store.max_public_bytes = 2 * line;
@@ -224,7 +236,7 @@ fn strangers_fill_only_their_part_of_a_day_and_each_full_part_is_logged_once() {
     }
     assert_eq!(store.append(&one, Sender::Band, now, &utc).unwrap(), 1);
     // The whole day full is news of its own.
-    store.max_day_bytes = 3 * line;
+    store.files.max_day_bytes = 3 * line;
     for _ in 0..2 {
         assert_eq!(store.append(&one, Sender::Band, now, &utc).unwrap(), 0);
     }

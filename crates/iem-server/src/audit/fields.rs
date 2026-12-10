@@ -268,7 +268,23 @@ fn add(cmd: &Cmd, keys: &mut Vec<Key>) {
                 add(op, keys);
             }
         }
-        _ => {}
+        // No mix setting: listen, statistics, test signals, the engine's
+        // own state and life. An import is compared whole (`diff`). A new
+        // command must be placed here or above.
+        Cmd::ResetLimiterStats { .. }
+        | Cmd::StartListen { .. }
+        | Cmd::StopListen { .. }
+        | Cmd::StartTestSignal { .. }
+        | Cmd::StopTestSignal
+        | Cmd::HilTestSignal { .. }
+        | Cmd::ImportState { .. }
+        | Cmd::GetState
+        | Cmd::GetTopology
+        | Cmd::SaveNow
+        | Cmd::Shutdown
+        | Cmd::InjectFault
+        | Cmd::Ping
+        | Cmd::Arm => {}
     }
 }
 
