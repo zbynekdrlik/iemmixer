@@ -1059,7 +1059,7 @@ fn EqSlider(
                 classes.join(" ")
             }
             data-control=control
-            data-gesture=""
+            data-gesture=if default_value.is_some() { "double-tap" } else { "hold" }
             on:touchstart=handle_touchstart
             on:touchmove=handle_touchmove
             on:touchend=handle_touchend

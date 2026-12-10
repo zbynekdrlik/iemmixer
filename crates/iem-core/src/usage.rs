@@ -22,11 +22,7 @@ pub const MAX_CONTROL: usize = 48;
 /// seconds and when it is hidden.
 pub const MAX_AGE_MS: u64 = 3_600_000;
 
-/// A press shorter than this moves no fader, pan, EQ or limiter control
-/// (their activation delay), so it is no use of one.
-pub const HOLD_MS: f64 = 150.0;
-
-/// Two taps within this reset such a control.
+/// Two taps within this reset a fader-like control.
 pub const DOUBLE_TAP_MS: f64 = 500.0;
 
 /// A page by its route.
@@ -43,6 +39,11 @@ pub enum UsagePage {
 }
 
 impl UsagePage {
+    /// Whether the page is shown without a login.
+    pub fn is_public(self) -> bool {
+        matches!(self, Self::Landing | Self::Login)
+    }
+
     /// The page at `path`, without whose page it is.
     pub fn of(path: &str) -> Self {
         match path.trim_matches('/') {
@@ -100,37 +101,86 @@ pub fn is_control_id(id: &str) -> bool {
         })
 }
 
-/// The presses on fader-like controls: which releases are a use.
-#[derive(Debug, Default)]
+/// What makes a press on a control a use of it (its `data-gesture`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gesture {
+    /// `press`: any press (Talk).
+    Press,
+    /// `hold`: a press held until the control took it.
+    Hold,
+    /// `double-tap`: a held press, or a double tap, which resets it.
+    DoubleTap,
+}
+
+impl Gesture {
+    /// The gesture an element's `data-gesture` names.
+    pub fn of(attribute: &str) -> Option<Self> {
+        match attribute {
+            "press" => Some(Self::Press),
+            "hold" => Some(Self::Hold),
+            "double-tap" => Some(Self::DoubleTap),
+            _ => None,
+        }
+    }
+}
+
+struct Press {
+    pointer: i32,
+    control: String,
+    gesture: Gesture,
+    since_ms: f64,
+}
+
+/// The fingers (and the mouse) down on gesture controls: which releases are
+/// a use. Each pointer has its own press, so Talk held with one finger and a
+/// fader moved with another are two uses.
+#[derive(Default)]
 pub struct Presses {
-    down: Option<(String, f64)>,
+    down: Vec<Press>,
     tap: Option<(String, f64)>,
 }
 
 impl Presses {
-    /// A pointer went down on `control` at `now_ms`.
-    pub fn pressed(&mut self, control: String, now_ms: f64) {
-        self.down = Some((control, now_ms));
+    /// `pointer` went down on `control`.
+    pub fn pressed(&mut self, pointer: i32, control: String, gesture: Gesture, now_ms: f64) {
+        self.down.retain(|p| p.pointer != pointer);
+        self.down.push(Press {
+            pointer,
+            control,
+            gesture,
+            since_ms: now_ms,
+        });
     }
 
-    /// The browser took the pointer over (the finger scrolls the page).
-    pub fn cancelled(&mut self) {
-        self.down = None;
-        self.tap = None;
+    fn take(&mut self, pointer: i32) -> Option<Press> {
+        let at = self.down.iter().position(|p| p.pointer == pointer)?;
+        Some(self.down.swap_remove(at))
     }
 
-    /// The pointer went up, wherever it is now: the control used, if the
-    /// press was held or was the second tap.
-    pub fn released(&mut self, now_ms: f64) -> Option<String> {
-        let (control, since) = self.down.take()?;
+    /// The browser took `pointer` over (the finger scrolls the page).
+    pub fn cancelled(&mut self, pointer: i32) {
+        if self.take(pointer).is_some() {
+            self.tap = None;
+        }
+    }
+
+    /// `pointer` went up, wherever it is now; `taken` says whether its
+    /// control had taken the press (it shows itself active). Returns the
+    /// control if that was a use.
+    pub fn released(&mut self, pointer: i32, taken: bool) -> Option<String> {
+        let press = self.take(pointer)?;
         let last_tap = self.tap.take();
-        if now_ms - since >= HOLD_MS {
-            return Some(control);
+        if taken || press.gesture == Gesture::Press {
+            return Some(press.control);
         }
-        if last_tap.is_some_and(|(c, at)| c == control && since - at < DOUBLE_TAP_MS) {
-            return Some(control);
+        if press.gesture == Gesture::DoubleTap {
+            if last_tap.is_some_and(|(control, at)| {
+                control == press.control && press.since_ms - at < DOUBLE_TAP_MS
+            }) {
+                return Some(press.control);
+            }
+            self.tap = Some((press.control, press.since_ms));
         }
-        self.tap = Some((control, since));
         None
     }
 }
@@ -145,6 +195,8 @@ mod tests {
         assert_eq!(UsagePage::of("/login"), UsagePage::Login);
         assert_eq!(UsagePage::of("/engineer/"), UsagePage::Engineer);
         assert_eq!(UsagePage::of("/member3"), UsagePage::Member);
+        assert!(UsagePage::Landing.is_public() && UsagePage::Login.is_public());
+        assert!(!UsagePage::Engineer.is_public() && !UsagePage::Member.is_public());
         assert_eq!(
             serde_json::to_string(&UsagePage::of("/member3")).unwrap(),
             r#""/:member""#
@@ -171,44 +223,73 @@ mod tests {
         }
     }
 
+    /// A press and release of pointer 1 that the control did not take.
+    fn tap(p: &mut Presses, control: &str, gesture: Gesture, at_ms: f64) -> Option<String> {
+        p.pressed(1, control.into(), gesture, at_ms);
+        p.released(1, false)
+    }
+
     #[test]
-    fn a_held_press_is_a_use_and_a_short_one_is_not() {
+    fn a_press_the_control_took_is_one_use() {
         let mut p = Presses::default();
-        p.pressed("level".into(), 1000.0);
-        assert_eq!(p.released(1149.0), None);
-        p.pressed("level".into(), 5000.0);
-        assert_eq!(p.released(5150.0), Some("level".into()));
-        assert_eq!(p.released(5200.0), None, "one press, one use");
+        p.pressed(1, "eq-freq".into(), Gesture::Hold, 1000.0);
+        assert_eq!(p.released(1, true), Some("eq-freq".into()));
+        assert_eq!(p.released(1, true), None, "one press, one use");
+        assert_eq!(tap(&mut p, "eq-freq", Gesture::Hold, 2000.0), None);
+        assert_eq!(tap(&mut p, "eq-freq", Gesture::Hold, 2100.0), None);
+    }
+
+    #[test]
+    fn talk_counts_every_press() {
+        let mut p = Presses::default();
+        assert_eq!(
+            tap(&mut p, "talk", Gesture::Press, 1000.0),
+            Some("talk".into())
+        );
     }
 
     #[test]
     fn a_double_tap_on_one_control_is_one_use() {
         let mut p = Presses::default();
-        p.pressed("pan".into(), 1000.0);
-        assert_eq!(p.released(1050.0), None);
-        p.pressed("pan".into(), 1499.0);
-        assert_eq!(p.released(1520.0), Some("pan".into()));
-        // The third tap starts anew.
-        p.pressed("pan".into(), 1600.0);
-        assert_eq!(p.released(1620.0), None);
-        // Too late, or on another control.
-        p.pressed("pan".into(), 2100.0);
-        assert_eq!(p.released(2120.0), None);
-        p.pressed("level".into(), 2200.0);
-        assert_eq!(p.released(2220.0), None);
+        let t = Gesture::DoubleTap;
+        assert_eq!(tap(&mut p, "pan", t, 1000.0), None);
+        assert_eq!(tap(&mut p, "pan", t, 1499.0), Some("pan".into()));
+        assert_eq!(tap(&mut p, "pan", t, 1600.0), None, "the third starts anew");
+        assert_eq!(tap(&mut p, "pan", t, 2100.0), None, "too late");
+        assert_eq!(tap(&mut p, "level", t, 2200.0), None, "another control");
+    }
+
+    #[test]
+    fn two_fingers_are_two_uses() {
+        let mut p = Presses::default();
+        p.pressed(1, "talk".into(), Gesture::Press, 1000.0);
+        p.pressed(2, "channel-level".into(), Gesture::DoubleTap, 1100.0);
+        p.pressed(3, "channel-level".into(), Gesture::DoubleTap, 1200.0);
+        p.cancelled(3);
+        assert_eq!(p.released(9, true), None, "a finger on no control");
+        assert_eq!(p.released(2, true), Some("channel-level".into()));
+        assert_eq!(p.released(1, false), Some("talk".into()));
     }
 
     #[test]
     fn a_press_the_browser_took_over_is_no_use() {
         let mut p = Presses::default();
-        p.pressed("level".into(), 1000.0);
-        p.cancelled();
-        assert_eq!(p.released(2000.0), None);
+        let t = Gesture::DoubleTap;
+        p.pressed(1, "level".into(), t, 1000.0);
+        p.cancelled(1);
+        assert_eq!(p.released(1, true), None);
         // Nor does a tap before a scroll count towards a double tap.
-        p.pressed("level".into(), 3000.0);
-        assert_eq!(p.released(3010.0), None);
-        p.cancelled();
-        p.pressed("level".into(), 3100.0);
-        assert_eq!(p.released(3110.0), None);
+        assert_eq!(tap(&mut p, "level", t, 3000.0), None);
+        p.pressed(1, "level".into(), t, 3100.0);
+        p.cancelled(1);
+        assert_eq!(tap(&mut p, "level", t, 3200.0), None);
+    }
+
+    #[test]
+    fn gestures_are_read_from_their_attribute() {
+        assert_eq!(Gesture::of("press"), Some(Gesture::Press));
+        assert_eq!(Gesture::of("hold"), Some(Gesture::Hold));
+        assert_eq!(Gesture::of("double-tap"), Some(Gesture::DoubleTap));
+        assert_eq!(Gesture::of(""), None);
     }
 }

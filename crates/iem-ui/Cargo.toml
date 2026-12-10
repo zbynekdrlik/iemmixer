@@ -88,7 +88,7 @@ web-sys = { version = "0.3", features = [
     "FileList",
     "FileReader",
     "Blob",
-    "BlobPropertyBag",
+    "DomTokenList",
     "HtmlCanvasElement",
     "CanvasRenderingContext2d",
     "HtmlImageElement",

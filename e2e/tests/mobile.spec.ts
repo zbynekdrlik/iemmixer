@@ -197,7 +197,17 @@ test.describe("Phone (375 px, touch)", () => {
     await touch("touchStart", at.x, at.y);
     await page.waitForTimeout(300);
     await touch("touchEnd");
+    // Two fingers on two faders are two uses.
+    const other = (await strip(page, "mic2").locator(".fader-track").boundingBox())!;
+    const second = { x: other.x + other.width / 2, y: other.y + other.height / 2 };
+    await page.waitForTimeout(600);
+    const both = [{ ...at, id: 1 }, { ...second, id: 2 }];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: both.slice(0, 1) });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: both });
+    await page.waitForTimeout(300);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: both.slice(1) });
+    await touch("touchEnd");
     await hide(page);
-    expect((await used()) - before).toBe(1);
+    await expect.poll(async () => (await used()) - before).toBe(3);
   });
 });

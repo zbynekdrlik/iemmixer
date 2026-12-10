@@ -6,7 +6,9 @@ a control without one would ship unmeasured. A control is a `<button>`,
 `<input>`, `<select>`, `<textarea>` or `<a>` in a `view!`, and any other HTML
 element that handles a press itself (`on:click`, `on:pointerdown`, …), except
 the overlays and popups in NOT_CONTROLS, whose handler only closes something
-or stops the event.
+or stops the event. One that handles the press's start is held or dragged and
+needs `data-gesture` too. Not covered: the crash and load-failure screens'
+Reload buttons, HTML strings shown when the app itself does not run.
 
     python3 scripts/check_ui_controls.py          # the gate
     python3 scripts/check_ui_controls.py --list   # the ids, one a line
@@ -24,14 +26,18 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCAN_ROOT = REPO_ROOT / "crates" / "iem-ui" / "src"
 
 TAG = re.compile(r"<([a-z][a-z0-9]*)(?=[\s>/])")
-NATIVE = {"a", "button", "input", "select", "textarea"}
+NATIVE = {"a", "button", "input", "select", "summary", "textarea"}
+HELD = re.compile(r"\bon:(?:mousedown|pointerdown|touchstart)\b")
 PRESS = re.compile(
-    r"\bon:(?:click|dblclick|change|input|mousedown|pointerdown|touchstart)\b"
+    r"\bon:(?:click|dblclick|change|input|submit|contextmenu"
+    r"|mousedown|mouseup|pointerdown|pointerup|touchstart|touchend)\b"
 )
 # An id: a literal, or an expression (a component's prop, a format!).
 CONTROL = re.compile(r'\bdata-control=(?:"([^"]*)"|[a-z])')
 # A component's prop that becomes its element's id.
-PROP = re.compile(r'(?<![-\w])control="([^"]*)"')
+PROP = re.compile(r'<([A-Z]\w*)\s[^<>]*?(?<![-\w])control="([^"]*)"')
+# A string, or a character literal that holds a quote.
+STRING = r"""'(?:"|\\.)'|"(?:\\.|[^"\\])*\""""
 ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 MAX_ID = 48
 
@@ -54,9 +60,9 @@ NOT_CONTROLS = {
 
 def blank_comments(src: str) -> str:
     """`src` with line comments blanked (strings kept), same length."""
-    pattern = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*', re.S)
+    pattern = re.compile(STRING + r"|//[^\n]*", re.S)
     return pattern.sub(
-        lambda m: m.group() if m.group().startswith('"') else " " * len(m.group()), src
+        lambda m: " " * len(m.group()) if m.group().startswith("//") else m.group(), src
     )
 
 
@@ -82,23 +88,27 @@ def opening_tag(src: str, start: int) -> str:
 
 
 def in_string(src: str) -> list[tuple[int, int]]:
-    return [m.span() for m in re.finditer(r'"(?:\\.|[^"\\])*"', src, re.S)]
+    return [m.span() for m in re.finditer(STRING, src, re.S)]
 
 
 def scan(src: str) -> tuple[list[tuple[int, str]], set[str]]:
     """The violations (line, what) and the literal ids of one file."""
     src = blank_comments(src)
-    # Unit tests hold no views.
-    src = src.split("#[cfg(test)]\nmod tests")[0]
     strings = in_string(src)
     bad: list[tuple[int, str]] = []
-    ids = {m.group(1) for m in PROP.finditer(src)}
+    ids: set[str] = set()
+    for component, value in PROP.findall(src):
+        # The dialog's prop is the prefix of its two buttons' ids.
+        dialog = component == "ConfirmDialog"
+        ids |= {f"{value}-confirm", f"{value}-cancel"} if dialog else {value}
     for m in TAG.finditer(src):
         if any(a < m.start() < b for a, b in strings):
             continue
         tag = opening_tag(src, m.start())
         line = src.count("\n", 0, m.start()) + 1
         control = CONTROL.search(tag)
+        if control and HELD.search(tag) and "data-gesture=" not in tag:
+            bad.append((line, f"<{m.group(1)}> is held but has no data-gesture"))
         if control:
             if control.group(1) is not None:
                 ids.add(control.group(1))

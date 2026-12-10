@@ -27,12 +27,13 @@ export async function rows(page: Page): Promise<Row[]> {
 export const count = (all: Row[], at: string, control: string, kind: string) =>
   all.find((r) => r.page === at && r.control === control && r.kind === kind)?.count ?? 0;
 
-/** The page is hidden: it sends what it recorded. */
+/**
+ * The page is hidden, so it sends what it recorded. Read the summary with
+ * `expect.poll` after it: the post is on its way.
+ */
 export async function hide(page: Page): Promise<void> {
-  const sent = page.waitForResponse((r) => r.url().endsWith("/api/ui-usage") && r.request().method() === "POST");
   await page.evaluate(() => {
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  expect((await sent).status()).toBe(204);
 }

@@ -1,6 +1,6 @@
 import { test, expect } from "./support/fixtures";
 import { dragFader, openMixer, strip } from "./support/session";
-import { asPerson, count, hide, rows } from "./support/usage";
+import { asPerson, count, hide, Row, rows } from "./support/usage";
 
 // The usage log (#150). Counts are compared with a read before: the log is
 // shared by the whole run.
@@ -21,15 +21,20 @@ test.describe("a person's browser", () => {
     await dragFader(page, s, 0.1);
     await page.waitForTimeout(600);
     await dragFader(page, s, -0.1);
+    // A mouse moves the pan slider at once: that is its change.
+    await s.locator(".pan-slider").click({ position: { x: 5, y: 5 } });
+    await s.locator(".pan-slider").dblclick();
+    await expect(s.locator(".pan-slider")).toHaveClass(/centered/);
     await hide(page);
 
+    const more = (all: Row[], control: string, kind: string) =>
+      count(all, "/:member", control, kind) - count(before, "/:member", control, kind);
+    await expect.poll(async () => more(await rows(page), "settings-open", "click")).toBe(1);
     const after = await rows(page);
-    const more = (control: string, kind: string) =>
-      count(after, "/:member", control, kind) - count(before, "/:member", control, kind);
-    expect(more("settings-open", "click")).toBe(1);
-    expect(more("settings-close", "click")).toBe(1);
-    expect(more("channel-level", "gesture")).toBe(2);
-    expect(more("channel-level", "click")).toBe(0);
+    expect(more(after, "settings-close", "click")).toBe(1);
+    expect(more(after, "channel-level", "gesture")).toBe(2);
+    expect(more(after, "channel-level", "click")).toBe(0);
+    expect(more(after, "pan", "change")).toBeGreaterThanOrEqual(1);
     const row = after.find((r) => r.control === "settings-open")!;
     expect(row.days).toBeGreaterThanOrEqual(1);
     expect(Math.abs(Date.now() - row.last_ms)).toBeLessThan(60_000);
@@ -43,8 +48,19 @@ test.describe("a person's browser", () => {
       await page.locator(".numpad-btn", { hasText: new RegExp(`^${digit}$`) }).click();
     }
     await hide(page);
-    const after = await rows(page);
-    expect(count(after, "/login", "pin-digit", "click") - count(before, "/login", "pin-digit", "click")).toBe(3);
+    await expect
+      .poll(async () => count(await rows(page), "/login", "pin-digit", "click") - count(before, "/login", "pin-digit", "click"))
+      .toBe(3);
+  });
+
+  test("a logout is recorded although it ends the login", async ({ page }) => {
+    const logouts = async () => count(await rows(page), "/:member", "logout", "click");
+    const before = await logouts();
+    await openMixer(page, "member3");
+    await page.locator(".settings-btn").click();
+    await page.locator(".logout-btn").click();
+    await expect(page.locator(".member-card").first()).toBeVisible();
+    await expect.poll(async () => (await logouts()) - before).toBe(1);
   });
 });
 

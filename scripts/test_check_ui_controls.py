@@ -35,7 +35,10 @@ class Controls(unittest.TestCase):
 
     def test_an_element_that_handles_a_press_is_a_control(self):
         self.assertEqual(bad('<div class="row" on:click=f>'), [1])
-        self.assertEqual(bad('<div class="row" on:touchstart=f data-control=control>'), [])
+        self.assertEqual(bad('<div class="row" on:touchstart=f data-control=control>'), [1])
+        self.assertEqual(
+            bad('<div on:touchstart=f data-control=control data-gesture="hold">'), []
+        )
         self.assertEqual(bad('<div class="row">'), [])
 
     def test_overlays_are_no_controls(self):
@@ -46,6 +49,14 @@ class Controls(unittest.TestCase):
     def test_comments_and_strings_are_no_views(self):
         self.assertEqual(bad('// <button>\n/// `<input type="range">`\n'), [])
         self.assertEqual(bad('let s = "<button>";'), [])
+
+    def test_a_view_after_the_tests_or_a_quote_character_is_read(self):
+        self.assertEqual(bad("#[cfg(test)]\nmod tests {}\n<button>"), [3])
+        self.assertEqual(bad("let q = '\"';\n<button>"), [2])
+
+    def test_a_dialogs_prop_names_its_two_buttons(self):
+        src = '<ConfirmDialog\n visible=v\n control="x" />'
+        self.assertEqual(cuc.scan(src), ([], {"x-confirm", "x-cancel"}))
 
     def test_ids_are_collected_and_checked(self):
         src = '<button data-control="a-1"><Fader control="level" />'

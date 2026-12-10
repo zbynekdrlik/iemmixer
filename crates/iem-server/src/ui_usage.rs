@@ -1,16 +1,18 @@
 //! The UI's usage log (#150, rules in `iem_core::usage`): one file of JSON
 //! lines per day of the box's calendar, `<config dir>/ui-usage/YYYY-MM-DD.jsonl`,
-//! kept [`KEEP_DAYS`] days. `POST /api/ui-usage` takes a page's events
-//! without a token (the landing and login pages have none), so ids are
-//! strict and a day's file is capped; `GET` is the engineer's summary.
+//! kept [`KEEP_DAYS`] days. `POST /api/ui-usage` takes a page's events: a
+//! mixer page's with its token, those of the landing and login pages without
+//! one. The server is on the internet, so ids are strict, a day's file is
+//! capped, and posts without a token get only a small part of it: a stranger
+//! cannot crowd out the band's. `GET` is the engineer's summary.
 
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use axum::extract::{DefaultBodyLimit, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::post;
 use axum::{Json, Router};
 use iem_core::ApiError;
@@ -27,8 +29,11 @@ use crate::AppState;
 pub const KEEP_DAYS: u32 = 400;
 
 /// A day's file stops growing here: about 10 000 uses, far more than a
-/// band makes, and what a stranger's posts can fill.
+/// band makes.
 const MAX_DAY_BYTES: u64 = 1_048_576;
+
+/// The part of it posts without a token can fill (since the server started).
+const MAX_PUBLIC_BYTES: u64 = 131_072;
 
 /// A full batch of the longest ids fits.
 const MAX_BODY: usize = 16_384;
@@ -42,20 +47,44 @@ struct Line {
     kind: UsageKind,
 }
 
+/// Who sent a post.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sender {
+    /// A page with a valid token.
+    Band,
+    /// No token: the landing and login pages, or a stranger.
+    Public,
+}
+
+/// What was written on the day of the last post.
+#[derive(Default)]
+struct Written {
+    day: Date,
+    public_bytes: u64,
+    /// A full day is logged once, not once per post.
+    warned: bool,
+}
+
 pub struct UsageStore {
     dir: PathBuf,
-    /// One writer at a time: the cap is checked before the append.
-    write: Mutex<()>,
+    /// One writer at a time: the caps are checked before the append.
+    written: Mutex<Written>,
     max_day_bytes: u64,
+    max_public_bytes: u64,
 }
 
 impl UsageStore {
     pub fn new(config_dir: &Path) -> Self {
         Self {
             dir: config_dir.join("ui-usage"),
-            write: Mutex::new(()),
+            written: Mutex::default(),
             max_day_bytes: MAX_DAY_BYTES,
+            max_public_bytes: MAX_PUBLIC_BYTES,
         }
+    }
+
+    fn written(&self) -> MutexGuard<'_, Written> {
+        self.written.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn file(&self, day: Date) -> PathBuf {
@@ -67,6 +96,7 @@ impl UsageStore {
     pub fn append(
         &self,
         events: &[UsageEvent],
+        sender: Sender,
         now: Timestamp,
         tz: &TimeZone,
     ) -> io::Result<usize> {
@@ -87,31 +117,64 @@ impl UsageStore {
             text.push('\n');
             *n += 1;
         }
-        let _one = self.write.lock().unwrap_or_else(PoisonError::into_inner);
-        std::fs::create_dir_all(&self.dir)?;
+        let today = now.to_zoned(tz.clone()).date();
+        let mut written = self.written();
+        if written.day != today {
+            *written = Written {
+                day: today,
+                ..Written::default()
+            };
+        }
         let mut stored = 0;
         for (day, (text, n)) in days {
-            let path = self.file(day);
-            let size = match std::fs::metadata(&path) {
-                Ok(m) => m.len(),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    self.prune(now.to_zoned(tz.clone()).date())?;
-                    0
+            let size = text.len() as u64;
+            let room =
+                sender == Sender::Band || written.public_bytes + size <= self.max_public_bytes;
+            if !room || !self.write(day, today, &text)? {
+                if !written.warned {
+                    written.warned = true;
+                    tracing::warn!(%day, ?sender, "ui usage: no room left today, events are dropped");
                 }
-                Err(e) => return Err(e),
-            };
-            if size + text.len() as u64 > self.max_day_bytes {
-                tracing::warn!(%day, dropped = n, "ui usage: the day's file is full");
                 continue;
             }
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)?
-                .write_all(text.as_bytes())?;
+            if sender == Sender::Public {
+                written.public_bytes += size;
+            }
             stored += n;
         }
         Ok(stored)
+    }
+
+    /// Appends `text` to `day`'s file; false when the file is full.
+    fn write(&self, day: Date, today: Date, text: &str) -> io::Result<bool> {
+        std::fs::create_dir_all(&self.dir)?;
+        let path = self.file(day);
+        if !path.try_exists()?
+            && let Err(e) = self.prune(today)
+        {
+            // An old file that stays is no reason to lose today's.
+            tracing::error!(error = %e, "ui usage: pruning failed");
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(&path)?;
+        let size = file.metadata()?.len();
+        if size + text.len() as u64 > self.max_day_bytes {
+            return Ok(false);
+        }
+        // A line a power cut left unfinished must not swallow the next one.
+        let mut last = *b"\n";
+        if size > 0 {
+            file.seek(SeekFrom::End(-1))?;
+            file.read_exact(&mut last)?;
+        }
+        if last != *b"\n" {
+            file.write_all(b"\n")?;
+        }
+        file.write_all(text.as_bytes())?;
+        Ok(true)
     }
 
     /// The stored days with their files, oldest first.
@@ -205,11 +268,32 @@ fn failed(what: &'static str, e: &dyn std::fmt::Display) -> Reject {
     )
 }
 
+/// Who sent the request: nobody's token is a refusal, no token is the public.
+async fn sender(state: &AppState, headers: &HeaderMap) -> Result<Sender, Reject> {
+    let Some(value) = headers.get(header::AUTHORIZATION) else {
+        return Ok(Sender::Public);
+    };
+    let token = value.to_str().ok().and_then(|h| h.strip_prefix("Bearer "));
+    let claims = {
+        let config = state.config.read().await;
+        crate::mixer_ws::claims_of(token, &config.jwt_secret)?
+    };
+    if !crate::auth::subject_known(state, &claims) {
+        return Err(crate::auth::subject_gone());
+    }
+    Ok(Sender::Band)
+}
+
 /// `POST /api/ui-usage`: a page's events.
 async fn post_usage(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(events): Json<Vec<UsageEvent>>,
 ) -> Result<StatusCode, Reject> {
+    let sender = sender(&state, &headers).await?;
+    if sender == Sender::Public && !events.iter().all(|e| e.page.is_public()) {
+        return Err((StatusCode::UNAUTHORIZED, Json(ApiError::unauthorized())));
+    }
     if events.len() > MAX_BATCH || !events.iter().all(|e| is_control_id(&e.control)) {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -218,7 +302,7 @@ async fn post_usage(
     }
     let store = state.usage_store.clone();
     tokio::task::spawn_blocking(move || {
-        store.append(&events, Timestamp::now(), &TimeZone::system())
+        store.append(&events, sender, Timestamp::now(), &TimeZone::system())
     })
     .await
     .map_err(|e| failed("store", &e))?

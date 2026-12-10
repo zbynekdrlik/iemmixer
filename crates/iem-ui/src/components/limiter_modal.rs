@@ -312,7 +312,7 @@ fn LimiterSlider(
                     }
                 }
                 data-control="limiter-level"
-                data-gesture=""
+                data-gesture="double-tap"
                 on:pointerdown=handle_pointerdown
                 on:pointermove=handle_pointermove
                 on:pointerup=handle_pointerup

@@ -342,6 +342,8 @@ pub fn SettingsModal(
                                 // does this synchronously then spawn_local's an async block —
                                 // logout never blocks on it. (reaperiem#188)
                                 crate::pages::mixer::push::unsubscribe_from_push();
+                                // The log's events need the token too (#150).
+                                crate::usage::flush();
                                 // Clear auth state
                                 crate::auth::clear_auth();
                                 // Navigate to the landing page once this click has

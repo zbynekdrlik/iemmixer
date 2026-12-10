@@ -597,7 +597,7 @@ pub fn Fader(
                 classes.join(" ")
             }
             data-control=control
-            data-gesture=""
+            data-gesture=move || if double_tap_enabled.get() { "double-tap" } else { "hold" }
             on:touchstart=handle_touchstart
             on:touchmove=handle_touchmove
             on:touchend=handle_touchend
