@@ -97,7 +97,9 @@ impl Recorder {
                 out.push(p.entry);
             }
         }
-        out.sort_by_key(|e| e.ts_ms);
+        // Oldest first; one millisecond's entries in control order, so a
+        // file's order never depends on the map's.
+        out.sort_by(|a, b| (a.ts_ms, &a.control).cmp(&(b.ts_ms, &b.control)));
         out
     }
 }

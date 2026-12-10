@@ -128,8 +128,16 @@ async fn a_drag_is_one_entry_first_old_last_new() {
     );
     let found = written(&s).await;
     assert_eq!(found.len(), 2, "{found:?}");
-    let drag = &found[0];
-    assert_eq!(drag.control, "level/member4/keys/gain_db");
+    // Both may fall in one millisecond: the drag is the one after the first set.
+    assert!(
+        found
+            .iter()
+            .all(|e| e.control == "level/member4/keys/gain_db")
+    );
+    let drag = found
+        .iter()
+        .find(|e| e.old != json!(-150.0))
+        .expect("the drag");
     assert_eq!((&drag.old, &drag.new), (&json!(-20.0), &json!(-9.0)));
     // Nothing for a command the engine never got.
     let page = s.page("member4").unwrap();
