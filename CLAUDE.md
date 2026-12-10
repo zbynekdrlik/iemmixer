@@ -15,6 +15,7 @@ An in-ear-monitor mixer for a band: a native Rust audio engine with its own Dant
 - CI Rust toolchain, `--locked`, mutation gate → `.claude/rules/ci-rust-toolchain.md`
 - Leptos `view!` gotchas and disposal safety → `.claude/rules/leptos-view-macro.md`
 - UI usage log: every control's `data-control` id, the summary endpoint, reading it before a UI change → `.claude/rules/ui-usage.md`
+- Audit log of mix changes (who, login, device, old/new; `GET /api/audit`, every mix-changing path passes an `audit::Actor`) → `.claude/rules/audit-log.md`
 - Engine core, RT contract at B = 32, site `[engine]` table, protocol, persistence, pipes, rtsan/bench → `.claude/rules/engine.md`
 - Server ↔ engine: ids, pan/dB domains, echoes, solo, talk lock → `.claude/rules/server-engine.md`
 - Cloudflare tunnel watchdog, LAN URL / public host → `.claude/rules/tunnel-watchdog.md`
