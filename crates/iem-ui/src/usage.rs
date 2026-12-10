@@ -203,6 +203,8 @@ pub fn flush() {
     if events.is_empty() {
         return;
     }
+    // Public pages need no token, and an ended one would lose their events.
+    let token = token.filter(|_| events.iter().any(|e| !e.page.is_public()));
     if let Ok(request) = request(&events, token.as_deref())
         && let Some(window) = web_sys::window()
     {

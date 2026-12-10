@@ -41,6 +41,12 @@ class Controls(unittest.TestCase):
         )
         self.assertEqual(bad('<div class="row">'), [])
 
+    def test_a_gesture_is_one_the_page_knows(self):
+        for value, want in (("hold", []), ("hodl", [1]), ("", [1])):
+            self.assertEqual(
+                bad(f'<div data-control="x" data-gesture="{value}">'), want, value
+            )
+
     def test_overlays_are_no_controls(self):
         self.assertEqual(bad('<div class="eq-overlay" on:click=close>'), [])
         src = 'class=move || if v { "modal-overlay visible" } else { "modal-overlay" }'

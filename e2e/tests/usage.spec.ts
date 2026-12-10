@@ -25,11 +25,13 @@ test.describe("a person's browser", () => {
     await s.locator(".pan-slider").click({ position: { x: 5, y: 5 } });
     await s.locator(".pan-slider").dblclick();
     await expect(s.locator(".pan-slider")).toHaveClass(/centered/);
+    await page.locator(".settings-btn").click();
     await hide(page);
 
     const more = (all: Row[], control: string, kind: string) =>
       count(all, "/:member", control, kind) - count(before, "/:member", control, kind);
-    await expect.poll(async () => more(await rows(page), "settings-open", "click")).toBe(1);
+    // The last action's post is in: so are the earlier ones.
+    await expect.poll(async () => more(await rows(page), "settings-open", "click")).toBe(2);
     const after = await rows(page);
     expect(more(after, "settings-close", "click")).toBe(1);
     expect(more(after, "channel-level", "gesture")).toBe(2);

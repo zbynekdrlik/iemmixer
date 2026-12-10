@@ -40,6 +40,8 @@ PROP = re.compile(r'<([A-Z]\w*)\s[^<>]*?(?<![-\w])control="([^"]*)"')
 STRING = r"""'(?:"|\\.)'|"(?:\\.|[^"\\])*\""""
 ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 MAX_ID = 48
+# `iem_core::usage::Gesture::of`.
+GESTURES = ("press", "hold", "double-tap")
 
 # Classes (the first in the element's `class`) of elements that handle a
 # click without being a control.
@@ -107,8 +109,11 @@ def scan(src: str) -> tuple[list[tuple[int, str]], set[str]]:
         tag = opening_tag(src, m.start())
         line = src.count("\n", 0, m.start()) + 1
         control = CONTROL.search(tag)
-        if control and HELD.search(tag) and "data-gesture=" not in tag:
+        gesture = re.search(r'\bdata-gesture=(?:"([^"]*)")?', tag)
+        if control and HELD.search(tag) and not gesture:
             bad.append((line, f"<{m.group(1)}> is held but has no data-gesture"))
+        if gesture and gesture.group(1) is not None and gesture.group(1) not in GESTURES:
+            bad.append((line, f"data-gesture {gesture.group(1)!r} is none of {GESTURES}"))
         if control:
             if control.group(1) is not None:
                 ids.add(control.group(1))

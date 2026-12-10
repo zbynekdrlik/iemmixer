@@ -182,13 +182,19 @@ test.describe("Phone (375 px, touch)", () => {
     };
 
     const from = await centre();
-    await touch("touchStart", from.x, from.y);
-    for (let i = 1; i <= 15; i++) {
-      await touch("touchMove", from.x, from.y - i * 8);
+    // The finger must be on its way before the fader's 150 ms are over (then
+    // it would take the press), so the start and the first moves go out
+    // together; the swipe itself lasts longer than that.
+    await Promise.all([
+      touch("touchStart", from.x, from.y),
+      ...[20, 40, 60].map((dy) => touch("touchMove", from.x, from.y - dy)),
+    ]);
+    for (let dy = 65; dy <= 120; dy += 5) {
+      await touch("touchMove", from.x, from.y - dy);
       await page.waitForTimeout(20);
     }
     await touch("touchEnd");
-    expect(await list.evaluate((el) => el.scrollTop), "the swipe scrolled the list").toBeGreaterThan(0);
+    await expect.poll(() => list.evaluate((el) => el.scrollTop), "the swipe scrolled the list").toBeGreaterThan(0);
 
     // Held on the spot: the fader activates, its level stays.
     await list.evaluate((el) => el.scrollTo(0, 0));

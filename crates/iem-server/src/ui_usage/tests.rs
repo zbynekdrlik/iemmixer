@@ -197,7 +197,7 @@ fn an_old_day_that_cannot_be_pruned_stops_nothing() {
 
 #[tracing_test::traced_test]
 #[test]
-fn strangers_fill_only_their_part_of_a_day_and_the_log_says_it_once() {
+fn strangers_fill_only_their_part_of_a_day_and_each_full_part_is_logged_once() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = UsageStore::new(dir.path());
     let utc = TimeZone::UTC;
@@ -213,9 +213,14 @@ fn strangers_fill_only_their_part_of_a_day_and_the_log_says_it_once() {
         assert_eq!(store.append(&one, Sender::Public, now, &utc).unwrap(), 0);
     }
     assert_eq!(store.append(&one, Sender::Band, now, &utc).unwrap(), 1);
+    // The whole day full is news of its own.
+    store.max_day_bytes = 3 * line;
+    for _ in 0..2 {
+        assert_eq!(store.append(&one, Sender::Band, now, &utc).unwrap(), 0);
+    }
     logs_assert(|lines: &[&str]| {
         match lines.iter().filter(|l| l.contains("no room left")).count() {
-            1 => Ok(()),
+            2 => Ok(()),
             n => Err(format!("logged {n} times")),
         }
     });

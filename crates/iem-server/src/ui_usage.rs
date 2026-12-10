@@ -61,8 +61,8 @@ pub enum Sender {
 struct Written {
     day: Date,
     public_bytes: u64,
-    /// A full day is logged once, not once per post.
-    warned: bool,
+    /// No room left is logged once a day for each sender, not per post.
+    warned: Vec<Sender>,
 }
 
 pub struct UsageStore {
@@ -131,8 +131,8 @@ impl UsageStore {
             let room =
                 sender == Sender::Band || written.public_bytes + size <= self.max_public_bytes;
             if !room || !self.write(day, today, &text)? {
-                if !written.warned {
-                    written.warned = true;
+                if !written.warned.contains(&sender) {
+                    written.warned.push(sender);
                     tracing::warn!(%day, ?sender, "ui usage: no room left today, events are dropped");
                 }
                 continue;
