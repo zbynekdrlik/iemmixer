@@ -90,7 +90,14 @@ async fn a_ui_command_changes_the_engine_and_tells_the_other_sessions() {
         },
     )
     .unwrap();
-    s.apply(&page, cmds, Some(42)).await.unwrap();
+    s.apply(
+        &page,
+        cmds,
+        Some(42),
+        &crate::audit::Actor::test("member2", false, 42),
+    )
+    .await
+    .unwrap();
     let lvl = s
         .engine
         .mirror()
@@ -216,6 +223,7 @@ async fn mute_all_mutes_every_level_of_the_engineers_mix() {
         &page,
         vec![view::mute_all(&site, &page, &Viewer::of_page(&page))],
         None,
+        &crate::audit::Actor::test("engineer", true, 11),
     )
     .await
     .unwrap();
@@ -249,10 +257,15 @@ async fn a_preset_ramp_lands_exactly_on_its_target() {
     target
         .groups
         .insert(iem_engine_proto::GroupId::new("stems"), -1.5);
-    let (sent, skipped) =
-        crate::preset_routes::apply_ramp(&s, &page, &target.sends, &target.groups)
-            .await
-            .unwrap();
+    let (sent, skipped) = crate::preset_routes::apply_ramp(
+        &s,
+        &page,
+        &target.sends,
+        &target.groups,
+        &crate::audit::Actor::test("engineer", true, 9),
+    )
+    .await
+    .unwrap();
     assert_eq!((sent, skipped), (32 + 1, 0));
     let now = crate::band_store::capture(&site, &s.engine.mirror(), &page);
     assert_eq!(now.sends, target.sends);
@@ -270,12 +283,26 @@ async fn a_solo_masks_the_other_channels_and_clears() {
         soloed: ids.iter().map(|x| x.to_string()).collect(),
     };
     let cmds = view::command(&site, &s.engine.mirror(), &page, &v, &solo(&["mic4"])).unwrap();
-    s.apply(&page, cmds, None).await.unwrap();
+    s.apply(
+        &page,
+        cmds,
+        None,
+        &crate::audit::Actor::test("member4", false, 7),
+    )
+    .await
+    .unwrap();
     let chs = view::channels(&site, &s.engine.mirror(), &page, &v);
     assert!(!chs.iter().find(|c| c.id == "mic4").unwrap().muted);
     assert!(chs.iter().filter(|c| c.id != "mic4").all(|c| c.muted));
     let cmds = view::command(&site, &s.engine.mirror(), &page, &v, &solo(&[])).unwrap();
-    s.apply(&page, cmds, None).await.unwrap();
+    s.apply(
+        &page,
+        cmds,
+        None,
+        &crate::audit::Actor::test("member4", false, 7),
+    )
+    .await
+    .unwrap();
     assert!(
         view::channels(&site, &s.engine.mirror(), &page, &v)
             .iter()

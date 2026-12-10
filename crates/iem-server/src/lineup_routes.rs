@@ -142,11 +142,33 @@ async fn get_lineup(
 /// this handler, never a switch half-way (#58 review).
 async fn post_switch(
     State(state): State<AppState>,
+    device: crate::audit::Device,
     headers: HeaderMap,
     Json(req): Json<SwitchRequest>,
 ) -> Result<StatusCode, Reject> {
     let claims = bearer(&state, &headers).await?;
-    let switch = tokio::spawn(async move { switch_lineup(&state, &req.to, &claims).await });
+    let switch = tokio::spawn(async move {
+        let from = state.roster().map(|r| r.lineup().id.clone());
+        let done = switch_lineup(&state, &req.to, &claims).await;
+        if done.is_ok() {
+            // One entry: a switch changes whose mixes play, not a setting
+            // (#153).
+            let viewer = crate::view::Viewer {
+                sub: claims.sub.clone(),
+                engineer: claims.engineer,
+            };
+            let actor =
+                crate::audit::Actor::http(&state, &viewer, crate::audit::Via::Lineup, device);
+            state.audit_event(
+                &actor,
+                None,
+                "lineup",
+                serde_json::Value::from(from),
+                serde_json::Value::from(req.to.clone()),
+            );
+        }
+        done
+    });
     switch
         .await
         .map_err(|e| {

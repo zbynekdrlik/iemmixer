@@ -160,15 +160,17 @@ async fn unpin_snapshot(
 async fn restore_snapshot(
     State(state): State<AppState>,
     Path((member, timestamp)): Path<(String, i64)>,
+    device: crate::audit::Device,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<serde_json::Value>, Reject> {
-    let (page, m) = member_page(&state, &headers, &member).await?;
+    let (page, m, viewer) = crate::preset_routes::member_page_of(&state, &headers, &member).await?;
+    let actor = crate::audit::Actor::http(&state, &viewer, crate::audit::Via::Snapshot, device);
     let snap = state
         .band()
         .snapshot(&m, timestamp)
         .map_err(|e| store_error(e, "reading the history"))?
         .ok_or((StatusCode::NOT_FOUND, Json(ApiError::not_found("Snapshot"))))?;
-    let (restored, skipped) = apply_ramp(&state, &page, &snap.sends, &snap.groups).await?;
+    let (restored, skipped) = apply_ramp(&state, &page, &snap.sends, &snap.groups, &actor).await?;
     tracing::info!(member = %m, timestamp, restored, skipped, "snapshot restored");
     Ok(Json(
         serde_json::json!({ "restored": restored, "skipped": skipped }),

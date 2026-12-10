@@ -166,6 +166,7 @@ fn record_failure(state: &AppState, client: &ClientKey, member: &str, now: Insta
 pub async fn login(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    device: crate::audit::Device,
     headers: HeaderMap,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, Rejection> {
@@ -207,11 +208,13 @@ pub async fn login(
     match matched {
         PinMatch::Engineer => {
             state.login_guard.record_success(&client, &req.member);
+            logged_in(&state, ENGINEER_ID, true, &req.member, device);
             issue_token_at(&config, ENGINEER_ID, true, issued)
                 .map_err(|e| Rejection::from(e.into_response()))
         }
         PinMatch::Member => {
             state.login_guard.record_success(&client, &req.member);
+            logged_in(&state, &req.member, false, &req.member, device);
             issue_token_at(&config, &req.member, false, issued)
                 .map_err(|e| Rejection::from(e.into_response()))
         }
@@ -225,6 +228,44 @@ pub async fn login(
             )))
         }
     }
+}
+
+/// A successful login (#153): an info line and an audit entry with the
+/// login (`sub`, `engineer`), the tile it was typed on (`tile`: the engineer's
+/// PIN works on any tile) and the device.
+fn logged_in(
+    state: &AppState,
+    sub: &str,
+    engineer: bool,
+    tile: &str,
+    device: crate::audit::Device,
+) {
+    tracing::info!(
+        sub,
+        engineer,
+        tile,
+        addr = device.addr.as_deref().unwrap_or("-"),
+        origin = device.origin.as_deref().unwrap_or("-"),
+        agent = device.agent.as_deref().unwrap_or("-"),
+        device = device.id.as_deref().unwrap_or("-"),
+        "login"
+    );
+    let actor = crate::audit::Actor {
+        sub: sub.to_string(),
+        engineer,
+        via: crate::audit::Via::Login,
+        ctx: state.next_session(),
+        session: None,
+        device,
+    };
+    let person = (!engineer).then(|| sub.to_string());
+    state.audit_event(
+        &actor,
+        person,
+        "login",
+        serde_json::Value::Null,
+        serde_json::Value::from(tile),
+    );
 }
 
 /// Seconds since 1970 (0 before it).

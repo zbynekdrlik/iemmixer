@@ -26,10 +26,12 @@ pub fn backup_routes() -> Router<AppState> {
         .route("/api/backups/capture", post(trigger_capture))
 }
 
-async fn engineer(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), Reject> {
+async fn engineer(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Result<iem_core::AuthClaims, Reject> {
     crate::routes::require_engineer(state, headers)
         .await
-        .map(|_| ())
         .map_err(|(code, body)| {
             if code == StatusCode::UNAUTHORIZED {
                 (
@@ -153,22 +155,34 @@ async fn preview_backup(
 async fn restore_backup(
     State(state): State<AppState>,
     Path(filename): Path<String>,
+    device: crate::audit::Device,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<RestoreResult>, Reject> {
-    engineer(&state, &headers).await?;
+    let claims = engineer(&state, &headers).await?;
+    let viewer = crate::view::Viewer {
+        sub: claims.sub,
+        engineer: claims.engineer,
+    };
+    let actor = crate::audit::Actor::http(&state, &viewer, crate::audit::Via::Restore, device);
     // On a task of its own: a client that goes away drops this handler,
     // never a restore half-way (#58 review).
-    tokio::spawn(restore(state, filename)).await.map_err(|e| {
-        tracing::error!(error = %e, "the restore's task failed");
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiError::new("RESTORE_FAILED", "the restore's task failed")),
-        )
-    })?
+    tokio::spawn(restore(state, filename, actor))
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "the restore's task failed");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ApiError::new("RESTORE_FAILED", "the restore's task failed")),
+            )
+        })?
 }
 
 /// The restore of [`restore_backup`], on a task of its own.
-async fn restore(state: AppState, filename: String) -> Result<Json<RestoreResult>, Reject> {
+async fn restore(
+    state: AppState,
+    filename: String,
+    actor: crate::audit::Actor,
+) -> Result<Json<RestoreResult>, Reject> {
     // Never beside a band switch (#58): one of them at a time, and none
     // while a switch a restart cut short is unfinished.
     let busy = || crate::routes::switching(crate::view::ViewError::Switching);
@@ -181,11 +195,12 @@ async fn restore(state: AppState, filename: String) -> Result<Json<RestoreResult
     let b = load(&state, &filename)?;
     let preview = preview_of(&state, &b)?;
     // What the backup lacks (added to the topology after it) stays as it is.
-    let (mut import, held) = {
+    let (mut import, held, before) = {
         let mirror = state.engine.mirror();
         (
             crate::backup::keep_running(&b.state, &mirror.state),
             crate::roster_watch::state_digest(&mirror.state),
+            mirror.state.clone(),
         )
     };
     // The active lineup's rules hold, as after a switch (#58 review); what
@@ -213,6 +228,8 @@ async fn restore(state: AppState, filename: String) -> Result<Json<RestoreResult
                 Json(ApiError::new("RESTORE_FAILED", e.to_string())),
             )
         })?;
+    // Every field the restore changed, the engineer's (#153).
+    state.audit_import(&actor, &before);
     if let Some(running) = &running {
         crate::roster_watch::note_running(&store, running);
     }

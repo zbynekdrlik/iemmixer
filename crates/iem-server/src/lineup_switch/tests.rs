@@ -441,7 +441,14 @@ async fn mix_changes_are_refused_while_switching() {
             .pinned
             .is_empty()
     );
-    let ramp = crate::preset_routes::apply_ramp(&state, &page, &[], &Default::default()).await;
+    let ramp = crate::preset_routes::apply_ramp(
+        &state,
+        &page,
+        &[],
+        &Default::default(),
+        &crate::audit::Actor::test("member1", false, 3),
+    )
+    .await;
     assert_eq!(ramp.unwrap_err().0, StatusCode::CONFLICT);
     let eng = token("engineer", true);
     let (status, json) = call(
