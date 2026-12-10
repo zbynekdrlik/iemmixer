@@ -236,7 +236,7 @@ pub fn MixerPage() -> impl IntoView {
     view! {
         <div class="app mixer">
             <header class="mixer-header">
-                <button class="back-btn" on:click=on_back>
+                <button data-control="mixer-back" class="back-btn" on:click=on_back>
                     "\u{2190}"
                 </button>
                 <h1>{move || {
@@ -260,6 +260,7 @@ pub fn MixerPage() -> impl IntoView {
                     }
                 >
                     <button
+                        data-control="solo-clear"
                         class="header-solo-btn"
                         aria-label="Clear solo"
                         on:click=move |_| {
@@ -277,7 +278,7 @@ pub fn MixerPage() -> impl IntoView {
                         <span class="solo-close">"\u{2715}"</span>
                     </button>
                 </Show>
-                <button class="settings-btn" on:click=move |_| { state.open_settings_modal(); }>
+                <button data-control="settings-open" class="settings-btn" on:click=move |_| { state.open_settings_modal(); }>
                     "\u{2699}"
                 </button>
                 <Show

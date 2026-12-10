@@ -35,6 +35,8 @@ jobs:
           python3 scripts/test_check_disposal_safety.py
       - name: Leptos disposal safety
         run: python3 scripts/check_disposal_safety.py
+      - name: Every UI control has a usage id
+        run: python3 scripts/check_ui_controls.py
       - name: Version consistency
         run: python3 scripts/check_version.py
       - name: Mutation exclusion line anchors

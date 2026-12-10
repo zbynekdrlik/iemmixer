@@ -108,6 +108,7 @@ pub fn ConsoleSection(
                                             <div class="settings-name">{i.name.clone()}</div>
                                         </div>
                                         <button
+                                            data-control="console-input-mute"
                                             class=if muted { "mute-btn on" } else { "mute-btn off" }
                                             on:click=move |_| set_input(id_mute.clone(), None, Some(!muted), None)
                                         >
@@ -115,6 +116,7 @@ pub fn ConsoleSection(
                                         </button>
                                         <div class="listen-boost-stepper">
                                             <button
+                                                data-control="console-trim-down"
                                                 class="boost-btn"
                                                 aria-label="Trim down"
                                                 on:click=move |_| set_input(id_down.clone(), Some(step_trim(trim, -1.0)), None, None)
@@ -123,6 +125,7 @@ pub fn ConsoleSection(
                                             </button>
                                             <span class="boost-value console-trim">{format_trim(trim)}</span>
                                             <button
+                                                data-control="console-trim-up"
                                                 class="boost-btn"
                                                 aria-label="Trim up"
                                                 on:click=move |_| set_input(id_up.clone(), Some(step_trim(trim, 1.0)), None, None)
@@ -131,6 +134,7 @@ pub fn ConsoleSection(
                                             </button>
                                         </div>
                                         <button
+                                            data-control="console-input-fx"
                                             class=if processing { "eq-band-toggle on" } else { "eq-band-toggle off" }
                                             title="Trim and EQ"
                                             on:click=move |_| set_input(id_fx.clone(), None, None, Some(!processing))
@@ -151,6 +155,7 @@ pub fn ConsoleSection(
                                             <div class="settings-desc">{crate::components::limiter_modal::format_active(m.active_seconds)}</div>
                                         </div>
                                         <button
+                                            data-control="console-limiter-reset"
                                             class="settings-action-btn"
                                             on:click=move |_| {
                                                 send(ws, &ClientMsg::ResetLimiterStats { mix: mix.clone() });
@@ -165,7 +170,7 @@ pub fn ConsoleSection(
                         </div>
                         <div class="console-pages">
                             {c.pages.into_iter().map(|p| view! {
-                                <a class="settings-action-btn console-page" href=format!("/{}", p.id)>{p.name}</a>
+                                <a data-control="console-page-open" class="settings-action-btn console-page" href=format!("/{}", p.id)>{p.name}</a>
                             }).collect_view()}
                         </div>
                         <div class="settings-desc console-logins">{login}</div>

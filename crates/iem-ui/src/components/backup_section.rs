@@ -118,6 +118,7 @@ pub fn BackupSection() -> impl IntoView {
                         view! {
                             <div
                                 class="settings-row"
+                                data-control="backup-pick"
                                 style=move || format!(
                                     "cursor: pointer; padding: 6px 8px; border-radius: 4px; {}",
                                     if selected.get().as_deref() == Some(&filename_for_style) { "background: rgba(255,255,255,0.1);" } else { "" }
@@ -228,6 +229,7 @@ pub fn BackupSection() -> impl IntoView {
                             })}
                         </div>
                         <button
+                            data-control="backup-restore"
                             class="settings-action-btn"
                             disabled=move || restoring.get() || change_count == 0
                             on:click=move |_| {

@@ -32,6 +32,7 @@ pub fn AlertButton(
 
     view! {
         <button
+            data-control="sos"
             class="alert-btn"
             class:active=move || active.get()
             on:click=on_click

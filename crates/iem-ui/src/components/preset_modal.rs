@@ -333,7 +333,7 @@ pub fn PresetModal(
             on:click=handle_overlay_click
         >
             <div class="modal">
-                <button class="modal-close" on:click=move |_| on_close.run(())>
+                <button data-control="presets-close" class="modal-close" on:click=move |_| on_close.run(())>
                     "\u{00D7}"
                 </button>
                 <h2>"Presety"</h2>
@@ -376,6 +376,7 @@ pub fn PresetModal(
                                                 </div>
                                                 <div class="preset-actions">
                                                     <button
+                                                        data-control="preset-load"
                                                         class="load-preset"
                                                         on:click=move |_| {
                                                             // reaperiem#205: block load when disconnected, with a Slovak message.
@@ -406,6 +407,7 @@ pub fn PresetModal(
                                                     </button>
                                                     {editable.then(|| view! {
                                                     <button
+                                                        data-control="preset-overwrite"
                                                         class="update-preset"
                                                         on:click=move |_| {
                                                             let name = name_overwrite.clone();
@@ -421,6 +423,7 @@ pub fn PresetModal(
                                                         "Prepísať"
                                                     </button>
                                                     <button
+                                                        data-control="preset-delete"
                                                         class="delete-preset"
                                                         on:click=move |_| {
                                                             let name = name_delete.clone();
@@ -448,6 +451,7 @@ pub fn PresetModal(
 
                 <div class="preset-input-row">
                     <input
+                        data-control="preset-name"
                         type="text"
                         class="preset-input"
                         placeholder="Názov presetu…"
@@ -455,7 +459,7 @@ pub fn PresetModal(
                         prop:value=move || new_name.get()
                         on:input=handle_input
                     />
-                    <button class="preset-save-btn" on:click=handle_save disabled=move || loading.get()>
+                    <button data-control="preset-save" class="preset-save-btn" on:click=handle_save disabled=move || loading.get()>
                         "Uložiť ako nový"
                     </button>
                 </div>
@@ -463,6 +467,7 @@ pub fn PresetModal(
         </div>
 
         <ConfirmDialog
+            control="preset-change"
             visible=confirm_visible
             title=confirm_title
             body=confirm_body

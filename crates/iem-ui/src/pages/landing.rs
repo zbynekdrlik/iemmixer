@@ -125,7 +125,7 @@ fn NetworkError(error: String, on_retry: impl Fn(()) + 'static) -> impl IntoView
                     </p>
                 }.into_any()
             }}
-            <button class="retry-btn" on:click=move |_| on_retry(())>
+            <button data-control="landing-retry" class="retry-btn" on:click=move |_| on_retry(())>
                 "Try Again"
             </button>
         </div>
@@ -194,7 +194,7 @@ fn MemberCard(member: MemberInfo) -> impl IntoView {
     let photo_url = format!("/api/members/{}/photo", member.id);
     let initial_fallback = initial.clone();
     view! {
-        <a href=href class=class>
+        <a data-control="member-tile" href=href class=class>
             <div class="avatar">
                 {if has_photo {
                     let fb = initial_fallback.clone();

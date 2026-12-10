@@ -353,6 +353,8 @@ pub fn PanKnob(
     view! {
         <div class="pan-container">
             <input
+                data-control="pan"
+                data-gesture=""
                 type="range"
                 class=move || {
                     let mut classes = vec!["pan-slider"];

@@ -79,6 +79,8 @@ fn crossed_integer(prev_raw: f32, new_raw: f32) -> Option<f32> {
 /// - Double-tap (touch) or double-click (mouse): Smooth animation to 0dB
 #[component]
 pub fn Fader(
+    /// The control's id in the usage log (#150)
+    control: &'static str,
     /// Current value in dB (reactive signal)
     value: Signal<f32>,
     /// Minimum value (default -60)
@@ -594,6 +596,8 @@ pub fn Fader(
                 if is_animating.get() { classes.push("animating"); }
                 classes.join(" ")
             }
+            data-control=control
+            data-gesture=""
             on:touchstart=handle_touchstart
             on:touchmove=handle_touchmove
             on:touchend=handle_touchend

@@ -329,7 +329,7 @@ pub fn EQModal(
                 // Header
                 <div class="eq-header">
                     <span class="eq-title">"EQ: " {move || track_name.get_value()}</span>
-                    <button class="eq-close-btn" on:click=move |_| on_close.run(())>
+                    <button data-control="eq-close" class="eq-close-btn" on:click=move |_| on_close.run(())>
                         "\u{2715}"
                     </button>
                 </div>
@@ -502,6 +502,7 @@ pub fn EQModal(
                                             <span class="eq-band-type">{band_type.clone()}</span>
                                             // Toggle band enabled/disabled
                                             <button
+                                                data-control="eq-band-toggle"
                                                 class=move || {
                                                     if enabled_sig.get() { "eq-band-toggle on" } else { "eq-band-toggle off" }
                                                 }
@@ -521,6 +522,7 @@ pub fn EQModal(
                                             />
                                             // Reset button
                                             <button
+                                                data-control="eq-band-reset"
                                                 class="eq-band-reset"
                                                 title="Reset band"
                                                 on:click=move |_| {
@@ -568,6 +570,7 @@ pub fn EQModal(
                                         <div class="eq-param-row">
                                             <label class="eq-param-label">"Freq"</label>
                                             <EqSlider
+                                                control="eq-freq"
                                                 value=Signal::derive(move || {
                                                     let hz = freq_hz_sig.get().clamp(UI_FREQ_MIN_HZ, UI_FREQ_MAX_HZ);
                                                     let log_min = UI_FREQ_MIN_HZ.ln();
@@ -621,6 +624,7 @@ pub fn EQModal(
                                         <div class="eq-param-row">
                                             <label class="eq-param-label">"Gain"</label>
                                             <EqSlider
+                                                control="eq-gain"
                                                 value=Signal::derive(move || {
                                                     // Single source of truth — the engine's dB.
                                                     // Slider VISUAL range fixed at ±12 dB for UX
@@ -682,6 +686,7 @@ pub fn EQModal(
                                         <div class="eq-param-row">
                                             <label class="eq-param-label">"BW"</label>
                                             <EqSlider
+                                                control="eq-bandwidth"
                                                 value=Signal::derive(move || {
                                                     let oct = bw_oct_sig.get().clamp(UI_BW_MIN_OCT, UI_BW_MAX_OCT);
                                                     (oct - UI_BW_MIN_OCT) / (UI_BW_MAX_OCT - UI_BW_MIN_OCT)
@@ -746,6 +751,8 @@ pub fn EQModal(
 /// v1.107.0: Double-tap to default value support.
 #[component]
 fn EqSlider(
+    /// The control's id in the usage log (#150)
+    control: &'static str,
     /// Current normalized value (0-1) from parent signal
     value: Signal<f32>,
     /// Called when value changes during drag
@@ -1051,6 +1058,8 @@ fn EqSlider(
                 if is_activated.get() { classes.push("active"); }
                 classes.join(" ")
             }
+            data-control=control
+            data-gesture=""
             on:touchstart=handle_touchstart
             on:touchmove=handle_touchmove
             on:touchend=handle_touchend

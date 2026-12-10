@@ -14,6 +14,7 @@ pub mod lineup;
 pub mod roster;
 pub mod tunnel;
 pub mod types;
+pub mod usage;
 pub mod ws;
 
 pub use backup::{

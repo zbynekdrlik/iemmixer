@@ -178,6 +178,7 @@ pub fn LineupSwitch(
         <div class="lineup-switch" data-testid="lineup-switch">
             <div class="lineup-switch-row">
                 <select
+                    data-control="lineup-target"
                     class="lineup-target"
                     data-testid="lineup-target"
                     prop:value=move || target().map(|t| t.id).unwrap_or_default()
@@ -190,6 +191,7 @@ pub fn LineupSwitch(
                     }).collect_view()}
                 </select>
                 <button
+                    data-control="lineup-switch"
                     class="settings-action-btn lineup-switch-btn"
                     data-testid="lineup-switch-button"
                     disabled=unavailable
@@ -202,6 +204,7 @@ pub fn LineupSwitch(
                 <div class=class data-testid="lineup-switch-message">{text}</div>
             })}
             <ConfirmDialog
+                control="lineup-switch"
                 visible=asking
                 title="Prepnúť kapelu?".to_string()
                 body=body

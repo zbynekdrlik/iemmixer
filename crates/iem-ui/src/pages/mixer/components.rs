@@ -201,6 +201,7 @@ pub(super) fn GlobalVolumeFader(
 
             <div class="fader-area">
                 <Fader
+                    control="volume-level"
                     value=level_signal
                     min=-60.0
                     max=12.0
@@ -215,6 +216,7 @@ pub(super) fn GlobalVolumeFader(
             <div class="channel-btns global-vol-btns">
                 <div class="db-display" data-value=move || level.get()>{move || format_db(level.get())}</div>
                 <button
+                    data-control="volume-eq"
                     class="eq-btn-small"
                     on:click=move |_| {
                         if let Some(mix) = page_mix.get() {
@@ -228,6 +230,7 @@ pub(super) fn GlobalVolumeFader(
                     "EQ"
                 </button>
                 <button
+                    data-control="volume-limiter"
                     class="limiter-btn-small"
                     on:click=move |_| {
                         if page_mix.get().is_some() {
@@ -240,6 +243,7 @@ pub(super) fn GlobalVolumeFader(
                     "LIM"
                 </button>
                 <button
+                    data-control="volume-mute"
                     class=move || if muted.get() { "mute-btn on" } else { "mute-btn off" }
                     on:click=on_mute_click
                 >
@@ -433,6 +437,7 @@ pub(super) fn StemsVolumeFader(
 
                 <div class="fader-area">
                     <Fader
+                        control="stems-level"
                         value=level_signal
                         min=-60.0
                         max=12.0
@@ -448,6 +453,7 @@ pub(super) fn StemsVolumeFader(
 
                 <div class="channel-btns">
                     <button
+                        data-control="stems-eq"
                         class="eq-btn-small"
                         on:click=move |_| {
                             if let Some(group) = stems_group.get() {
@@ -461,6 +467,7 @@ pub(super) fn StemsVolumeFader(
                         "EQ"
                     </button>
                     <button
+                        data-control="stems-mute"
                         class=move || if muted.get() { "mute-btn on" } else { "mute-btn off" }
                         on:click=on_mute_click
                     >
@@ -876,6 +883,7 @@ pub(super) fn ChannelList(
 
                             <div class="fader-area">
                                 <Fader
+                                    control="channel-level"
                                     value=level_signal
                                     min=-60.0
                                     max=12.0
@@ -895,12 +903,14 @@ pub(super) fn ChannelList(
 
                             <div class="channel-btns">
                                 <button
+                                    data-control="channel-solo"
                                     class=move || if is_soloed() { "solo-btn on" } else { "solo-btn off" }
                                     on:click=on_solo_click
                                 >
                                     "S"
                                 </button>
                                 <button
+                                    data-control="channel-mute"
                                     class=move || if muted_signal.get() { "mute-btn on" } else { "mute-btn off" }
                                     on:click=on_mute_click
                                 >
@@ -909,6 +919,7 @@ pub(super) fn ChannelList(
                             </div>
                             // Kebab menu button (⋮)
                             <button
+                                data-control="channel-menu"
                                 class=move || if open_menu.get() == Some(id) { "ch-menu-btn open" } else { "ch-menu-btn" }
                                 on:click=move |ev: web_sys::MouseEvent| {
                                     ev.stop_propagation();
@@ -924,6 +935,7 @@ pub(super) fn ChannelList(
                             <Show when=move || open_menu.get() == Some(id) fallback=|| ()>
                                 <div class="ch-menu-popup" on:click=move |ev: web_sys::MouseEvent| ev.stop_propagation()>
                                     <button
+                                        data-control="channel-pin"
                                         class=move || if ch_is_pinned() { "ch-menu-item pinned" } else { "ch-menu-item" }
                                         on:click=move |ev: web_sys::MouseEvent| { ev.stop_propagation(); on_pin_click(ev); { let _ = set_open_menu.try_set(None); }; }
                                     >
@@ -931,6 +943,7 @@ pub(super) fn ChannelList(
                                         {move || if ch_is_pinned() { "Unpin" } else { "Pin to Main" }}
                                     </button>
                                     <button
+                                        data-control="channel-hide"
                                         class="ch-menu-item"
                                         on:click=move |ev: web_sys::MouseEvent| { ev.stop_propagation(); on_hide_click(ev); { let _ = set_open_menu.try_set(None); }; }
                                     >
@@ -939,6 +952,7 @@ pub(super) fn ChannelList(
                                     </button>
                                     {if show_eq { Some(view! {
                                         <button
+                                            data-control="channel-eq"
                                             class="ch-menu-item"
                                             on:click=move |ev: web_sys::MouseEvent| {
                                                 ev.stop_propagation();
