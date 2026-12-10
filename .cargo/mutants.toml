@@ -71,6 +71,13 @@ exclude_re = [
   # The console's socket send: a web_sys WebSocket and its ready state (a
   # no-op off the browser).
   "iem-ui/src/components/console_section\\.rs.*(replace send with \\(\\)| in send$)",
+  # The usage log's browser side (#150): document listeners, pointer events,
+  # the fetch and its token. Its rules are the mutated iem_core::usage;
+  # e2e/tests/usage.spec.ts and mobile.spec.ts drive clicks, changes, drags,
+  # a scroll, two fingers, the logout and an automated browser.
+  "iem-ui/src/usage\\.rs",
+  # The WASM entry point: it mounts the app (every E2E spec).
+  "iem-ui/src/lib\\.rs.*replace main with \\(\\)",
   # The handshake's localStorage and location.reload().
   "iem-ui/src/handshake\\.rs.*\\b(last_reload|reload)\\b",
   # Mixer page state: signal constructors and modal toggles (browser-only).

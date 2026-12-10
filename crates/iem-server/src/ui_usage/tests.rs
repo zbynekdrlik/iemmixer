@@ -157,6 +157,16 @@ fn a_full_day_takes_no_more_and_the_next_day_does() {
 }
 
 #[test]
+fn no_use_yet_is_an_empty_summary_and_an_unreadable_log_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = UsageStore::new(dir.path());
+    assert_eq!(store.summary(day("2026-12-10"), 1).unwrap(), []);
+    // A file where the folder belongs.
+    std::fs::write(&store.dir, "").unwrap();
+    assert!(store.summary(day("2026-12-10"), 1).is_err());
+}
+
+#[test]
 fn a_line_cut_short_is_skipped() {
     let dir = tempfile::tempdir().unwrap();
     let store = UsageStore::new(dir.path());
