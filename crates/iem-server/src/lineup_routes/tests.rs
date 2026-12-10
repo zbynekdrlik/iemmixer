@@ -255,6 +255,23 @@ async fn the_switch_answers_by_its_outcome() {
         .unwrap();
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(state.roster().unwrap().active, "youth");
+    // #153: the switch is one entry with its login; the refused ones none.
+    state.audit_flush().await;
+    let found = state
+        .audit
+        .store
+        .query(&crate::audit::AuditQuery::default())
+        .unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let e = &found[0];
+    assert_eq!(
+        (e.control.as_str(), e.sub.as_str(), e.engineer, e.via),
+        ("lineup", "member3", false, crate::audit::Via::Lineup)
+    );
+    assert_eq!(
+        (&e.old, &e.new),
+        (&serde_json::json!("main"), &serde_json::json!("youth"))
+    );
     let _held = state.switching.lock().await;
     let (status, json) = switch(&api, &eng, "main").await;
     assert_eq!(
@@ -345,6 +362,23 @@ async fn a_pending_switch_answers_202_and_is_announced_once_done() {
     );
     assert!(state.frozen_now());
     assert!(seen.lock().unwrap().is_empty(), "not switched yet");
+    // #153: a pending switch is the leader's entry already (the replay
+    // finishes it).
+    state.audit_flush().await;
+    let found = state
+        .audit
+        .store
+        .query(&crate::audit::AuditQuery::default())
+        .unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (
+            found[0].control.as_str(),
+            found[0].sub.as_str(),
+            &found[0].new
+        ),
+        ("lineup", "member3", &serde_json::json!("youth"))
+    );
     let mut peer = fake::accept(&mut peers, test_topology()).await;
     fake::sync(&state.engine, &mut peer, 2, MixState::default()).await;
     fake::imports(&mut peer, 3).await;

@@ -1022,6 +1022,31 @@ async fn a_person_who_moves_sets_takes_their_mix() {
     assert_eq!(r.active, "main");
     assert_eq!(r.sha256, sha256_hex(text.as_bytes()));
     assert_eq!(r.lineup().person_on("member9"), Some("member5"));
+    // #153: what the roster's rules changed is the server's, field by field.
+    state.audit_flush().await;
+    let read = |control: &str| {
+        state
+            .audit
+            .store
+            .query(&crate::audit::AuditQuery {
+                control: Some(control.into()),
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    let muted = read("mix/member5/muted");
+    assert_eq!(muted.len(), 1, "the vacated set's mute: {muted:?}");
+    assert_eq!(
+        (muted[0].via, muted[0].sub.as_str(), muted[0].engineer),
+        (crate::audit::Via::Roster, "server", false)
+    );
+    assert_eq!(
+        (&muted[0].old, &muted[0].new),
+        (&serde_json::json!(false), &serde_json::json!(true))
+    );
+    let keys = read("level/member9/keys/gain_db");
+    assert_eq!(keys.len(), 1, "{keys:?}");
+    assert_eq!(keys[0].new, serde_json::json!(-6.0));
 }
 
 /// #58 third review: every roster that comes into use is kept, by the

@@ -126,6 +126,68 @@ async fn member_pin_logs_the_member_in() {
     assert_eq!(body["engineer"], false);
 }
 
+/// #153: a successful login is in the audit log with its device; a failed
+/// one is not.
+#[tokio::test]
+async fn a_successful_login_is_audited_with_its_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path()).await;
+    let app = app(state.clone(), LAN);
+    let device = "0123456789abcdef0123456789abcdef";
+    let cookie = format!("iemdev={device}");
+    let headers = [("user-agent", "phone"), ("cookie", cookie.as_str())];
+    assert_eq!(
+        login_as(&app, "member1", MEMBER_PIN, &headers)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        login_as(&app, "member2", ENGINEER_PIN, &headers)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        login_as(&app, "member1", WRONG_PIN, &headers)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    state.audit_flush().await;
+    let found = state
+        .audit
+        .store
+        .query(&crate::audit::AuditQuery::default())
+        .unwrap();
+    let mut seen: Vec<(String, bool, Option<String>, serde_json::Value)> = found
+        .iter()
+        .map(|e| (e.sub.clone(), e.engineer, e.person.clone(), e.new.clone()))
+        .collect();
+    seen.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        seen,
+        [
+            ("engineer".into(), true, None, serde_json::json!("member2")),
+            (
+                "member1".into(),
+                false,
+                Some("member1".into()),
+                serde_json::json!("member1")
+            ),
+        ]
+    );
+    for e in &found {
+        assert_eq!(
+            (e.control.as_str(), e.via),
+            ("login", crate::audit::Via::Login)
+        );
+        assert_eq!(e.device.id.as_deref(), Some(device));
+        assert_eq!(e.device.agent.as_deref(), Some("phone"));
+        assert_eq!(e.device.origin.as_deref(), Some("lan"));
+    }
+}
+
 #[tokio::test]
 async fn engineer_pin_works_from_any_member_login() {
     let dir = tempfile::tempdir().unwrap();

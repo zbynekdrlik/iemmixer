@@ -95,6 +95,7 @@ pub async fn ws_mixer(
     State(state): State<AppState>,
     Path(page_id): Path<String>,
     Query(query): Query<WsQuery>,
+    device: crate::audit::Device,
     headers: axum::http::HeaderMap,
 ) -> Result<impl IntoResponse, Reject> {
     let (claims, network_mode) = {
@@ -135,7 +136,15 @@ pub async fn ws_mixer(
     let proto = query.proto;
     Ok(ws.on_upgrade(move |socket| async move {
         match proto {
-            Some(p) => session(socket, state, page, viewer, claims, network_mode, p).await,
+            Some(p) => {
+                let conn = Conn {
+                    viewer,
+                    claims,
+                    network_mode,
+                    device,
+                };
+                session(socket, state, page, conn, p).await;
+            }
             None => {
                 tracing::info!(page = %page.id, "WS without a protocol: asking the page to reload");
                 close_reload(socket).await;
@@ -321,17 +330,34 @@ pub fn addressed(to: &To, page: &str, session: u64) -> bool {
     }
 }
 
-async fn session(
-    mut socket: WebSocket,
-    state: AppState,
-    page: Page,
+/// Who opened a mixer socket, and from where.
+struct Conn {
     viewer: Viewer,
     claims: iem_core::AuthClaims,
     network_mode: String,
-    proto: u16,
-) {
+    device: crate::audit::Device,
+}
+
+async fn session(mut socket: WebSocket, state: AppState, page: Page, conn: Conn, proto: u16) {
+    let Conn {
+        viewer,
+        claims,
+        network_mode,
+        device,
+    } = conn;
     let session = state.next_session();
-    tracing::info!(page = %page.id, session, network_mode = %network_mode, "WebSocket connected");
+    tracing::info!(
+        page = %page.id,
+        session,
+        network_mode = %network_mode,
+        sub = %viewer.sub,
+        engineer = viewer.engineer,
+        addr = device.addr.as_deref().unwrap_or("-"),
+        origin = device.origin.as_deref().unwrap_or("-"),
+        agent = device.agent.as_deref().unwrap_or("-"),
+        device = device.id.as_deref().unwrap_or("-"),
+        "WebSocket connected"
+    );
     let hello = ServerMsg::Hello {
         proto: UI_PROTO,
         build: iem_core::VERSION.to_string(),
@@ -345,6 +371,8 @@ async fn session(
         close_reload(socket).await;
         return;
     }
+    // Removed again by `cleanup` (`AppState::audit_end`).
+    state.audit.connected(session, device);
     let mut engine_rx = state.engine.subscribe();
     let mut meters_rx = state.meters_tx.subscribe();
     let mut app_rx = state.event_tx.subscribe();
@@ -482,6 +510,7 @@ async fn session(
 }
 
 fn cleanup(state: &AppState, page: &Page, session: u64) {
+    state.audit_end(session);
     lock(&state.solo).disconnected(&page.mix.0, Instant::now());
     if lock(&state.talk).release(session) {
         state.broadcast(To::All, ServerMsg::EngineerTalking { active: false });
@@ -698,7 +727,15 @@ pub(crate) async fn handle(
             // The mirror's guard is gone before `apply` checks the page.
             let cmds = view::command(&site, &state.engine.mirror(), page, viewer, &msg);
             match cmds {
-                Ok(cmds) => match state.apply(page, cmds, Some(session)).await {
+                Ok(cmds) => match state
+                    .apply(
+                        page,
+                        cmds,
+                        Some(session),
+                        &state.audit.ws_actor(session, viewer),
+                    )
+                    .await
+                {
                     Ok(()) => {}
                     Err(crate::ChangeError::Refused(e)) => {
                         tracing::warn!(page = %page.id, error = %e, "WS command refused");

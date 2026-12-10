@@ -17,7 +17,7 @@ use iem_core::roster::Lineup;
 use iem_core::{ApiError, AuthClaims, LineupInfo, LineupRef, SwitchRequest};
 
 use crate::AppState;
-use crate::lineup_switch::{SwitchError, may_switch, switch_lineup};
+use crate::lineup_switch::{SwitchError, may_switch, switch_lineup_from};
 use crate::roster_state::RosterState;
 
 type Reject = (StatusCode, Json<ApiError>);
@@ -142,11 +142,13 @@ async fn get_lineup(
 /// this handler, never a switch half-way (#58 review).
 async fn post_switch(
     State(state): State<AppState>,
+    device: crate::audit::Device,
     headers: HeaderMap,
     Json(req): Json<SwitchRequest>,
 ) -> Result<StatusCode, Reject> {
     let claims = bearer(&state, &headers).await?;
-    let switch = tokio::spawn(async move { switch_lineup(&state, &req.to, &claims).await });
+    let switch =
+        tokio::spawn(async move { switch_lineup_from(&state, &req.to, &claims, device).await });
     switch
         .await
         .map_err(|e| {

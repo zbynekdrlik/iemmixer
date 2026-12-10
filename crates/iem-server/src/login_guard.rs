@@ -114,23 +114,29 @@ impl ClientKey {
     /// address, whatever header it sends. A header that is no address falls
     /// back to the peer.
     pub fn from_request(peer: IpAddr, headers: &HeaderMap, host: &HostAddrs) -> Self {
-        let peer = peer.to_canonical();
-        if host.contains(peer)
-            && let Some(ip) = headers
-                .get("cf-connecting-ip")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|s| s.trim().parse::<IpAddr>().ok())
-        {
-            return Self {
-                origin: Origin::Tunnel,
-                ip: budget_ip(ip),
-            };
-        }
+        let (ip, origin) = trusted_client(peer, headers, host);
         Self {
-            origin: Origin::Lan,
-            ip: budget_ip(peer),
+            origin,
+            ip: budget_ip(ip),
         }
     }
+}
+
+/// The client's whole address and origin as the server trusts them:
+/// `CF-Connecting-IP` only when the TCP peer is this host (the tunnel
+/// connector), else the peer itself (a header that is no address too).
+/// [`ClientKey`] keys budgets by it; the audit log (#153) records it.
+pub fn trusted_client(peer: IpAddr, headers: &HeaderMap, host: &HostAddrs) -> (IpAddr, Origin) {
+    let peer = peer.to_canonical();
+    if host.contains(peer)
+        && let Some(ip) = headers
+            .get("cf-connecting-ip")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<IpAddr>().ok())
+    {
+        return (ip, Origin::Tunnel);
+    }
+    (peer, Origin::Lan)
 }
 
 /// What a recorded failure changed.
@@ -248,6 +254,11 @@ impl LoginGuard {
     /// guard trusts CF-Connecting-IP from): `/api/peer`'s `host`.
     pub fn is_host(&self, peer: IpAddr) -> bool {
         self.host.contains(peer)
+    }
+
+    /// [`trusted_client`] with this host's addresses.
+    pub fn trusted(&self, peer: IpAddr, headers: &HeaderMap) -> (IpAddr, Origin) {
+        trusted_client(peer, headers, &self.host)
     }
 
     /// The budget key of a request from `peer` with `headers`.

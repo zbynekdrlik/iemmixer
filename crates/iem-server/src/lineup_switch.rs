@@ -114,6 +114,18 @@ fn set_active_in_use(state: &AppState, id: &str) {
 
 /// Makes `to` the band that plays (see the module docs).
 pub async fn switch_lineup(state: &AppState, to: &str, by: &AuthClaims) -> Result<(), SwitchError> {
+    switch_lineup_from(state, to, by, crate::audit::Device::default()).await
+}
+
+/// [`switch_lineup`] from `device`: a switch done, or pending until the
+/// replay finishes it, is one `lineup` entry of the audit log (#153), with
+/// the band before as it was read under the switch's lock.
+pub async fn switch_lineup_from(
+    state: &AppState,
+    to: &str,
+    by: &AuthClaims,
+    device: crate::audit::Device,
+) -> Result<(), SwitchError> {
     let roster = state.roster().ok_or(SwitchError::NotConfigured)?;
     if !may_switch(&roster.roster, by) {
         return Err(SwitchError::Forbidden);
@@ -150,6 +162,20 @@ pub async fn switch_lineup(state: &AppState, to: &str, by: &AuthClaims) -> Resul
         // every page hears of it.
         set_active_in_use(state, &target.id);
         state.thaw();
+    }
+    if matches!(result, Ok(()) | Err(SwitchError::Pending(_))) {
+        let viewer = crate::view::Viewer {
+            sub: by.sub.clone(),
+            engineer: by.engineer,
+        };
+        let actor = crate::audit::Actor::http(state, &viewer, crate::audit::Via::Lineup, device);
+        state.audit_event(
+            &actor,
+            None,
+            "lineup",
+            serde_json::Value::from(from.as_str()),
+            serde_json::Value::from(target.id.as_str()),
+        );
     }
     match &result {
         Ok(()) => {

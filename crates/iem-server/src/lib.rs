@@ -7,6 +7,7 @@
 
 #[cfg(feature = "tls")]
 pub mod acme;
+pub mod audit;
 pub mod auth;
 pub mod backup;
 pub mod backup_daemon;
@@ -17,6 +18,7 @@ pub mod cf_token;
 #[cfg(feature = "tls")]
 pub mod cloudflare;
 pub mod console;
+pub mod day_files;
 pub mod engine;
 pub mod lineup_routes;
 pub mod lineup_store;
@@ -244,6 +246,8 @@ pub struct AppState {
     pub photo_store: Arc<photo_store::PhotoStore>,
     /// Which UI controls are used (#150)
     pub usage_store: Arc<ui_usage::UsageStore>,
+    /// Who changed which mix setting (#153)
+    pub audit: Arc<audit::Audit>,
     /// Push subscription storage for Web Push notifications
     pub push_store: Arc<RwLock<push_store::PushStore>>,
     /// Cloudflare tunnel watchdog state
@@ -356,6 +360,7 @@ impl AppState {
             backup_store: Arc::new(backup_store::BackupStore::new(config_dir)),
             photo_store: Arc::new(photo_store::PhotoStore::new(config_dir)),
             usage_store: Arc::new(ui_usage::UsageStore::new(config_dir)),
+            audit: Arc::new(audit::Audit::new(config_dir)),
             push_store: Arc::new(RwLock::new(push_store::PushStore::load(config_dir))),
             tunnel_watch: Arc::new(RwLock::new(tunnel_watch::TunnelWatch::new(
                 std::time::Instant::now(),
@@ -573,14 +578,18 @@ impl AppState {
     /// mix, its daily snapshot is taken first. The check, the snapshot and
     /// the queueing happen under the read side of the change gate, which a
     /// switch or a reload holds to freeze ([`AppState::freeze`]): no change
-    /// slips in between its check and the freeze (#58).
+    /// slips in between its check and the freeze (#58). `actor`'s changes go
+    /// into the audit log (#153): each field the commands set, read from the
+    /// mirror before they are queued and after the mirror holds them.
     pub async fn apply(
         &self,
         page: &Page,
         cmds: Vec<Cmd>,
         origin: Option<u64>,
+        actor: &audit::Actor,
     ) -> Result<(), ChangeError> {
-        let sent = {
+        let keys = audit::touched(&cmds);
+        let (sent, old) = {
             let _gate = self
                 .change_gate
                 .read()
@@ -589,14 +598,38 @@ impl AppState {
             if cmds.iter().any(|c| mixer_ws::changes_mix(c, &page.mix)) {
                 self.auto_snapshot(page);
             }
-            cmds.into_iter()
+            let old = self.audit_read(&keys);
+            let sent = cmds
+                .into_iter()
                 .map(|cmd| self.engine.send(cmd, origin))
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()?;
+            (sent, old)
         };
+        // Every answer is awaited and the change noted even when one failed:
+        // the engine may hold some of them (a lost answer, an earlier one of
+        // several), and a field it does not hold reads as before (no entry).
+        let mut done = Ok(());
         for s in sent {
-            s.applied().await?;
+            if let Err(e) = s.applied().await {
+                done = Err(e);
+            }
         }
-        Ok(())
+        let new = self.audit_read(&keys);
+        let changes = keys
+            .into_iter()
+            .zip(old.into_iter().zip(new))
+            .map(|(k, (o, n))| (k, o, n))
+            .collect();
+        self.audit_changes(actor, Some(page), changes);
+        Ok(done?)
+    }
+
+    /// The values of `keys` in the mirror now.
+    fn audit_read(&self, keys: &[audit::Key]) -> Vec<serde_json::Value> {
+        let mirror = self.engine.mirror();
+        keys.iter()
+            .map(|k| k.read(&mirror.state, &mirror.transient))
+            .collect()
     }
 
     /// Freezes every page's changes for a switch or a reload: `frozen` set
@@ -744,7 +777,8 @@ fn app_router(state: AppState) -> Router {
 
     let mut router = Router::new()
         .merge(routes::api_routes(state.clone()))
-        .merge(routes::static_routes());
+        .merge(routes::static_routes())
+        .layer(axum::middleware::from_fn(audit::device_cookie));
     if let Some(deny) = x_frame_options {
         router = router.layer(deny);
     }
@@ -820,6 +854,7 @@ where
     }
 
     console::spawn_tasks(state.clone());
+    audit::spawn(state.clone());
     backup_daemon::spawn(state.clone());
     tunnel_watch::spawn_tunnel_watch(state.clone());
     tokio::spawn(roster_watch::watch(state.clone()));
@@ -980,6 +1015,8 @@ where
         } => tracing::warn!("HTTP requests still open 5 s after the stop: stopping without them"),
     }
     tracing::info!("HTTP server stopped");
+    // What the last gestures left pending reaches the audit log (#153).
+    state.audit_flush().await;
     #[cfg(feature = "tls")]
     {
         if let Some((_, task)) = https {

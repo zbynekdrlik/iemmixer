@@ -116,6 +116,7 @@ pub fn api_routes(_state: AppState) -> Router<AppState> {
         .merge(crate::lineup_routes::lineup_routes())
         .merge(crate::tunnel_watch::tunnel_routes())
         .merge(crate::ui_usage::usage_routes())
+        .merge(crate::audit::audit_routes())
 }
 
 /// 409 `SWITCHING`: a page's change while the band is being switched, or
@@ -217,17 +218,19 @@ async fn get_mixer_state(
 async fn batch_control(
     State(state): State<AppState>,
     Path(page): Path<String>,
+    device: crate::audit::Device,
     headers: axum::http::HeaderMap,
     Json(payload): Json<iem_core::BatchControlRequest>,
 ) -> Result<StatusCode, Reject> {
     let (page, viewer) = page_for(&state, &headers, &page).await?;
+    let actor = crate::audit::Actor::http(&state, &viewer, crate::audit::Via::MuteAll, device);
     state.may_change(&page).map_err(switching)?;
     let site = state.site().ok_or_else(engine_unavailable)?;
     match payload.operation {
         iem_core::BatchOperation::MuteAll => {
             let cmd = crate::view::mute_all(&site, &page, &viewer);
             state
-                .apply(&page, vec![cmd], None)
+                .apply(&page, vec![cmd], None, &actor)
                 .await
                 .map_err(|e| change_refused(&page, "Mute All", e))?;
             tracing::info!(page = %page.id, "Mute All");

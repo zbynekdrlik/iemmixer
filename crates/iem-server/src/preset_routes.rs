@@ -64,12 +64,23 @@ pub(crate) async fn member_page(
     headers: &axum::http::HeaderMap,
     member: &str,
 ) -> Result<(Page, String), Reject> {
-    let (page, _) = crate::routes::page_for(state, headers, member).await?;
+    member_page_of(state, headers, member)
+        .await
+        .map(|(page, m, _)| (page, m))
+}
+
+/// [`member_page`] with the request's login, for a change it makes.
+pub(crate) async fn member_page_of(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    member: &str,
+) -> Result<(Page, String, crate::view::Viewer), Reject> {
+    let (page, viewer) = crate::routes::page_for(state, headers, member).await?;
     let m = page
         .member
         .clone()
         .ok_or((StatusCode::NOT_FOUND, Json(ApiError::not_found("Member"))))?;
-    Ok((page, m))
+    Ok((page, m, viewer))
 }
 
 fn engine_unavailable() -> Reject {
@@ -89,6 +100,7 @@ pub(crate) async fn apply_ramp(
     page: &Page,
     sends: &[MixSend],
     groups: &BTreeMap<GroupId, f64>,
+    actor: &crate::audit::Actor,
 ) -> Result<(usize, usize), Reject> {
     state.may_change(page).map_err(crate::routes::switching)?;
     let site = state.site().ok_or_else(engine_unavailable)?;
@@ -100,20 +112,25 @@ pub(crate) async fn apply_ramp(
     let changed = steps.first().map_or(0, Vec::len);
     let mut steps = steps.into_iter();
     if let Some(first) = steps.next() {
-        ramp_step(state, page, first).await?;
+        ramp_step(state, page, first, actor).await?;
     }
     for ops in steps {
         tokio::time::sleep(std::time::Duration::from_millis(RAMP_STEP_MS)).await;
-        ramp_step(state, page, ops).await?;
+        ramp_step(state, page, ops, actor).await?;
     }
     Ok((changed, skipped))
 }
 
 /// One batch of the ramp, applied (in the mirror) before the next is sent;
 /// none once a band switch began (#58).
-async fn ramp_step(state: &AppState, page: &Page, ops: Vec<Cmd>) -> Result<(), Reject> {
+async fn ramp_step(
+    state: &AppState,
+    page: &Page,
+    ops: Vec<Cmd>,
+    actor: &crate::audit::Actor,
+) -> Result<(), Reject> {
     state
-        .apply(page, vec![Cmd::Batch { ops }], None)
+        .apply(page, vec![Cmd::Batch { ops }], None, actor)
         .await
         .map_err(|e| crate::routes::change_refused(page, "ramp step", e))
 }
@@ -213,15 +230,18 @@ async fn delete_preset(
 async fn restore_preset(
     State(state): State<AppState>,
     Path((member, name)): Path<(String, String)>,
+    device: crate::audit::Device,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<serde_json::Value>, Reject> {
-    let (page, m) = member_page(&state, &headers, &member).await?;
+    let (page, m, viewer) = member_page_of(&state, &headers, &member).await?;
+    let actor = crate::audit::Actor::http(&state, &viewer, crate::audit::Via::Preset, device);
     let preset = state
         .band()
         .preset(&m, &name)
         .map_err(|e| store_error(e, "reading presets"))?
         .ok_or((StatusCode::NOT_FOUND, Json(ApiError::not_found("Preset"))))?;
-    let (restored, skipped) = apply_ramp(&state, &page, &preset.sends, &preset.groups).await?;
+    let (restored, skipped) =
+        apply_ramp(&state, &page, &preset.sends, &preset.groups, &actor).await?;
     tracing::info!(member = %m, preset = %name, restored, skipped, "preset loaded");
     Ok(Json(
         serde_json::json!({ "restored": restored, "skipped": skipped }),
