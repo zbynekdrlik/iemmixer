@@ -108,15 +108,22 @@ impl AuditStore {
             let day = day_of(e.ts_ms);
             if self.write(day, today, &line)? {
                 stored += 1;
-            } else {
-                let mut w = self.written();
-                if w.warned != Some(day) {
-                    w.warned = Some(day);
-                    tracing::warn!(%day, cap = self.max_day_bytes, "audit: the day's file is full, entries are dropped");
-                }
+            } else if self.first_full(day) {
+                tracing::warn!(%day, cap = self.max_day_bytes, "audit: the day's file is full, entries are dropped");
             }
         }
         Ok(stored)
+    }
+
+    /// Whether `day`'s file being full is news: warned once a day, not per
+    /// entry.
+    pub(super) fn first_full(&self, day: Date) -> bool {
+        let mut w = self.written();
+        if w.warned == Some(day) {
+            return false;
+        }
+        w.warned = Some(day);
+        true
     }
 
     /// Appends `text` to `day`'s file; false when it would pass the cap.

@@ -516,7 +516,12 @@ fn old_days_are_pruned_and_a_full_day_takes_no_more() {
     }
     std::fs::write(audit.join("notes.txt"), "").unwrap();
     let store = AuditStore::new(dir.path());
+    // Today's file already there: no pruning (only a new file prunes).
     let e = entry("a", json!(1), json!(2), at("2026-12-10", 1));
+    std::fs::write(audit.join("2026-12-10.jsonl"), "").unwrap();
+    store.append(std::slice::from_ref(&e), today).unwrap();
+    assert!(audit.join(format!("{gone}.jsonl")).exists(), "not yet");
+    std::fs::remove_file(audit.join("2026-12-10.jsonl")).unwrap();
     store.append(std::slice::from_ref(&e), today).unwrap();
     assert!(audit.join(format!("{kept}.jsonl")).exists());
     assert!(!audit.join(format!("{gone}.jsonl")).exists());
@@ -536,7 +541,68 @@ fn old_days_are_pruned_and_a_full_day_takes_no_more() {
         3 * line
     );
     assert_eq!(MAX_DAY_BYTES, 4 * 1024 * 1024);
+    // A full day is warned of once: the appends above did.
+    assert!(!small.first_full(day));
+    let fresh = AuditStore::new(dir.path());
+    assert!(fresh.first_full(day));
+    assert!(!fresh.first_full(day));
+    assert!(fresh.first_full(day.tomorrow().unwrap()), "another day");
     assert_eq!(KEEP_DAYS, 90);
+}
+
+#[test]
+fn no_folder_yet_is_no_entry_and_a_folder_that_cannot_be_read_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = AuditStore::new(dir.path());
+    assert_eq!(store.query(&AuditQuery::default()).unwrap(), []);
+    std::fs::write(dir.path().join("audit"), "not a folder").unwrap();
+    assert!(store.query(&AuditQuery::default()).is_err());
+}
+
+#[test]
+fn a_read_opens_only_the_days_of_its_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = AuditStore::new(dir.path());
+    let inside = entry("a", json!(1), json!(2), at("2026-12-09", 12));
+    store
+        .append(std::slice::from_ref(&inside), store::day_of(inside.ts_ms))
+        .unwrap();
+    // Days that cannot be read, before and after the window.
+    for d in ["2026-12-08", "2026-12-10"] {
+        std::fs::create_dir(dir.path().join(format!("audit/{d}.jsonl"))).unwrap();
+    }
+    let window = AuditQuery {
+        from: Some(at("2026-12-09", 0)),
+        to: Some(at("2026-12-09", 23)),
+        ..AuditQuery::default()
+    };
+    assert_eq!(store.query(&window).unwrap(), [inside]);
+    assert!(
+        store.query(&AuditQuery::default()).is_err(),
+        "the whole log"
+    );
+}
+
+#[tokio::test]
+async fn the_flush_task_writes_what_is_due() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _) = app(dir.path());
+    spawn(state.clone());
+    state
+        .audit
+        .recorder
+        .now(entry("login", Value::Null, json!("member3"), 1));
+    let t0 = Instant::now();
+    while state
+        .audit
+        .store
+        .query(&AuditQuery::default())
+        .unwrap()
+        .is_empty()
+    {
+        assert!(t0.elapsed() < Duration::from_secs(5), "written within 5 s");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[test]
@@ -787,6 +853,7 @@ mod live {
             (Some("member3"), Some("member3"))
         );
         assert_eq!((e.via, e.session), (Via::Ws, Some(5)));
+        assert_eq!(e.lineup, None, "legacy mode");
     }
 
     #[tokio::test]
