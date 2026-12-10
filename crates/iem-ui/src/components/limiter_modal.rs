@@ -105,7 +105,7 @@ pub fn LimiterModal(
             <div class="limiter-modal" on:click=move |ev| ev.stop_propagation()>
                 <div class="limiter-header">
                     <span class="limiter-title">{track_name} " — Limiter"</span>
-                    <button class="limiter-close-btn" on:click=move |_| on_close_btn.run(())>
+                    <button data-control="limiter-close" class="limiter-close-btn" on:click=move |_| on_close_btn.run(())>
                         "\u{00d7}"
                     </button>
                 </div>
@@ -124,6 +124,7 @@ pub fn LimiterModal(
                                 <div class="limiter-toggle-row">
                                     <span>"Limiter"</span>
                                     <button
+                                        data-control="limiter-toggle"
                                         class=move || {
                                             if enabled.get() {
                                                 "limiter-toggle-btn on"
@@ -155,6 +156,7 @@ pub fn LimiterModal(
                                         {move || format_active(active_seconds.get())}
                                     </span>
                                     <button
+                                        data-control="limiter-reset"
                                         class="limiter-reset-btn"
                                         on:click=move |_| on_reset.run(())
                                     >
@@ -309,6 +311,8 @@ fn LimiterSlider(
                         "limiter-slider-track"
                     }
                 }
+                data-control="limiter-level"
+                data-gesture="double-tap"
                 on:pointerdown=handle_pointerdown
                 on:pointermove=handle_pointermove
                 on:pointerup=handle_pointerup

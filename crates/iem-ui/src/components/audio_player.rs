@@ -292,6 +292,7 @@ pub fn ListenButton(
 
     view! {
         <button
+            data-control="listen"
             class=btn_class
             on:click=toggle
             disabled=move || state.get() == ListenState::Unsupported

@@ -167,7 +167,7 @@ pub fn AlertToast(
                                 .unwrap_or_default()
                         }}
                     </span>
-                    <button class="alert-toast-dismiss" on:click=on_dismiss>"OK"</button>
+                    <button data-control="sos-dismiss" class="alert-toast-dismiss" on:click=on_dismiss>"OK"</button>
                 </div>
             </div>
         </Show>

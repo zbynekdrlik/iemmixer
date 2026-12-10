@@ -49,6 +49,7 @@ pub fn Toolbar(
                 let cb = on_mute_all.unwrap();
                 view! {
                     <button
+                        data-control="mute-all"
                         class="toolbar-btn toolbar-btn-mute-all toolbar-btn-icon"
                         on:click=move |_| cb.run(())
                     >
@@ -74,12 +75,14 @@ pub fn Toolbar(
             {(!is_engineer).then(|| {
                 view! {
                     <button
+                        data-control="presets-open"
                         class="toolbar-btn"
                         on:click=move |_| on_presets.run(())
                     >
                         "Presets"
                     </button>
                     <button
+                        data-control="history-open"
                         class="toolbar-btn"
                         on:click=move |_| on_history.run(())
                     >

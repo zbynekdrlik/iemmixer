@@ -12,6 +12,8 @@ use wasm_bindgen::closure::Closure;
 
 #[component]
 pub fn ConfirmDialog(
+    /// What it asks about: the prefix of its buttons' ids in the usage log (#150).
+    control: &'static str,
     /// Whether the dialog is shown.
     visible: ReadSignal<bool>,
     /// Dialog heading (e.g. "Prepísať preset?").
@@ -67,12 +69,14 @@ pub fn ConfirmDialog(
                 <p class="confirm-body">{move || body.get()}</p>
                 <div class="confirm-actions">
                     <button
+                        data-control=format!("{control}-cancel")
                         class="confirm-btn confirm-btn-cancel"
                         on:click=move |_| on_cancel.run(())
                     >
                         {cancel_label}
                     </button>
                     <button
+                        data-control=format!("{control}-confirm")
                         class="confirm-btn confirm-btn-confirm"
                         on:click=move |_| on_confirm.run(())
                     >

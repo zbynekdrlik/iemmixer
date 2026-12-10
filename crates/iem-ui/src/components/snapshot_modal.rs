@@ -295,7 +295,7 @@ pub fn SnapshotModal(
             on:click=handle_overlay_click
         >
             <div class="modal snapshot-modal">
-                <button class="modal-close" on:click=move |_| on_close.run(())>
+                <button data-control="history-close" class="modal-close" on:click=move |_| on_close.run(())>
                     "\u{00D7}"
                 </button>
                 <h2>"História mixu"</h2>
@@ -355,6 +355,7 @@ pub fn SnapshotModal(
                                                 </div>
                                                 <div class="snapshot-actions">
                                                     <button
+                                                        data-control="snapshot-restore"
                                                         class="restore-btn"
                                                         on:click={
                                                             let member_id = member_id_stored.get_value();
@@ -376,6 +377,7 @@ pub fn SnapshotModal(
                                                     </button>
                                                     {editable.then(|| view! {
                                                     <button
+                                                        data-control="snapshot-pin"
                                                         class=move || if is_pinned { "snapshot-pin-btn pinned" } else { "snapshot-pin-btn" }
                                                         on:click={
                                                             let member_id = member_id_stored.get_value();
@@ -408,6 +410,7 @@ pub fn SnapshotModal(
                                                         {if is_pinned { "Odopnúť" } else { "Pripnúť" }}
                                                     </button>
                                                     <button
+                                                        data-control="snapshot-delete"
                                                         class="delete-btn"
                                                         on:click=move |_| {
                                                             let _ = set_confirm_title.try_set("Zmazať snapshot?".to_string());
@@ -432,13 +435,14 @@ pub fn SnapshotModal(
                     }}
                 </div>
 
-                <button class="snapshot-save-btn" on:click=handle_save_now disabled=move || loading.get()>
+                <button data-control="snapshot-save" class="snapshot-save-btn" on:click=handle_save_now disabled=move || loading.get()>
                     "Uložiť teraz"
                 </button>
             </div>
         </div>
 
         <ConfirmDialog
+            control="snapshot-delete"
             visible=confirm_visible
             title=confirm_title
             body=confirm_body

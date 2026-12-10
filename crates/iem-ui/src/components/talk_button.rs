@@ -249,6 +249,8 @@ pub fn TalkButton(
 
     view! {
         <button
+            data-control="talk"
+            data-gesture="press"
             class=btn_class
             on:pointerdown=on_pointer_down
             on:pointerup=on_pointer_up

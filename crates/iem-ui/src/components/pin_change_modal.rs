@@ -174,7 +174,7 @@ pub fn PinChangeModal(
             "pin-field"
         };
         view! {
-            <div class=class on:click=move |_| { let _ = set_active_field.try_set(field_id); }>
+            <div class=class data-control="pin-change-field" on:click=move |_| { let _ = set_active_field.try_set(field_id); }>
                 {(0..4)
                     .map(|i| {
                         let filled = i < len;
@@ -220,6 +220,7 @@ pub fn PinChangeModal(
                                             let digit = std::char::from_digit(d, 10).unwrap();
                                             view! {
                                                 <button
+                                                    data-control="pin-digit"
                                                     class="numpad-btn"
                                                     on:click=move |_| on_numpad(digit)
                                                     disabled=move || loading.get()
@@ -229,10 +230,11 @@ pub fn PinChangeModal(
                                             }
                                         })
                                         .collect::<Vec<_>>()}
-                                    <button class="numpad-btn" on:click=on_backspace disabled=move || loading.get()>
+                                    <button data-control="pin-backspace" class="numpad-btn" on:click=on_backspace disabled=move || loading.get()>
                                         "\u{232B}"
                                     </button>
                                     <button
+                                        data-control="pin-digit"
                                         class="numpad-btn"
                                         on:click=move |_| on_numpad('0')
                                         disabled=move || loading.get()
@@ -240,6 +242,7 @@ pub fn PinChangeModal(
                                         "0"
                                     </button>
                                     <button
+                                        data-control="pin-change-save"
                                         class="numpad-btn save"
                                         on:click=on_save
                                         disabled=move || loading.get() || confirm_pin.get().len() != 4
@@ -249,7 +252,7 @@ pub fn PinChangeModal(
                                 </div>
 
                                 <div class="pin-actions">
-                                    <button class="pin-cancel" on:click=move |_| on_close.run(())>
+                                    <button data-control="pin-change-cancel" class="pin-cancel" on:click=move |_| on_close.run(())>
                                         "Cancel"
                                     </button>
                                 </div>
@@ -260,7 +263,7 @@ pub fn PinChangeModal(
                             <div class="pin-success-icon">"\u{2713}"</div>
                             <h2>"PIN Changed"</h2>
                             <p>"Your PIN has been updated."</p>
-                            <button class="pin-done" on:click=move |_| on_close.run(())>
+                            <button data-control="pin-change-done" class="pin-done" on:click=move |_| on_close.run(())>
                                 "Done"
                             </button>
                         </div>

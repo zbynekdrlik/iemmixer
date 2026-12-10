@@ -78,6 +78,7 @@ pub fn CategoryTabs(
                 let on_select = on_select.clone();
                 view! {
                     <button
+                        data-control=format!("tab-{}", cat.class())
                         class=move || {
                             let base = format!("category-tab {}", cat.class());
                             if active.get() == cat {
@@ -93,6 +94,7 @@ pub fn CategoryTabs(
                 }
             }).collect::<Vec<_>>()}
             <button
+                data-control="tab-mixes"
                 class=move || {
                     let mut cls = String::from("category-tab mixes");
                     if !show_mixes.get() {
@@ -108,6 +110,7 @@ pub fn CategoryTabs(
                 "Mixes"
             </button>
             <button
+                data-control="tab-hidden"
                 class=move || {
                     let mut cls = String::from("category-tab hidden");
                     if !show_hidden.get() {

@@ -12,7 +12,7 @@ pub fn NotFoundPage() -> impl IntoView {
                     <div class="login-box">
                         <h2>"Page Not Found"</h2>
                         <p class="subtitle">"The page you're looking for doesn't exist."</p>
-                        <a href="/" class="btn">"Go Home"</a>
+                        <a data-control="not-found-home" href="/" class="btn">"Go Home"</a>
                     </div>
                 </div>
             </main>

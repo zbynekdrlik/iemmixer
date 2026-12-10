@@ -1,5 +1,6 @@
 import { test, expect, Page } from "./support/fixtures";
-import { menu, openMixer, strip } from "./support/session";
+import { menu, openMixer, strip, tab } from "./support/session";
+import { asPerson, count, hide, rows } from "./support/usage";
 
 // The band's phones: this spec runs only in the `phone` project
 // (playwright.config.ts: 375 × 667, touch). member3's page, read-only: the
@@ -160,5 +161,59 @@ test.describe("Phone (375 px, touch)", () => {
     expect(geom.top1).toBeGreaterThanOrEqual(geom.bottom0);
     await page.locator(".eq-close-btn").click();
     await expect(modal).toHaveCount(0);
+  });
+
+  test("a finger that scrolls over a fader is no use of it, a held one is (#150)", async ({ page }) => {
+    await asPerson(page);
+    const used = async () => count(await rows(page), "/:member", "channel-level", "gesture");
+    const before = await used();
+    await openMixer(page, "member3");
+    // Enough strips to scroll (Main has few).
+    await tab(page, "Mics");
+    const list = page.locator(".channels-scroll");
+    expect(await list.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(100);
+    const track = strip(page, "mic3").locator(".fader-track");
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+    const centre = async () => {
+      const box = (await track.boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+
+    const from = await centre();
+    // The finger must be on its way before the fader's 150 ms are over (then
+    // it would take the press), so the start and the first moves go out
+    // together; the swipe itself lasts longer than that.
+    await Promise.all([
+      touch("touchStart", from.x, from.y),
+      ...[20, 40, 60].map((dy) => touch("touchMove", from.x, from.y - dy)),
+    ]);
+    for (let dy = 65; dy <= 120; dy += 5) {
+      await touch("touchMove", from.x, from.y - dy);
+      await page.waitForTimeout(20);
+    }
+    await touch("touchEnd");
+    await expect.poll(() => list.evaluate((el) => el.scrollTop), "the swipe scrolled the list").toBeGreaterThan(0);
+
+    // Held on the spot: the fader activates, its level stays.
+    await list.evaluate((el) => el.scrollTo(0, 0));
+    await page.waitForTimeout(600);
+    const at = await centre();
+    await touch("touchStart", at.x, at.y);
+    await page.waitForTimeout(300);
+    await touch("touchEnd");
+    // Two fingers on two faders are two uses.
+    const other = (await strip(page, "mic2").locator(".fader-track").boundingBox())!;
+    const second = { x: other.x + other.width / 2, y: other.y + other.height / 2 };
+    await page.waitForTimeout(600);
+    const both = [{ ...at, id: 1 }, { ...second, id: 2 }];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: both.slice(0, 1) });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: both });
+    await page.waitForTimeout(300);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: both.slice(1) });
+    await touch("touchEnd");
+    await hide(page);
+    await expect.poll(async () => (await used()) - before).toBe(3);
   });
 });

@@ -101,7 +101,7 @@ pub fn SettingsModal(
         <Show when=move || visible.get() fallback=|| ()>
             <div class="pin-modal-overlay" on:click=move |_| on_close.run(())>
                 <div class="pin-modal settings-modal" on:click=move |e| e.stop_propagation()>
-                    <button class="modal-close" on:click=move |_| on_close.run(())>
+                    <button data-control="settings-close" class="modal-close" on:click=move |_| on_close.run(())>
                         "\u{00D7}"
                     </button>
                     <h2>"Settings"</h2>
@@ -120,7 +120,7 @@ pub fn SettingsModal(
                                 }}
                             </div>
                             <div class="photo-actions">
-                                <button class="settings-action-btn" on:click=move |_| {
+                                <button data-control="photo-change" class="settings-action-btn" on:click=move |_| {
                                     if let Some(input) = file_input_ref.get() {
                                         input.click();
                                     }
@@ -128,7 +128,7 @@ pub fn SettingsModal(
                                     "Change Photo"
                                 </button>
                                 <Show when=move || has_photo.get() fallback=|| ()>
-                                    <button class="settings-action-btn" on:click=move |_| {
+                                    <button data-control="photo-remove" class="settings-action-btn" on:click=move |_| {
                                         let mid = member_id.get_value();
                                         let set_hp = set_has_photo;
                                         wasm_bindgen_futures::spawn_local(async move {
@@ -145,6 +145,7 @@ pub fn SettingsModal(
                             </div>
                         </div>
                         <input
+                            data-control="photo-file"
                             type="file"
                             accept="image/*"
                             style="display: none"
@@ -223,7 +224,7 @@ pub fn SettingsModal(
                     <div class="settings-section">
                         <div class="settings-section-title">"Preferences"</div>
 
-                        <div class="settings-row" on:click=move |_| {
+                        <div class="settings-row" data-control="fader-double-tap" on:click=move |_| {
                             let new_val = !double_tap_fader.get_untracked();
                             let _ = set_double_tap_fader.try_set(new_val);
                             let mid = member_id.get_value();
@@ -266,6 +267,7 @@ pub fn SettingsModal(
                                     </div>
                                     <div class="listen-boost-stepper">
                                         <button
+                                            data-control="listen-boost-down"
                                             class="boost-btn"
                                             data-testid="boost-minus"
                                             on:click=move |_| {
@@ -287,6 +289,7 @@ pub fn SettingsModal(
                                             }}
                                         </span>
                                         <button
+                                            data-control="listen-boost-up"
                                             class="boost-btn"
                                             data-testid="boost-plus"
                                             on:click=move |_| {
@@ -320,7 +323,7 @@ pub fn SettingsModal(
                     <div class="settings-section">
                         <div class="settings-section-title">"Security"</div>
 
-                        <button class="settings-action-btn" on:click=move |_| {
+                        <button data-control="pin-change-open" class="settings-action-btn" on:click=move |_| {
                             on_close.run(());
                             on_open_pin_change.run(());
                         }>
@@ -331,7 +334,7 @@ pub fn SettingsModal(
                     <div class="settings-section">
                         <div class="settings-section-title">"Session"</div>
 
-                        <button class="settings-action-btn logout-btn" on:click={
+                        <button data-control="logout" class="settings-action-btn logout-btn" on:click={
                             let navigate = navigate.clone();
                             move |_| {
                                 // Revoke push subscription FIRST so the helper can read the
@@ -339,6 +342,8 @@ pub fn SettingsModal(
                                 // does this synchronously then spawn_local's an async block —
                                 // logout never blocks on it. (reaperiem#188)
                                 crate::pages::mixer::push::unsubscribe_from_push();
+                                // The log's events need the token too (#150).
+                                crate::usage::flush();
                                 // Clear auth state
                                 crate::auth::clear_auth();
                                 // Navigate to the landing page once this click has

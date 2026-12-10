@@ -115,6 +115,7 @@ pub fn api_routes(_state: AppState) -> Router<AppState> {
         .merge(backup_routes::backup_routes())
         .merge(crate::lineup_routes::lineup_routes())
         .merge(crate::tunnel_watch::tunnel_routes())
+        .merge(crate::ui_usage::usage_routes())
 }
 
 /// 409 `SWITCHING`: a page's change while the band is being switched, or

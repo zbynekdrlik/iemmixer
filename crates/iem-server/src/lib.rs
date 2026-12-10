@@ -48,6 +48,7 @@ pub mod talk;
 pub mod tls_cert;
 pub mod token_floor;
 pub mod tunnel_watch;
+pub mod ui_usage;
 pub mod view;
 pub mod ws_alive;
 
@@ -241,6 +242,8 @@ pub struct AppState {
     pub backup_store: Arc<backup_store::BackupStore>,
     /// Profile photo storage (per-member JPEG files)
     pub photo_store: Arc<photo_store::PhotoStore>,
+    /// Which UI controls are used (#150)
+    pub usage_store: Arc<ui_usage::UsageStore>,
     /// Push subscription storage for Web Push notifications
     pub push_store: Arc<RwLock<push_store::PushStore>>,
     /// Cloudflare tunnel watchdog state
@@ -352,6 +355,7 @@ impl AppState {
             bands: Arc::new(Mutex::new(HashMap::new())),
             backup_store: Arc::new(backup_store::BackupStore::new(config_dir)),
             photo_store: Arc::new(photo_store::PhotoStore::new(config_dir)),
+            usage_store: Arc::new(ui_usage::UsageStore::new(config_dir)),
             push_store: Arc::new(RwLock::new(push_store::PushStore::load(config_dir))),
             tunnel_watch: Arc::new(RwLock::new(tunnel_watch::TunnelWatch::new(
                 std::time::Instant::now(),

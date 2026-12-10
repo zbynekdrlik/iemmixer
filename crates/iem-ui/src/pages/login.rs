@@ -122,7 +122,7 @@ pub fn LoginPage() -> impl IntoView {
     view! {
         <div class="app" tabindex="-1" node_ref=login_ref on:keydown=on_keydown>
             <header class="mixer-header">
-                <button class="back-btn" on:click=move |_| { navigate_back("/", Default::default()); }>
+                <button data-control="login-back" class="back-btn" on:click=move |_| { navigate_back("/", Default::default()); }>
                     "\u{2190}"
                 </button>
                 <h1>"IEM Mixer"</h1>
@@ -161,16 +161,17 @@ pub fn LoginPage() -> impl IntoView {
 
                         // Numpad
                         <div class="numpad">
-                            <button class="numpad-btn" on:click=move |_| hd1('1') disabled=loading>"1"</button>
-                            <button class="numpad-btn" on:click=move |_| hd2('2') disabled=loading>"2"</button>
-                            <button class="numpad-btn" on:click=move |_| hd3('3') disabled=loading>"3"</button>
-                            <button class="numpad-btn" on:click=move |_| hd4('4') disabled=loading>"4"</button>
-                            <button class="numpad-btn" on:click=move |_| hd5('5') disabled=loading>"5"</button>
-                            <button class="numpad-btn" on:click=move |_| hd6('6') disabled=loading>"6"</button>
-                            <button class="numpad-btn" on:click=move |_| hd7('7') disabled=loading>"7"</button>
-                            <button class="numpad-btn" on:click=move |_| hd8('8') disabled=loading>"8"</button>
-                            <button class="numpad-btn" on:click=move |_| hd9('9') disabled=loading>"9"</button>
+                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd1('1') disabled=loading>"1"</button>
+                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd2('2') disabled=loading>"2"</button>
+                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd3('3') disabled=loading>"3"</button>
+                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd4('4') disabled=loading>"4"</button>
+                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd5('5') disabled=loading>"5"</button>
+                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd6('6') disabled=loading>"6"</button>
+                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd7('7') disabled=loading>"7"</button>
+                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd8('8') disabled=loading>"8"</button>
+                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd9('9') disabled=loading>"9"</button>
                             <button
+                                data-control="pin-clear"
                                 class="numpad-btn clear"
                                 on:click=move |_| {
                                     let _ = set_error.try_set(None);
@@ -178,8 +179,9 @@ pub fn LoginPage() -> impl IntoView {
                                 }
                                 disabled=loading
                             >"CLR"</button>
-                            <button class="numpad-btn" on:click=move |_| hd0('0') disabled=loading>"0"</button>
+                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd0('0') disabled=loading>"0"</button>
                             <button
+                                data-control="pin-backspace"
                                 class="numpad-btn backspace"
                                 on:click=move |_| {
                                     let _ = set_error.try_set(None);

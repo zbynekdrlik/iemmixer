@@ -9,6 +9,7 @@ pub mod handshake;
 pub mod lifecycle;
 pub mod pages;
 pub mod router;
+pub mod usage;
 
 use wasm_bindgen::prelude::*;
 
@@ -17,6 +18,9 @@ use wasm_bindgen::prelude::*;
 pub fn main() {
     // Install panic hook with overlay + server reporting (reaperiem#153)
     lifecycle::install_panic_hook();
+
+    // Which controls are used (#150)
+    usage::install();
 
     // Mount the app
     leptos::mount::mount_to_body(router::App);
