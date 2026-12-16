@@ -59,6 +59,7 @@ BINDS=(iemmixer:/var/lib/iemmixer iem-dante:/var/lib/iem-dante dantesync:/etc/da
 MADE_BINDS=(iemmixer iem-dante)
 GRUB_CFG=/etc/default/grub.d/99-iemmixer-hardcut.cfg
 GRUB_ONCE=/etc/grub.d/01_iem_once
+GRUB_ENV_UNITS=(grub2-common.service grub-initrd-fallback.service)
 OVERLAY_CONF=/etc/overlayroot.conf
 OVERLAY_LINE='overlayroot="tmpfs:swap=1,recurse=0"'
 SWAP_UNIT=/etc/systemd/system/data-swapfile.swap
@@ -150,6 +151,16 @@ grub_cfg_ok() {
     END { exit !ok }' "$1"
 }
 
+# The drop-in for GRUB_ENV_UNITS: Ubuntu's units run grub-editenv on
+# /boot/grub/grubenv at every boot, which fails under the overlay (both read
+# failed at every protected boot). They are skipped while the overlay's lower
+# (iem-root's LOWER) is mounted and run on a maintenance boot. recordfail
+# stays set, which is harmless: GRUB_RECORDFAIL_TIMEOUT=0.
+grub_env_dropin() {
+  printf '%s\n' '# #155: written by scripts/gen3/hardcut/harden-root.sh' '[Unit]' \
+    'ConditionPathIsMountPoint=!/media/root-ro'
+}
+
 [ "${IEM_HARDEN_LIB:-}" != 1 ] || return 0
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -175,6 +186,7 @@ GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX fsck.repair=yes \$iem_once"
 GRUB_RECORDFAIL_TIMEOUT=0
 EOF
 grub_once_script > "$work/grub-once"
+grub_env_dropin > "$work/grub-env-dropin"
 cat > "$work/swap" << EOF
 # The Gen 3 box's swap (#155): on the data partition, since the root is
 # read-only and overlayroot comments out every swap file of fstab. Written by
@@ -338,8 +350,14 @@ step_overlay() {
     [ "$wrote" = 0 ] || changed=1
   fi
   put 0755 /usr/local/sbin/iem-root "$here/iem-root"
+  local reload=0 unit
   put 0644 /etc/systemd/system/iem-root-once.service "$here/iem-root-once.service"
-  if [ "$wrote" = 1 ]; then systemctl daemon-reload; fi
+  [ "$wrote" = 0 ] || reload=1
+  for unit in "${GRUB_ENV_UNITS[@]}"; do
+    put 0644 "/etc/systemd/system/$unit.d/iem-overlay.conf" "$work/grub-env-dropin"
+    [ "$wrote" = 0 ] || { reload=1; changed=1; }
+  done
+  if [ "$reload" = 1 ]; then systemctl daemon-reload; fi
   if [ "$(systemctl is-enabled iem-root-once.service 2> /dev/null || true)" != enabled ]; then
     systemctl enable iem-root-once.service
     changed=1
