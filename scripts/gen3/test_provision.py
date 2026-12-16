@@ -197,7 +197,7 @@ def is_write():
     if name == "systemd-creds":
         return args[:1] == ["encrypt"]
     if name == "grub-editenv":
-        return args != ["list"]
+        return args[-1:] != ["list"]
     if name == "ethtool":
         return args[:1] != [] and args[0] in ETHTOOL_SETS
     if name == "nft":
@@ -608,7 +608,15 @@ elif name == "update-grub":
         f.write("\n".join(menu) + "\n")
     os.chmod(path, 0o600)
 elif name == "grub-editenv":
-    if args != ["list"]:
+    # #155: under the overlay root grub-editenv cannot find the root's device
+    # and fails; the lower root's file reads (FAKE_OVERLAY_GRUBENV).
+    lower = "/media/root-ro/boot/grub/grubenv"
+    if os.environ.get("FAKE_OVERLAY_GRUBENV"):
+        if args == ["list"]:
+            fail("grub-editenv: error: failed to get canonical path of `overlayroot'.", 1)
+        if args != [lower, "list"]:
+            fail("unexpected grub-editenv", 97)
+    elif args != ["list"]:
         fail("unexpected grub-editenv", 97)
     for key, value in load()["grubenv"].items():
         print(f"{key}={value}")
@@ -2442,6 +2450,20 @@ class VerifyTests(World):
                 self.assertEqual((line["pass"], line["root_protected"]), (1, want))
         info.unlink()
         self.assertEqual(self.verify_line(self.verify())["root_protected"], 0)
+
+    def test_realtime_reads_grubenv_through_the_lower_root_on_the_overlay(self) -> None:
+        # #155 on the box: grub-editenv list fails under the overlay root
+        # ("failed to get canonical path of `overlayroot'"), so a protected
+        # box failed realtime. Its grubenv is the lower root's file.
+        self.good_box()
+        info = self.root / "proc/self/mountinfo"
+        write(info, "20 1 0:20 / / rw - overlay overlayroot rw\n21 20 8:2 / /media/root-ro ro - ext4 /dev/x ro\n"
+                    "22 20 8:3 / /data rw - ext4 /dev/y rw\n23 20 8:3 /iemmixer /var/lib/iemmixer rw - ext4 /dev/y rw\n"
+                    "24 20 8:3 /iem-dante /var/lib/iem-dante rw - ext4 /dev/y rw\n")
+        r = self.verify(FAKE_OVERLAY_GRUBENV="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = self.verify_line(r)
+        self.assertEqual((line["realtime"], line["root_protected"], line["pass"]), (1, 1, 1))
 
     def test_realtime_fails_alone_when_grub_s_menu_lacks_the_isolated_cores(self) -> None:
         # The review of PR #84: grub's settings right, its menu never made
