@@ -74,19 +74,32 @@ fstab_has() {
   awk -v m="$2" '$1 !~ /^#/ && $2 == m { found = 1 } END { exit !found }' "$1"
 }
 
-# fstab ($1) with the line for mount point $2 appended when none is there;
-# sets wrote.
+# $1 replaced by $1.iem-new so a power cut leaves the old file or the new
+# one, never a partial one: the new file synced, renamed over, its folder
+# synced.
+commit() {
+  sync -- "$1.iem-new"
+  mv -f -T -- "$1.iem-new" "$1"
+  sync -- "$(dirname -- "$1")"
+}
+
+# fstab ($1) with exactly line $3 for mount point $2 (an older line for it
+# replaced, fields compared space-normalised); sets wrote.
 fstab_add() {
+  local existing want
   wrote=0
-  fstab_has "$1" "$2" && return 0
-  printf '%s\n' "$3" >> "$1"
+  existing="$(awk -v m="$2" '$1 !~ /^#/ && $2 == m { $1 = $1; print }' "$1")"
+  want="$(printf '%s\n' "$3" | awk '{ $1 = $1; print }')"
+  [ "$existing" != "$want" ] || return 0
+  awk -v m="$2" -v l="$3" '$1 !~ /^#/ && $2 == m { next } { print } END { print l }' "$1" > "$1.iem-new"
+  commit "$1"
   wrote=1
 }
 
 # fstab ($1) without the uncommented lines whose first field is $2.
 fstab_drop() {
   awk -v f="$2" '$1 !~ /^#/ && $1 == f { next } { print }' "$1" > "$1.iem-new"
-  mv -f -- "$1.iem-new" "$1"
+  commit "$1"
 }
 
 # fstab ($1)'s line for mount point $2 with `ro` first among its options;
@@ -98,7 +111,15 @@ fstab_ro() {
     { print }
     END { exit !changed }
   ' "$1" > "$1.iem-new" && wrote=1
-  if [ "$wrote" = 1 ]; then mv -f -- "$1.iem-new" "$1"; else rm -f -- "$1.iem-new"; fi
+  if [ "$wrote" = 1 ]; then commit "$1"; else rm -f -- "$1.iem-new"; fi
+}
+
+# Whether initramfs image $1 holds a path matching $2 (the listing read
+# whole first: grep -q leaving a pipe early would fail it under pipefail).
+initrd_has() {
+  local list
+  list="$(lsinitramfs "$1")" || return 1
+  grep -q -- "$2" <<< "$list"
 }
 
 # The memory in whole GiB, rounded up, at least 2 and at most 8.
@@ -160,7 +181,8 @@ EOF
 put() {
   wrote=0
   if [ -f "$2" ] && cmp -s -- "$3" "$2" && [ "$(stat -c '%a %U' -- "$2")" = "${1#0} root" ]; then return 0; fi
-  install -D -m "$1" -o root -g root -- "$3" "$2"
+  install -D -m "$1" -o root -g root -- "$3" "$2.iem-new"
+  commit "$2"
   wrote=1
   changed=1
 }
@@ -196,7 +218,7 @@ step_split() {
   apt_install fdisk
   put 0755 /etc/initramfs-tools/hooks/iem-repart "$here/repart-hook"
   put 0755 /etc/initramfs-tools/scripts/local-premount/iem-repart "$here/repart-premount"
-  if [ "$changed" = 1 ] || ! lsinitramfs "/boot/initrd.img-$(uname -r)" | grep -q 'local-premount/iem-repart'; then
+  if [ "$changed" = 1 ] || ! initrd_has "/boot/initrd.img-$(uname -r)" 'local-premount/iem-repart'; then
     update-initramfs -u -k all || die "update-initramfs failed"
     changed=1
   fi
@@ -210,7 +232,7 @@ step_split() {
 
 step_data() {
   local entry name path dest moved=0
-  fstab_add /etc/fstab "$DATA" "LABEL=$LABEL $DATA ext4 defaults,noatime 0 2"
+  fstab_add /etc/fstab "$DATA" "LABEL=$LABEL $DATA ext4 defaults,noatime,nofail 0 2"
   [ "$wrote" = 0 ] || changed=1
   mkdir -p "$DATA"
   if ! findmnt -n "$DATA" > /dev/null; then
@@ -224,6 +246,11 @@ step_data() {
     if [ ! -d "$path" ] && [ ! -d "$dest" ]; then continue; fi
     if ! [ -d "$dest" ] || { ! findmnt -n "$path" > /dev/null && [ -z "$(ls -A "$dest")" ]; }; then
       # The first time: the folder's content goes to /data, then the bind.
+      # The stack is stopped (checked above); dantesync, journald and the
+      # fleet's services keep running, so a write of theirs between the copy
+      # and the bind stays in the hidden root folder: accepted, each rewrites
+      # its state (dantesync's drift every 10 minutes, journald restarted
+      # below), and stopping the fleet's services is not this script's.
       rm -rf -- "$dest.iem-new"
       mkdir -p -- "$dest.iem-new"
       if [ -d "$path" ]; then cp -a -T -- "$path" "$dest.iem-new"; fi
@@ -233,7 +260,7 @@ step_data() {
       changed=1
     fi
     mkdir -p -- "$path"
-    fstab_add /etc/fstab "$path" "$dest $path none bind,x-systemd.requires-mounts-for=$DATA 0 0"
+    fstab_add /etc/fstab "$path" "$dest $path none bind,nofail,x-systemd.requires-mounts-for=$DATA 0 0"
     [ "$wrote" = 0 ] || changed=1
     if ! findmnt -n "$path" > /dev/null; then
       mount "$path" || die "the bind of $path failed"
@@ -295,7 +322,7 @@ step_overlay() {
     systemctl enable iem-root-once.service
     changed=1
   fi
-  if [ "$initramfs" = 1 ] || ! lsinitramfs "/boot/initrd.img-$(uname -r)" | grep -q overlayroot; then
+  if [ "$initramfs" = 1 ] || ! initrd_has "/boot/initrd.img-$(uname -r)" overlayroot; then
     update-initramfs -u -k all || die "update-initramfs failed"
     changed=1
   fi

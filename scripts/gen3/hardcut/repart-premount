@@ -26,23 +26,39 @@ wanted_gib() {
   done
 }
 
+# start_of <sfdisk -d line>: the line's start sector.
+start_of() { printf '%s\n' "$1" | sed -n 's/.*start= *\([0-9]*\).*/\1/p'; }
+
 # plan <sfdisk -d dump> <root partition node> <GiB>: prints
-# "<partition number> <start> <new size in sectors>" when the root partition
-# is the last on the disk and the new size is smaller than the old one;
-# prints a reason on stderr and fails otherwise.
+# "<partition number> <start> <new size in sectors> shrink" when the root
+# partition is the last on the disk and not smaller than <GiB> (equal: a cut
+# came after its shrink, the rest of the steps run again), or
+# "<number> <start> <size> format <node>" when the root is already <GiB> and
+# one partition follows it (a cut came between its making and its mke2fs:
+# split formats it only when it holds no file system); prints a reason on
+# stderr and fails otherwise. Sectors are the dump's sector-size (512 when
+# the dump names none).
 plan() {
   dump="$1"; node="$2"; gib="$3"
   case "$gib" in ''|*[!0-9]*) echo "iem.repart=$gib is no whole number of GiB" >&2; return 1 ;; esac
   line="$(printf '%s\n' "$dump" | grep "^$node : ")" || { echo "$node is not in the partition table" >&2; return 1; }
-  start="$(printf '%s\n' "$line" | sed -n 's/.*start= *\([0-9]*\).*/\1/p')"
+  start="$(start_of "$line")"
   size="$(printf '%s\n' "$line" | sed -n 's/.*size= *\([0-9]*\).*/\1/p')"
   num="$(printf '%s\n' "$node" | sed -n 's/.*[^0-9]\([0-9][0-9]*\)$/\1/p')"
   [ -n "$start" ] && [ -n "$size" ] && [ -n "$num" ] || { echo "cannot read $node's start, size or number" >&2; return 1; }
-  later="$(printf '%s\n' "$dump" | sed -n 's/.*start= *\([0-9]*\).*/\1/p' | awk -v s="$start" '$1 > s' | head -n 1)"
-  [ -z "$later" ] || { echo "$node is not the last partition: one starts at $later" >&2; return 1; }
-  new=$((gib * 2097152))
-  [ "$new" -lt "$size" ] || { echo "$node has $size sectors, not more than ${gib} GiB" >&2; return 1; }
-  echo "$num $start $new"
+  ss="$(printf '%s\n' "$dump" | sed -n 's/^sector-size: *\([0-9][0-9]*\)$/\1/p' | head -n 1)"
+  ss="${ss:-512}"
+  case "$ss" in 512|1024|2048|4096) ;; *) echo "sector size $ss is not one this script knows" >&2; return 1 ;; esac
+  new=$((gib * 1073741824 / ss))
+  later="$(printf '%s\n' "$dump" | grep '^/dev/' | while read -r l; do
+    s2="$(start_of "$l")"; [ -n "$s2" ] && [ "$s2" -gt "$start" ] && echo "$s2 ${l%% *}"; done | sort -n | head -n 1)"
+  if [ -n "$later" ]; then
+    [ "$size" -eq "$new" ] || { echo "$node is not the last partition: one starts at ${later%% *}" >&2; return 1; }
+    echo "$num $start $size format ${later#* }"
+    return 0
+  fi
+  [ "$new" -le "$size" ] || { echo "$node has $size sectors, fewer than ${gib} GiB" >&2; return 1; }
+  echo "$num $start $new shrink"
 }
 
 split() {
@@ -55,20 +71,27 @@ split() {
   disk="/dev/$(basename "$(readlink -f "/sys/class/block/$part/..")")"
   dump="$(sfdisk -d "$disk")" || { log "sfdisk cannot read $disk"; return 1; }
   p="$(plan "$dump" "$root" "$gib" 2>>"$LOG")" || { log "no split"; return 1; }
-  set -- $p; num="$1"; new="$3"
-  log "split $disk: $root to $gib GiB ($new sectors), the rest to $LABEL"
-  e2fsck -f -p "$root" >>"$LOG" 2>&1; rc=$?
-  [ "$rc" -le 1 ] || { log "e2fsck exit $rc: no split"; return 1; }
-  resize2fs "$root" "${gib}G" >>"$LOG" 2>&1 || { log "resize2fs failed: the file system is as it was, no split"; return 1; }
-  echo ",$new" | sfdisk --no-reread --no-tell-kernel -N "$num" "$disk" >>"$LOG" 2>&1 ||
-    { log "shrinking partition $num failed: the file system is smaller than its partition, the box boots"; return 1; }
-  echo ",,L" | sfdisk --no-reread --no-tell-kernel --append "$disk" >>"$LOG" 2>&1 ||
-    { log "adding the data partition failed: the root is shrunk, no $LABEL yet"; return 1; }
-  blockdev --rereadpt "$disk" >>"$LOG" 2>&1 || log "blockdev --rereadpt failed"
-  dump="$(sfdisk -d "$disk")"
-  start="$(printf '%s\n' "$dump" | grep "^$root : " | sed -n 's/.*start= *\([0-9]*\).*/\1/p')"
-  data="$(printf '%s\n' "$dump" | awk -v s="$start" '{ for (i = 1; i <= NF; i++) if ($i ~ /^start=/) { v = $(i+1); gsub(/,/, "", v); if (v + 0 > s + 0) print $1 } }' | head -n 1)"
-  [ -n "$data" ] || { log "the new partition is not in the table"; return 1; }
+  set -- $p; num="$1"; new="$3"; how="$4"; data="${5:-}"
+  if [ "$how" = format ]; then
+    # A cut came after the data partition was made, before its file system.
+    fs="$(blkid -p -o value -s TYPE "$data" 2>/dev/null || true)"
+    [ -z "$fs" ] || { log "$data follows the root and holds $fs: not ours, no split"; return 1; }
+    log "resume $disk: $data has no file system yet"
+  else
+    log "split $disk: $root to $gib GiB ($new sectors), the rest to $LABEL"
+    e2fsck -f -p "$root" >>"$LOG" 2>&1; rc=$?
+    [ "$rc" -le 1 ] || { log "e2fsck exit $rc: no split"; return 1; }
+    resize2fs "$root" "${gib}G" >>"$LOG" 2>&1 || { log "resize2fs failed: the file system is as it was, no split"; return 1; }
+    echo ",$new" | sfdisk --no-reread --no-tell-kernel -N "$num" "$disk" >>"$LOG" 2>&1 ||
+      { log "shrinking partition $num failed: the file system is smaller than its partition, the box boots"; return 1; }
+    echo ",,L" | sfdisk --no-reread --no-tell-kernel --append "$disk" >>"$LOG" 2>&1 ||
+      { log "adding the data partition failed: the root is shrunk, no $LABEL yet"; return 1; }
+    blockdev --rereadpt "$disk" >>"$LOG" 2>&1 || log "blockdev --rereadpt failed"
+    dump="$(sfdisk -d "$disk")"
+    p="$(plan "$dump" "$root" "$gib" 2>>"$LOG")" || { log "the new partition is not in the table"; return 1; }
+    set -- $p; data="${5:-}"
+    [ "$4" = format ] && [ -n "$data" ] || { log "the new partition is not in the table"; return 1; }
+  fi
   n=0; while [ ! -b "$data" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
   [ -b "$data" ] || { log "$data did not appear"; return 1; }
   mke2fs -t ext4 -L "$LABEL" -F "$data" >>"$LOG" 2>&1 || { log "mke2fs on $data failed"; return 1; }

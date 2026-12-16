@@ -59,6 +59,7 @@ with open(path + ".log", "a") as f:
 """
 MOUNT = """#!/bin/sh
 echo "$*" >> "$FAKE_LOG"
+case "$*" in *remount,ro*) [ -z "$FAKE_RO_FAILS" ] || exit 32 ;; esac
 """
 
 
@@ -96,6 +97,17 @@ class IemRootTests(unittest.TestCase):
         self.assertEqual(self.run_cli("status").stdout.strip(), "protected")
         self.overlay(False)
         self.assertEqual(self.run_cli("status").stdout.strip(), "writable")
+        self.mounts.write_text(MOUNTINFO_OVERLAY.format(lower=self.lower).replace("ro,relatime", "rw,relatime"))
+        self.assertEqual(self.run_cli("status").stdout.strip(), "lower-writable")
+
+    def test_a_lower_that_stays_read_write_fails_the_persist_and_says_so(self) -> None:
+        r = subprocess.run(
+            [sys.executable, "-I", str(HARDCUT / "iem-root"), "persist", "/etc/systemd/system"],
+            env={**self.env, "FAKE_RO_FAILS": "1"}, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("stays read-write", r.stderr)
+        self.assertIn("reboot the box", r.stderr)
+        self.assertEqual(self.log.read_text().count("remount,ro"), self.mod.RO_TRIES)
 
     def test_persist_refuses_paths_outside_the_allowed_folders(self) -> None:
         for path in ("/etc/passwd", "/opt/iemmixer/../../etc/shadow", "opt/iemmixer", "/opt/iemmixerx/bin",
@@ -175,6 +187,26 @@ class IemRootTests(unittest.TestCase):
             self.mod.subprocess.run = old
         self.assertEqual([c[2] for c in calls], ["remount,rw", "remount,ro"])
 
+    def test_a_failed_write_whose_lower_stays_read_write_names_both(self) -> None:
+        def boom():
+            raise OSError("disk full")
+        calls = []
+        old, old_wait = self.mod.subprocess.run, self.mod.RO_WAIT_S
+
+        def run(cmd, **kw):
+            calls.append(cmd[2])
+            if cmd[2] == "remount,ro":
+                raise subprocess.CalledProcessError(32, cmd)
+        self.mod.subprocess.run, self.mod.RO_WAIT_S = run, 0
+        try:
+            with self.assertRaises(self.mod.Refused) as caught:
+                self.mod.with_lower_writable(boom)
+        finally:
+            self.mod.subprocess.run, self.mod.RO_WAIT_S = old, old_wait
+        self.assertIn("stays read-write", str(caught.exception))
+        self.assertIn("disk full", str(caught.exception))
+        self.assertEqual(calls, ["remount,rw"] + ["remount,ro"] * self.mod.RO_TRIES)
+
     def test_maint_and_clear_once_on_a_root_with_its_own_boot(self) -> None:
         env = self.lower / "boot/grub/grubenv"
         env.parent.mkdir(parents=True)
@@ -209,7 +241,7 @@ unit: sectors
     def test_the_last_partition_shrinks_to_whole_gib(self) -> None:
         r = self.plan(self.DUMP, "/dev/sda2", "24")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.strip(), f"2 2099200 {24 * 2097152}")
+        self.assertEqual(r.stdout.strip(), f"2 2099200 {24 * 2097152} shrink")
 
     def test_refusals(self) -> None:
         cases = {
@@ -217,13 +249,42 @@ unit: sectors
             ("/dev/sda2", ""): "no whole number",
             ("/dev/sda9", "24"): "not in the partition table",
             ("/dev/sda1", "0"): "not the last partition",
-            ("/dev/sda2", "118"): "not more than",
+            ("/dev/sda2", "119"): "fewer than",
         }
         for (node, gib), why in cases.items():
             r = self.plan(self.DUMP, node, gib)
             self.assertNotEqual(r.returncode, 0, (node, gib))
             self.assertIn(why, r.stderr, (node, gib))
         self.assertEqual(r.stdout, "")
+
+    def test_a_root_already_at_its_size_and_last_runs_the_rest_of_the_split(self) -> None:
+        # A cut after the partition's shrink, before the data partition.
+        dump = self.DUMP.replace("size=   247457792", f"size=    {24 * 2097152}")
+        r = self.plan(dump, "/dev/sda2", "24")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), f"2 2099200 {24 * 2097152} shrink")
+
+    def test_a_partition_after_a_root_at_its_size_is_the_one_to_format(self) -> None:
+        # A cut after the data partition was made, before its mke2fs.
+        dump = (self.DUMP.replace("size=   247457792", f"size=    {24 * 2097152}")
+                + f"/dev/sda3 : start=    {2099200 + 24 * 2097152}, size=    1000, type=0FC63DAF\n")
+        r = self.plan(dump, "/dev/sda2", "24")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), f"2 2099200 {24 * 2097152} format /dev/sda3")
+        # A root of another size with a partition after it is never touched.
+        r = self.plan(dump, "/dev/sda2", "23")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not the last partition", r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def test_sectors_follow_the_dump_s_sector_size(self) -> None:
+        dump = self.DUMP.replace("unit: sectors", "unit: sectors\nsector-size: 4096")
+        r = self.plan(dump, "/dev/sda2", "24")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), f"2 2099200 {24 * 262144} shrink")
+        r = self.plan(self.DUMP.replace("unit: sectors", "unit: sectors\nsector-size: 520"), "/dev/sda2", "24")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("sector size 520", r.stderr)
 
     def test_an_nvme_node_reads_its_partition_number(self) -> None:
         dump = self.DUMP.replace("/dev/sda", "/dev/nvme0n1p")

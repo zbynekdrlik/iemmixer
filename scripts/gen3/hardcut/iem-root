@@ -19,8 +19,10 @@ the lower on purpose:
   iem-root clear-once         at every boot (iem-root-once.service): grub's
                               iem_once removed when set, so the boot after a
                               maintenance boot is protected again.
-  iem-root status             one word: protected (the overlay is the root)
-                              or writable.
+  iem-root status             one word: protected (the overlay is the root),
+                              lower-writable (the overlay, its lower left
+                              read-write by a write that failed: reboot) or
+                              writable.
 
 The lower is remounted read-write only for the write and read-only again at
 once. Without the overlay (a maintenance boot, a box not yet provisioned)
@@ -32,6 +34,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 LOWER = Path(os.environ.get("IEM_ROOT_LOWER", "/media/root-ro"))
@@ -40,26 +43,37 @@ ALLOWED = (Path("/opt/iemmixer"), Path("/etc/iemmixer"), Path("/etc/systemd/syst
 ONCE_KEY = "iem_once"
 MAINT = "overlayroot=disabled"
 SUFFIX = ".iem-root-new"
+# The read-only remount after a write is asked again this often, this far
+# apart, before the tool gives up and says the lower stays read-write.
+RO_TRIES = 5
+RO_WAIT_S = 0.5
 
 
 class Refused(Exception):
     """A request this tool does not carry out: its reason."""
 
 
-def mounts() -> list[tuple[str, str]]:
-    """(mount point, file system type) of every mount, in mountinfo order."""
+def mounts() -> list[tuple[str, str, bool]]:
+    """(mount point, file system type, mounted read-only) of every mount, in
+    mountinfo order."""
     out = []
     for line in MOUNTS.read_text(encoding="utf-8").splitlines():
         left, _, right = line.partition(" - ")
         fields = left.split()
-        out.append((fields[4].replace("\\040", " "), right.split()[0]))
+        out.append((fields[4].replace("\\040", " "), right.split()[0], "ro" in fields[5].split(",")))
     return out
 
 
-def protected(table: list[tuple[str, str]]) -> bool:
+def protected(table: list[tuple[str, str, bool]]) -> bool:
     """Whether the root is overlayroot's overlay over LOWER."""
-    root = [fs for point, fs in table if point == "/"]
-    return bool(root) and root[-1] == "overlay" and any(p == str(LOWER) for p, _ in table)
+    root = [fs for point, fs, _ in table if point == "/"]
+    return bool(root) and root[-1] == "overlay" and any(p == str(LOWER) for p, _, _ in table)
+
+
+def lower_writable(table: list[tuple[str, str, bool]]) -> bool:
+    """Whether LOWER is mounted read-write (a write left it so)."""
+    lower = [ro for point, _, ro in table if point == str(LOWER)]
+    return bool(lower) and not lower[-1]
 
 
 def check_path(raw: str) -> Path:
@@ -149,14 +163,36 @@ def remount(mode: str) -> None:
     subprocess.run(["mount", "-o", f"remount,{mode}", str(LOWER)], check=True)
 
 
+def back_to_ro() -> None:
+    """The lower read-only again, asked RO_TRIES times; Refused when it stays
+    read-write (a reboot makes it read-only: overlayroot mounts it so)."""
+    for attempt in range(RO_TRIES):
+        try:
+            remount("ro")
+            return
+        except subprocess.CalledProcessError:
+            if attempt + 1 < RO_TRIES:
+                time.sleep(RO_WAIT_S)
+    raise Refused(f"the root's lower ({LOWER}) stays read-write: {RO_TRIES} read-only remounts failed; "
+                  "reboot the box to protect it again")
+
+
 def with_lower_writable(work):
-    """Runs work() with the lower read-write, read-only again after (also on failure)."""
+    """Runs work() with the lower read-write, read-only again after (also on
+    failure); a lower that stays read-write is said, with work()'s own error."""
     remount("rw")
     try:
-        return work()
-    finally:
+        result = work()
+    except BaseException as e:
         os.sync()
-        remount("ro")
+        try:
+            back_to_ro()
+        except Refused as still:
+            raise Refused(f"{still}; the write before it failed: {e}") from e
+        raise
+    os.sync()
+    back_to_ro()
+    return result
 
 
 def persist(raw: list[str]) -> str:
@@ -188,7 +224,7 @@ def persist(raw: list[str]) -> str:
 def grubenv() -> Path:
     """grub's environment block on the disk: /boot's own file system, else the lower root's."""
     table = mounts()
-    if any(point == "/boot" for point, _ in table):
+    if any(point == "/boot" for point, _, _ in table):
         return Path("/boot/grub/grubenv")
     if protected(table):
         return LOWER / "boot/grub/grubenv"
@@ -249,7 +285,8 @@ def main(argv: list[str]) -> int:
         elif command == "clear-once":
             print(clear_once())
         else:
-            print("protected" if protected(mounts()) else "writable")
+            table = mounts()
+            print(("lower-writable" if lower_writable(table) else "protected") if protected(table) else "writable")
     except Refused as e:
         print(f"iem-root: {e}", file=sys.stderr)
         return 1
