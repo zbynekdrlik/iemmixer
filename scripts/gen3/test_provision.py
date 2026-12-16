@@ -611,12 +611,9 @@ elif name == "grub-editenv":
     # #155: under the overlay root grub-editenv cannot find the root's device
     # and fails; the lower root's file reads (FAKE_OVERLAY_GRUBENV).
     lower = "/media/root-ro/boot/grub/grubenv"
-    if os.environ.get("FAKE_OVERLAY_GRUBENV"):
-        if args == ["list"]:
-            fail("grub-editenv: error: failed to get canonical path of `overlayroot'.", 1)
-        if args != [lower, "list"]:
-            fail("unexpected grub-editenv", 97)
-    elif args != ["list"]:
+    if args == ["list"] and os.environ.get("FAKE_OVERLAY_GRUBENV"):
+        fail("grub-editenv: error: failed to get canonical path of `overlayroot'.", 1)
+    if args not in (["list"], [lower, "list"]):
         fail("unexpected grub-editenv", 97)
     for key, value in load()["grubenv"].items():
         print(f"{key}={value}")
