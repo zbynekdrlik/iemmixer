@@ -470,6 +470,59 @@ class PowerCutTests(unittest.TestCase):
             rb.gate.Box = saved
         self.assertEqual(boxes, [])
 
+    def test_an_off_press_the_switch_refuses_puts_the_level_back(self):
+        # Review of PR #162: the writes ran before the OFF press; a refused
+        # press changed no power, but the level must come back as after a cut.
+        import tempfile as tf
+        calls = []
+
+        class Writes:
+            def __init__(self, *_):
+                self.sent, self.done = 7, type("E", (), {"set": lambda _self: calls.append("done")})()
+
+            def start(self):
+                calls.append("start")
+
+        class Ctx:
+            env = {"GEN3_HOST": "box", "LIVE_MEMBER": "member1", "GEN3_POWER_OFF_URL": "http://x/off",
+                   "GEN3_POWER_ON_URL": "http://x/on"}
+
+        class RunIp(Ip):
+            @staticmethod
+            def pause(*_):
+                pass
+
+            @staticmethod
+            def state_dir():
+                return Path(folder)
+
+        folder = tf.mkdtemp()
+        token = Path(folder) / "t.json"
+        token.write_text(json.dumps({"engineer": "tok"}), encoding="utf-8")
+        box = FakeBox(rx=LIVE)
+        saved = (rb.gate.Box, rb.soak.end_left_job, rb.soak.box_build, rb.g3.mint_tokens, rb.g3.drop_folder,
+                 rb.Writes, rb.put_back, rb.power_cut, rb.sample_baseline, rb.boot_id, rb.read_state, rb.read,
+                 rb.receives)
+
+        def refused(ip, cut, sleep=None):
+            raise ip.Refused("no powercut gate: the switch did not take the OFF press; nothing was changed")
+        rb.gate.Box = lambda *_: box
+        rb.soak.end_left_job, rb.soak.box_build = (lambda _b: False), (lambda _b: SHA)
+        rb.g3.mint_tokens, rb.g3.drop_folder = (lambda *_: token), (lambda _f: None)
+        rb.Writes, rb.power_cut = Writes, refused
+        rb.put_back = lambda host, tok, level: calls.append(("put_back", tok, level)) or True
+        rb.sample_baseline = lambda *_: rb.Baseline((200_000,))
+        rb.boot_id, rb.read_state, rb.read = (lambda _b: "boot"), (lambda _b: (10, -16.4)), (lambda *_: "sums")
+        rb.receives = lambda *_: True
+        try:
+            with self.assertRaises(Ip.Refused):
+                rb.run(Ctx(), RunIp, "powercut")
+        finally:
+            (rb.gate.Box, rb.soak.end_left_job, rb.soak.box_build, rb.g3.mint_tokens, rb.g3.drop_folder,
+             rb.Writes, rb.put_back, rb.power_cut, rb.sample_baseline, rb.boot_id, rb.read_state, rb.read,
+             rb.receives) = saved
+        self.assertEqual(calls, ["start", "done", ("put_back", "tok", -16.4)])
+
     def test_the_cli_offers_the_power_cut(self):
         text = (HERE / "iempc.py").read_text(encoding="utf-8")
         self.assertIn('"powercut"', text)
