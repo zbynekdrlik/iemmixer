@@ -34,3 +34,7 @@ venv/
 target/
 # The Playwright MCP's logs and snapshots of a local session (a dirty tree blocks deploy.sh)
 .playwright-mcp/
+
+# cargo-mutants output (a tracked copy was read as a stale run, PR #161)
+mutants.out/
+mutants.out.old/

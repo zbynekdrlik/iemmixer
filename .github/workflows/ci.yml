@@ -801,6 +801,8 @@ jobs:
           NEXTEST_PROFILE: mutants
         run: |
           set -euo pipefail
+          # A diff without mutants writes no mutants.out: never let an old one be read as this run's.
+          rm -rf mutants.out mutants.out.old
           git diff "origin/${{ github.base_ref }}...HEAD" -- '*.rs' > "$RUNNER_TEMP/pr.diff"
           if [ ! -s "$RUNNER_TEMP/pr.diff" ]; then
             echo "No Rust changes against ${{ github.base_ref }}: no mutants to test."
