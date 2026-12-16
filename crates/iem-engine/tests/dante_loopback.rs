@@ -148,6 +148,8 @@ fn device(dir: &Path) -> Device {
         io_cpu: None,
         rx_cpu: None,
         flow_slots: iem_dante::media::rx::MAX_FLOWS,
+        resend_serve: None,
+        resend_port: None,
         spin_tail_ns: Default::default(),
         spin_escape_ms: None,
         state_file: dir.join("state.toml"),
