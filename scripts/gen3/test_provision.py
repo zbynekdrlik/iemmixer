@@ -41,6 +41,8 @@ STAGE_FILES = ("provision-root.sh", "sudo-lines.txt", "iem-napi.service", "napi-
 # the tag nic-standard.ref pins and stages them beside the files above.
 NIC_REF = HERE / "nic-standard.ref"
 FETCHED = ("nic-standard.json", "nic-standard-check.py")
+# The hard-cut layout's files (#155), staged from hardcut/.
+HARDCUT_FILES = ("harden-root.sh", "iem-root", "iem-root-once.service", "repart-hook", "repart-premount")
 NIC_LIB = "/usr/local/lib/iemmixer"
 # A synthetic standard of dstack's schema 2 shape: the rules and one entry
 # for the world's NICs (its values the stand-in ethtool cannot read are never
@@ -101,7 +103,7 @@ STEPS = ("user", "folders", "state", "pepper", "phase-c", "journal", "realtime",
 CHECKS = ("user", "units", "boot", "sudoers", "pepper", "no_test_pepper", "state", "journal", "realtime", "apt",
           "sleep", "swap", "clock", "napi", "nic_standard", "display", "idle", "mdns_cap")
 # verify's information beside the checks, never part of pass.
-INFO = ("tpm2", "realtime_running")
+INFO = ("tpm2", "realtime_running", "root_protected")
 # The realtime step on a 4-CPU box (#72 phase F): the kernel the stand-in
 # apt-get installs, grub's entry for it, the command line isolating CPUs 2-3,
 # the workqueue mask of CPUs 0-1.
@@ -1347,6 +1349,9 @@ class ProvisionRootTests(World):
             (lambda: self.set_unit("iem-dante.service", ActiveState="activating"), "iem-dante.service is activating"),
             (cpus(2), "the box has fewer than 4 CPUs"),
             (cpus(33), "the box has more than 32 CPUs"),
+            (lambda: write(self.root / "proc/self/mountinfo",
+                           "20 1 0:20 / / rw - overlay overlayroot rw\n21 20 8:2 / /media/root-ro ro - ext4 /dev/x ro\n"),
+             "the root is the read-only overlay"),
         ]
         saved = self.snapshot()
         for change, want in cases:
@@ -2153,7 +2158,8 @@ class VerifyTests(World):
         r = self.verify(FAKE_TPM2_RC="0")
         self.assertEqual(r.returncode, 0, r.stderr)
         line = self.verify_line(r)
-        self.assertEqual(line, {"pass": 1, **{check: 1 for check in CHECKS}, "tpm2": 1, "realtime_running": 0})
+        self.assertEqual(line, {"pass": 1, **{check: 1 for check in CHECKS}, "tpm2": 1, "realtime_running": 0,
+                                "root_protected": 0})
         self.assertEqual(r.stderr, "")
         # Read only: no call it made changes anything.
         self.assertEqual(self.writes(), [])
@@ -2412,6 +2418,31 @@ class VerifyTests(World):
         flag.unlink()
         self.assertEqual(self.verify_line(self.verify())["realtime_running"], 0)
 
+    def test_root_protected_is_1_only_on_the_overlay_with_the_state_on_data(self) -> None:
+        # Information beside the checks (#155): harden-root.sh sets the
+        # layout, the reboot after it runs it; verify passes either way.
+        self.good_box()
+        info = self.root / "proc/self/mountinfo"
+        root = "20 1 0:20 / / rw - overlay overlayroot rw\n21 20 8:2 / /media/root-ro ro - ext4 /dev/x ro\n"
+        data = ("22 20 8:3 / /data rw - ext4 /dev/y rw\n23 20 8:3 /iemmixer /var/lib/iemmixer rw - ext4 /dev/y rw\n"
+                "24 20 8:3 /iem-dante /var/lib/iem-dante rw - ext4 /dev/y rw\n")
+        cases = [
+            (root + data, 1),
+            (root + data.replace("/var/lib/iem-dante", "/var/lib/other"), 0),
+            (root, 0),
+            ("20 1 8:2 / / rw - ext4 /dev/x rw\n" + data, 0),
+            ("garbage\n", 0),
+        ]
+        for text, want in cases:
+            with self.subTest(mountinfo=text):
+                write(info, text)
+                r = self.verify()
+                self.assertEqual(r.returncode, 0, r.stderr)
+                line = self.verify_line(r)
+                self.assertEqual((line["pass"], line["root_protected"]), (1, want))
+        info.unlink()
+        self.assertEqual(self.verify_line(self.verify())["root_protected"], 0)
+
     def test_realtime_fails_alone_when_grub_s_menu_lacks_the_isolated_cores(self) -> None:
         # The review of PR #84: grub's settings right, its menu never made
         # from them (an update-grub that failed): the box boots without them.
@@ -2490,6 +2521,10 @@ elif cmd.startswith("sudo -n bash .cache/iem-gen3-provision/provision-root.sh ")
     print("user changed")
     print("sudoers changed")
     sys.exit(int(env("FAKE_ROOT_RC", "0")))
+elif cmd == "sudo -n bash .cache/iem-gen3-provision/harden-root.sh":
+    print("grub unchanged")
+    print("overlay unchanged")
+    sys.exit(int(env("FAKE_HARDEN_RC", "0")))
 elif cmd == "python3 -":
     print('{"verify":{"pass":1}}')
     sys.stderr.write(env("FAKE_VERIFY_ERR", ""))
@@ -2580,7 +2615,8 @@ class ProvisionShTests(unittest.TestCase):
         root_line = (f"sudo -n bash {STAGE}/provision-root.sh --admin {BOX_ADMIN} --ntp-file {STAGE}/ntp-server "
                      f"--roster-file {STAGE}/roster-ids")
         self.assertEqual(self.remote(), ["id -un", "systemctl is-active iem-server iem-engine iem-dante",
-                                         f"mkdir -p {STAGE}", "scp", root_line, "python3 -"])
+                                         f"mkdir -p {STAGE}", "scp", root_line,
+                                         f"sudo -n bash {STAGE}/harden-root.sh", "python3 -"])
         self.assertTrue(all("BatchMode=yes" in c["argv"] for c in self.calls()))
         stage = self.box / "home" / STAGE
         for name in STAGE_FILES:
@@ -2589,8 +2625,11 @@ class ProvisionShTests(unittest.TestCase):
         self.assertEqual((stage / "roster-ids").read_text().split(), roster_people())
         self.assertEqual((stage / "nic-standard.json").read_text(), STANDIN_STANDARD)
         self.assertEqual((stage / "nic-standard-check.py").read_text(), STANDIN_CHECK)
+        for name in HARDCUT_FILES:
+            self.assertEqual((stage / name).read_bytes(), (HERE / "hardcut" / name).read_bytes(), name)
         self.assertEqual(sorted(p.name for p in stage.iterdir()),
-                         sorted([*STAGE_FILES, *FETCHED, "ntp-server", "roster-ids"]))
+                         sorted([*STAGE_FILES, *HARDCUT_FILES, *FETCHED, "ntp-server", "roster-ids"]))
+        self.assertIn("overlay unchanged", r.stdout)
         # verify_box.py goes to the box's python3 on stdin, nothing left there.
         self.assertEqual(self.calls()[-1]["stdin"], VERIFY.read_text(encoding="utf-8"))
         self.assertIn("user changed", r.stdout)
@@ -2598,10 +2637,11 @@ class ProvisionShTests(unittest.TestCase):
         # No site value printed.
         for value in (NTP, BOX_ADMIN, "10.0.0.11"):
             self.assertNotIn(value, r.stdout + r.stderr)
-        # Its only sudo is the root script's, which runs on the admin's own
-        # rule: it has no line in the template (it would be all of root).
+        # Its only sudos are the root scripts', which run on the admin's own
+        # rule: they have no line in the template (it would be all of root).
         lines = sudo_lines(self.remote())
-        self.assertEqual(lines, [("root", root_line[len("sudo -n "):], False)])
+        self.assertEqual(lines, [("root", root_line[len("sudo -n "):], False),
+                                 ("root", f"bash {STAGE}/harden-root.sh", False)])
         self.assertNotIn("bash", {command.split()[0] for _runas, command in template_lines()})
         # verify's exit is its own.
         for rc in ("1", "3"):
@@ -2693,6 +2733,12 @@ class ProvisionShTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("logs in as root", r.stderr)
         self.assertEqual(self.remote(), ["id -un"])
+
+    def test_a_harden_script_that_fails_runs_no_verify(self) -> None:
+        r = self.provision(FAKE_HARDEN_RC="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("harden-root.sh failed on the box", r.stderr)
+        self.assertEqual(self.remote()[-1], f"sudo -n bash {STAGE}/harden-root.sh")
 
     def test_a_root_script_that_fails_runs_no_verify(self) -> None:
         r = self.provision(FAKE_ROOT_RC="1")

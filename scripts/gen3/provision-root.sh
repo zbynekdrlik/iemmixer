@@ -426,6 +426,12 @@ HEAD
 
 [ "$(id -u)" = 0 ] || die "not root: it runs through sudo (provision.sh: sudo -n bash ...): nothing changed"
 getent passwd "$admin" > /dev/null || die "--admin names no user of the box: nothing changed"
+# The read-only root (#155, hardcut/harden-root.sh): a write here would be
+# gone at the next boot. The writable boot is iem-root maint's.
+if [ -f "$R/proc/self/mountinfo" ] &&
+  awk '{ split($0, s, " - "); n = split(s[1], f, " "); split(s[2], t, " ") } f[5] == "/" { fs = t[1] } END { exit fs != "overlay" }' "$R/proc/self/mountinfo"; then
+  die "the root is the read-only overlay: a change here is gone at the next boot; run 'sudo iem-root maint', reboot, then provision: nothing changed"
+fi
 
 # dantesync, the box's one time owner, installed from the ops follower config
 # (install-dantesync.sh): its config's ntp_server is --ntp-file's.

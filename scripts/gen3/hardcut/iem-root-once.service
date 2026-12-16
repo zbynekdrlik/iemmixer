@@ -1,0 +1,17 @@
+# The Gen 3 box's one-boot words (#155): grub's iem_once (iem-root maint's
+# writable boot, the disk split) removed at the boot they applied to, so the
+# next boot is the protected one again. Installed by
+# scripts/gen3/hardcut/harden-root.sh.
+[Unit]
+Description=Clear grub's one-boot kernel words
+After=local-fs.target
+DefaultDependencies=no
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/iem-root clear-once
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

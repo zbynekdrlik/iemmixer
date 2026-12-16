@@ -147,6 +147,9 @@ LIBDIR=/opt/iemmixer/lib
 HIL_DROPIN=/run/systemd/system/iem-engine.service.d/iem-hil.conf
 # The stack's stop, exactly as the live guard runs it and as the box's sudoers rule allows it.
 STOP="systemctl stop iem-server iem-engine iem-dante"
+# The read-only root's copy of a deploy (#155, scripts/gen3/hardcut/iem-root).
+PERSIST_LOOK="test -x /usr/local/sbin/iem-root && echo yes || echo no"
+PERSIST="/usr/local/sbin/iem-root persist /opt/iemmixer /etc/iemmixer /etc/systemd/system"
 # The PIN commands: the server's own binary as the service user, with the
 # pepper's systemd credential and the site, the PIN on stdin (`--pipe`).
 PIN_RUN="systemd-run --quiet --pipe --wait --collect --uid=$SERVICE_USER --gid=$SERVICE_USER --property=LoadCredentialEncrypted=pepper:$CREDENTIAL --setenv=IEMMIXER_CONFIG=$SITE $BINDIR/iem-server pin"
@@ -755,6 +758,21 @@ for ((n = 1; n <= tries; n++)); do
 done
 [ "$health_exit" -eq 0 ] ||
   die "the stack is not healthy after $tries tries a second apart (iem-dante-dev health exit $health_exit; journalctl -u iem-engine -u iem-server -u iem-dante on the box): ${health:-no line}"
+# The read-only root (#155): what this deploy installed lives in the
+# overlay's memory until iem-root copies it into the root, so the next boot
+# runs it. Only a healthy build: one that failed above is gone at the next
+# boot, which runs the build persisted before. A box without iem-root (not
+# yet hardened) has a writable root: nothing to copy.
+has_root="$(on_box "$PERSIST_LOOK")" || die "the look for iem-root on the box failed: the build runs, but the next boot may not run it"
+case "$has_root" in
+  yes)
+    persisted="$(on_box "sudo -n $PERSIST")" ||
+      die "the build runs, but its copy into the read-only root failed (sudo $PERSIST on the box): the next boot runs the build before; run it there"
+    echo "deploy.sh: ${persisted##*$'\n'}"
+    ;;
+  no) echo "deploy.sh: no iem-root on the box: its root is writable, nothing to copy" ;;
+  *) die "the look for iem-root on the box said neither yes nor no" ;;
+esac
 echo "deploy.sh: slot-$target: $engine_version; $device_version; sums as SHA256SUMS; ${started[*]} started; health $health"
 # The box's three gates on the build the engine now runs (phase H,
 # #72; .claude/rules/gen3-new-box.md section 7): the soak first (no engine

@@ -53,6 +53,9 @@ STAGE=.cache/iem-gen3-provision
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
 FILES=(provision-root.sh sudo-lines.txt iem-napi.service napi-priority iem-mdns-cap.service dante-mdns-cap.nft
   nic-standard-apply)
+# The hard-cut layout (#155), from hardcut/: harden-root.sh runs after
+# provision-root.sh.
+HARDCUT_FILES=(harden-root.sh iem-root iem-root-once.service repart-hook repart-premount)
 NIC_STANDARD_BASE="${NIC_STANDARD_BASE:-https://raw.githubusercontent.com/zbynekdrlik/dstack}"
 
 die() {
@@ -103,6 +106,9 @@ roster="$repo/config/test-roster.toml"
 verify="$here/verify_box.py"
 for name in "${FILES[@]}"; do
   [ -f "$here/$name" ] || die "$here/$name is missing"
+done
+for name in "${HARDCUT_FILES[@]}"; do
+  [ -f "$here/hardcut/$name" ] || die "$here/hardcut/$name is missing"
 done
 [ -f "$verify" ] || die "$verify is missing"
 [ -f "$here/nic-standard.ref" ] || die "$here/nic-standard.ref is missing"
@@ -202,6 +208,9 @@ sources=()
 for name in "${FILES[@]}"; do
   sources+=("$here/$name")
 done
+for name in "${HARDCUT_FILES[@]}"; do
+  sources+=("$here/hardcut/$name")
+done
 scp -q "${SSH_OPTS[@]}" "${sources[@]}" "$work/nic-standard.json" "$work/nic-standard-check.py" \
   "$work/ntp-server" "$work/roster-ids" "$host:$STAGE/"
 echo "provision.sh: copied to the box's ~/$STAGE"
@@ -209,6 +218,10 @@ echo "provision.sh: copied to the box's ~/$STAGE"
 refuse_event "copied to ~/$STAGE, nothing changed on the box"
 on_box "sudo -n bash $STAGE/provision-root.sh --admin $admin --ntp-file $STAGE/ntp-server --roster-file $STAGE/roster-ids" ||
   die "provision-root.sh failed on the box (above): the steps before it stay as they are; run provision again once the cause is fixed"
+# The hard-cut layout (#155): the data partition, the read-only root. A step
+# that needs a reboot says so (`reboot:` lines); provision runs again after it.
+on_box "sudo -n bash $STAGE/harden-root.sh" ||
+  die "harden-root.sh failed on the box (above): the steps before it stay as they are; run provision again once the cause is fixed"
 
 verify_exit=0
 on_box python3 - < "$verify" || verify_exit=$?

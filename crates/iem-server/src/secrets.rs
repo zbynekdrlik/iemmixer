@@ -90,7 +90,7 @@ fn read_or_create(path: &Path, generate: fn() -> String) -> io::Result<String> {
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let value = generate();
-            write_new_private(path, value.as_bytes())?;
+            create_private(path, value.as_bytes())?;
             tracing::info!(path = %path.display(), "generated a new runtime secret");
             Ok(value)
         }
@@ -112,6 +112,22 @@ pub(crate) fn write_new_private(path: &Path, data: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Create `path` with `data`, never overwriting: the bytes go to a synced
+/// owner-only temporary file first, which then takes the name by a hard
+/// link (fails when `path` exists), and the directory is synced (#155). So
+/// the name never shows an empty or partial secret, even after a power cut
+/// during the first start, which would otherwise refuse every later start.
+/// A temporary file a cut creation left is removed first.
+pub(crate) fn create_private(path: &Path, data: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("new");
+    let _ = std::fs::remove_file(&tmp);
+    write_new_private(&tmp, data)?;
+    let linked = std::fs::hard_link(&tmp, path);
+    let _ = std::fs::remove_file(&tmp);
+    linked?;
+    crate::durable::sync_parent(path)
+}
+
 /// Replace `path` whole with `data`: a new owner-only (Unix) temporary file
 /// next to it, then a rename, so a crash never leaves half a secret. For the
 /// secrets that are meant to change (a rotated Cloudflare token, a renewed
@@ -125,9 +141,7 @@ pub(crate) fn replace_private(path: &Path, data: &[u8]) -> io::Result<()> {
     std::fs::rename(&tmp, path)?;
     // The rename reaches the disk too, so a power cut never brings an old
     // value back. The new file already serves, so a failed sync only warns.
-    if let Some(dir) = path.parent()
-        && let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all())
-    {
+    if let Err(e) = crate::durable::sync_parent(path) {
         tracing::warn!(path = %path.display(), error = %e, "the file is saved, the folder's sync failed");
     }
     Ok(())
@@ -167,6 +181,30 @@ mod tests {
         replace_private(&path, b"x").unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    /// #155: a new secret's name reaches the disk, and only with its synced
+    /// bytes: a power cut during the first start must not leave an empty
+    /// secret, which refuses every later start.
+    #[test]
+    fn a_new_secret_appears_whole_and_its_name_is_made_durable() {
+        let dir = tempfile::tempdir().unwrap();
+        // A temporary file a cut first start left behind.
+        std::fs::write(dir.path().join("jwt_secret.new"), b"").unwrap();
+        crate::durable::record::take();
+        let s = load_or_create(dir.path()).unwrap();
+        let synced = crate::durable::record::take();
+        for name in [JWT_SECRET_FILE, VAPID_PRIVATE_FILE] {
+            assert!(
+                synced.contains(&dir.path().join(name)),
+                "{name}: {synced:?}"
+            );
+            assert!(!dir.path().join(name).with_extension("new").exists());
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(JWT_SECRET_FILE)).unwrap(),
+            s.jwt_secret
+        );
     }
 
     #[test]

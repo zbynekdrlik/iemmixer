@@ -1,0 +1,300 @@
+#!/usr/bin/python3 -I
+"""The Gen 3 box's read-only root (#155): what changes it on purpose.
+
+The box boots with overlayroot: the root file system (the lower) is mounted
+read-only under /media/root-ro and every write lands in memory, gone at the
+next boot. Runtime state lives on /data (bind mounts). Three commands write
+the lower on purpose:
+
+  iem-root persist <path>...  copy what a deploy installed (live, in the
+                              overlay) into the lower, so the next boot runs
+                              it: only under /opt/iemmixer, /etc/iemmixer and
+                              /etc/systemd/system. Each file and link is
+                              written beside its target, synced and renamed
+                              over it, so a power cut leaves the old or the
+                              new, never a half. Nothing is deleted.
+  iem-root maint              the next boot (only that one) without the
+                              overlay: grub's iem_once=overlayroot=disabled.
+                              The caller reboots.
+  iem-root clear-once         at every boot (iem-root-once.service): grub's
+                              iem_once removed when set, so the boot after a
+                              maintenance boot is protected again.
+  iem-root status             one word: protected (the overlay is the root),
+                              lower-writable (the overlay, its lower left
+                              read-write by a write that failed: reboot) or
+                              writable.
+
+The lower is remounted read-write only for the write and read-only again at
+once. Without the overlay (a maintenance boot, a box not yet provisioned)
+persist has nothing to do: the root is the disk. Exit 0, 1 for a failure
+(its reason on stderr), 2 for the command line.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+LOWER = Path(os.environ.get("IEM_ROOT_LOWER", "/media/root-ro"))
+MOUNTS = Path(os.environ.get("IEM_ROOT_MOUNTS", "/proc/self/mountinfo"))
+ALLOWED = (Path("/opt/iemmixer"), Path("/etc/iemmixer"), Path("/etc/systemd/system"))
+ONCE_KEY = "iem_once"
+MAINT = "overlayroot=disabled"
+SUFFIX = ".iem-root-new"
+# The read-only remount after a write is asked again this often, this far
+# apart, before the tool gives up and says the lower stays read-write.
+RO_TRIES = 5
+RO_WAIT_S = 0.5
+
+
+class Refused(Exception):
+    """A request this tool does not carry out: its reason."""
+
+
+def mounts() -> list[tuple[str, str, bool]]:
+    """(mount point, file system type, mounted read-only) of every mount, in
+    mountinfo order."""
+    out = []
+    for line in MOUNTS.read_text(encoding="utf-8").splitlines():
+        left, _, right = line.partition(" - ")
+        fields = left.split()
+        out.append((fields[4].replace("\\040", " "), right.split()[0], "ro" in fields[5].split(",")))
+    return out
+
+
+def protected(table: list[tuple[str, str, bool]]) -> bool:
+    """Whether the root is overlayroot's overlay over LOWER."""
+    root = [fs for point, fs, _ in table if point == "/"]
+    return bool(root) and root[-1] == "overlay" and any(p == str(LOWER) for p, _, _ in table)
+
+
+def lower_writable(table: list[tuple[str, str, bool]]) -> bool:
+    """Whether LOWER is mounted read-write (a write left it so)."""
+    lower = [ro for point, _, ro in table if point == str(LOWER)]
+    return bool(lower) and not lower[-1]
+
+
+def check_path(raw: str) -> Path:
+    """The absolute, normalised path of a persist argument under ALLOWED."""
+    if not raw.startswith("/") or any(part in ("..", ".") for part in raw.split("/")):
+        raise Refused(f"{raw}: not an absolute path without . or ..")
+    path = Path(raw)
+    if not any(path == top or top in path.parents for top in ALLOWED):
+        raise Refused(f"{raw}: outside {', '.join(map(str, ALLOWED))}")
+    return path
+
+
+def fsync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def same_entry(src: Path, dst: Path) -> bool:
+    """Whether dst already holds src's link target or bytes and mode."""
+    try:
+        if src.is_symlink():
+            return dst.is_symlink() and os.readlink(dst) == os.readlink(src)
+        if dst.is_symlink() or not dst.is_file():
+            return False
+        a, b = src.stat(), dst.stat()
+        if (a.st_mode, a.st_uid, a.st_gid, a.st_size) != (b.st_mode, b.st_uid, b.st_gid, b.st_size):
+            return False
+        return src.read_bytes() == dst.read_bytes()
+    except FileNotFoundError:
+        return False
+
+
+def put_entry(src: Path, dst: Path) -> bool:
+    """dst made src's (a link or a regular file) by a synced rename; False when it already was."""
+    if same_entry(src, dst):
+        return False
+    tmp = dst.with_name(dst.name + SUFFIX)
+    if tmp.is_symlink() or tmp.exists():
+        tmp.unlink()
+    if src.is_symlink():
+        os.symlink(os.readlink(src), tmp)
+    else:
+        st = src.stat()
+        with src.open("rb") as fin, open(tmp, "wb") as fout:
+            while chunk := fin.read(1 << 20):
+                fout.write(chunk)
+            fout.flush()
+            os.fsync(fout.fileno())
+        os.chown(tmp, st.st_uid, st.st_gid)
+        os.chmod(tmp, st.st_mode & 0o7777)
+    os.replace(tmp, dst)
+    fsync_dir(dst.parent)
+    return True
+
+
+def make_dir(src: Path, dst: Path) -> None:
+    """dst a folder with src's mode and owner (made when missing)."""
+    if dst.is_symlink() or (dst.exists() and not dst.is_dir()):
+        raise Refused(f"{dst}: no folder in the lower root, where the live root has one")
+    st = src.stat()
+    if not dst.exists():
+        os.mkdir(dst)
+        fsync_dir(dst.parent)
+    os.chown(dst, st.st_uid, st.st_gid)
+    os.chmod(dst, st.st_mode & 0o7777)
+
+
+def copy_into(live: Path, lower: Path) -> int:
+    """Copies live (a file, a link or a folder tree) into lower; the entries written."""
+    if live.is_symlink() or live.is_file():
+        return int(put_entry(live, lower))
+    if not live.is_dir():
+        raise Refused(f"{live}: neither a file, a link nor a folder")
+    written = 0
+    make_dir(live, lower)
+    for name in sorted(os.listdir(live)):
+        if name.endswith(SUFFIX):
+            continue
+        written += copy_into(live / name, lower / name)
+    return written
+
+
+def remount(mode: str) -> None:
+    subprocess.run(["mount", "-o", f"remount,{mode}", str(LOWER)], check=True)
+
+
+def back_to_ro() -> None:
+    """The lower read-only again, asked RO_TRIES times; Refused when it stays
+    read-write (a reboot makes it read-only: overlayroot mounts it so)."""
+    for attempt in range(RO_TRIES):
+        try:
+            remount("ro")
+            return
+        except subprocess.CalledProcessError:
+            if attempt + 1 < RO_TRIES:
+                time.sleep(RO_WAIT_S)
+    raise Refused(f"the root's lower ({LOWER}) stays read-write: {RO_TRIES} read-only remounts failed; "
+                  "reboot the box to protect it again")
+
+
+def with_lower_writable(work):
+    """Runs work() with the lower read-write, read-only again after (also on
+    failure); a lower that stays read-write is said, with work()'s own error."""
+    remount("rw")
+    try:
+        result = work()
+    except BaseException as e:
+        os.sync()
+        try:
+            back_to_ro()
+        except Refused as still:
+            raise Refused(f"{still}; the write before it failed: {e}") from e
+        raise
+    os.sync()
+    back_to_ro()
+    return result
+
+
+def persist(raw: list[str]) -> str:
+    paths = [check_path(r) for r in raw]
+    if not paths:
+        raise Refused("persist needs at least one path")
+    for path in paths:
+        if not (path.exists() or path.is_symlink()):
+            raise Refused(f"{path}: not there")
+    if not protected(mounts()):
+        return "persist: the root is writable (no overlay): nothing to copy"
+
+    def work() -> int:
+        total = 0
+        for path in paths:
+            target = LOWER / path.relative_to("/")
+            for parent in reversed(path.parents):
+                if parent == Path("/"):
+                    continue
+                low = LOWER / parent.relative_to("/")
+                if not low.exists():
+                    make_dir(parent, low)
+            total += copy_into(path, target)
+        return total
+
+    return f"persist: {with_lower_writable(work)} entries written into the root"
+
+
+def grubenv() -> Path:
+    """grub's environment block on the disk: /boot's own file system, else the lower root's."""
+    table = mounts()
+    if any(point == "/boot" for point, _, _ in table):
+        return Path("/boot/grub/grubenv")
+    if protected(table):
+        return LOWER / "boot/grub/grubenv"
+    return Path("/boot/grub/grubenv")
+
+
+def once_value(env: Path) -> str:
+    out = subprocess.run(["grub-editenv", str(env), "list"], check=True, capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        if line.startswith(ONCE_KEY + "="):
+            return line.split("=", 1)[1]
+    return ""
+
+
+def edit_env(env: Path, *args: str) -> None:
+    def work() -> None:
+        subprocess.run(["grub-editenv", str(env), *args], check=True)
+
+    if str(env).startswith(str(LOWER) + "/"):
+        with_lower_writable(work)
+    else:
+        work()
+        os.sync()
+
+
+def maint() -> str:
+    env = grubenv()
+    edit_env(env, "set", f"{ONCE_KEY}={MAINT}")
+    if once_value(env) != MAINT:
+        raise Refused(f"{ONCE_KEY} does not read {MAINT} after grub-editenv set")
+    return "maint: the next boot runs without the overlay (reboot now); the boot after it is protected again"
+
+
+def clear_once() -> str:
+    env = grubenv()
+    value = once_value(env)
+    if not value:
+        return "clear-once: nothing set"
+    edit_env(env, "unset", ONCE_KEY)
+    if once_value(env):
+        raise Refused(f"{ONCE_KEY} still set after grub-editenv unset")
+    return f"clear-once: {ONCE_KEY} ({value}) removed"
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] not in ("persist", "maint", "clear-once", "status"):
+        print("usage: iem-root persist <path>... | maint | clear-once | status", file=sys.stderr)
+        return 2
+    command, rest = argv[0], argv[1:]
+    if command != "persist" and rest:
+        print(f"usage: iem-root {command} takes no argument", file=sys.stderr)
+        return 2
+    try:
+        if command == "persist":
+            print(persist(rest))
+        elif command == "maint":
+            print(maint())
+        elif command == "clear-once":
+            print(clear_once())
+        else:
+            table = mounts()
+            print(("lower-writable" if lower_writable(table) else "protected") if protected(table) else "writable")
+    except Refused as e:
+        print(f"iem-root: {e}", file=sys.stderr)
+        return 1
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"iem-root: {command} failed: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

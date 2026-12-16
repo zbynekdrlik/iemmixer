@@ -139,8 +139,10 @@ fn read_optional(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
-/// Writes `data` to `path` through a synced temporary file renamed over it:
-/// a crash leaves the old file or the new one, never a torn one.
+/// Writes `data` to `path` through a synced temporary file renamed over it,
+/// then syncs the directory: a crash leaves the old file or the new one,
+/// never a torn one, and a power cut after the return keeps the new one
+/// (#155).
 fn write_durable(path: &Path, data: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -150,7 +152,8 @@ fn write_durable(path: &Path, data: &str) -> io::Result<()> {
     file.write_all(data.as_bytes())?;
     file.sync_all()?;
     drop(file);
-    fs::rename(&tmp, path)
+    fs::rename(&tmp, path)?;
+    crate::durable::sync_parent(path)
 }
 
 impl LineupStore {
@@ -295,9 +298,11 @@ impl LineupStore {
 
     /// Ends a switch: its intent is gone (none is fine).
     pub fn clear_intent(&self) -> io::Result<()> {
-        match fs::remove_file(self.dir.join(SWITCH_NAME)) {
+        let path = self.dir.join(SWITCH_NAME);
+        match fs::remove_file(&path) {
+            Ok(()) => crate::durable::sync_parent(&path),
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
+            Err(_) => Ok(()),
         }
     }
 
@@ -361,6 +366,7 @@ fn copy_durable(from: &Path, to: &Path) -> io::Result<bool> {
     }
     fs::copy(from, to)?;
     fs::OpenOptions::new().write(true).open(to)?.sync_all()?;
+    crate::durable::sync_parent(to)?;
     Ok(true)
 }
 
@@ -518,6 +524,7 @@ pub(crate) fn migrate_with(
     store.set_active(&roster.main().id, iem_core::unix_now())?;
     fault(Step::Commit)?;
     fs::rename(&staging, &live)?;
+    crate::durable::sync_parent(&live)?;
     tracing::info!(
         moved = report.moved.len(),
         taken_over = report.taken_over.len(),

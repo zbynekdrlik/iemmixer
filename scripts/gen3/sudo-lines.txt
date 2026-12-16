@@ -31,6 +31,8 @@ root | install -D -m 0644 .cache/iem-gen3-deploy/SHA256SUMS /opt/iemmixer/slot-{
 
 # The stack's stop: deploy.sh, "ide event" (iempc event) and the live guard.
 root | systemctl stop iem-server iem-engine iem-dante
+# deploy.sh's copy of a healthy build into the read-only root (#155).
+root | /usr/local/sbin/iem-root persist /opt/iemmixer /etc/iemmixer /etc/systemd/system
 
 # deploy.sh: the switch (phase C's folder aside once, then one rename).
 root | mv -T /opt/iemmixer/bin /opt/iemmixer/bin.phase-c

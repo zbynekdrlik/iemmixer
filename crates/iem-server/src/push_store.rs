@@ -47,7 +47,9 @@ impl PushStore {
             // Best-effort marker creation; failure is logged but non-fatal —
             // worst case the migration runs again on the next start (still
             // safe — the store is already empty).
-            if let Err(e) = std::fs::write(&marker_path, b"") {
+            // Synced with its name (#155): a marker a power cut takes back
+            // would wipe the engineer's devices at the next start.
+            if let Err(e) = crate::atomic_write(&marker_path, "") {
                 eprintln!(
                     "WARN: push_store: failed to write migration marker {}: {}",
                     marker_path.display(),
@@ -129,6 +131,20 @@ impl PushStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #155: the migration marker reaches the disk (synced, its directory
+    /// too): a lost marker would wipe the engineer's devices at the next start.
+    #[test]
+    fn the_migration_marker_is_made_durable() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::durable::record::take();
+        let _ = PushStore::load(dir.path());
+        assert!(dir.path().join(MARKER).exists());
+        assert!(
+            crate::durable::record::take().contains(&dir.path().join(MARKER)),
+            "the marker's name was not synced"
+        );
+    }
 
     #[test]
     fn test_push_store_crud() {

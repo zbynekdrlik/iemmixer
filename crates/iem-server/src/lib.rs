@@ -19,6 +19,7 @@ pub mod cf_token;
 pub mod cloudflare;
 pub mod console;
 pub mod day_files;
+pub mod durable;
 pub mod engine;
 pub mod lineup_routes;
 pub mod lineup_store;
@@ -107,11 +108,7 @@ pub fn atomic_write_bytes(path: &std::path::Path, data: &[u8]) -> std::io::Resul
     file.sync_all()?;
     drop(file);
     std::fs::rename(&tmp_path, path)?;
-    #[cfg(unix)]
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::File::open(dir)?.sync_all()?;
-    }
-    Ok(())
+    durable::sync_parent(path)
 }
 
 /// Where a UI event goes.
