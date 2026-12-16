@@ -553,9 +553,14 @@ def run(ctx, ip, kind: str) -> int:
                 raise ip.Refused(f"no {kind} gate: the writes did not reach the box (nothing was changed)")
         try:
             t0 = restart(box, kind, cut)
-        finally:
+        except BaseException as e:
             if writes_too:
                 writes.done.set()
+                if isinstance(e, ip.Refused):   # the switch refused the OFF press: no cut, the level back
+                    put_back(lan, token, level0)
+            raise
+        if writes_too:
+            writes.done.set()
         s.back_s = timed(box, t0, lambda: boot_id(box) not in (None, before), BACK_S)
         if s.back_s is not None:
             prove(box, s, t0, sums, sha, base)
