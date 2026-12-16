@@ -373,5 +373,22 @@ class GrubOnceTests(unittest.TestCase):
         self.assertNotEqual(self.cfg_ok(no_words), 0)
 
 
+class GrubEnvUnitsTests(unittest.TestCase):
+    """#155 on the box: Ubuntu's grub2-common and grub-initrd-fallback run
+    grub-editenv on /boot/grub/grubenv at every boot; under the overlay it
+    fails (exit 1), so both units read failed at every protected boot. They
+    are skipped while the overlay's lower is mounted (iem-root's LOWER) and
+    run as before on a maintenance boot."""
+
+    def test_both_units_skip_while_the_lower_is_mounted(self) -> None:
+        r = harden_lib('printf "%s\\n" "${GRUB_ENV_UNITS[@]}"; echo ---; grub_env_dropin')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        units, dropin = r.stdout.split("---\n")
+        self.assertEqual(units.split(), ["grub2-common.service", "grub-initrd-fallback.service"])
+        lower = load_iem_root().LOWER
+        lines = [line for line in dropin.splitlines() if line and not line.startswith("#")]
+        self.assertEqual(lines, ["[Unit]", f"ConditionPathIsMountPoint=!{lower}"])
+
+
 if __name__ == "__main__":
     unittest.main()
