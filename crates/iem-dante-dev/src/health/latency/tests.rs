@@ -44,6 +44,7 @@ fn tx(channels: &[Option<u64>], us: u64) -> TxFlow {
         channels: channels.len() as u64,
         tx_channels: Some(channels.to_vec()),
         receiver_latency_us: us,
+        live: None,
     }
 }
 
@@ -66,6 +67,7 @@ fn box_flows() -> Flows {
                 channels: 0,
                 tx_channels: None,
                 receiver_latency_us: 0,
+                live: None,
             },
             tx(&[Some(21), Some(22), None, None], 1000),
         ],
@@ -207,6 +209,7 @@ fn a_slot_without_a_flow_now_is_no_in_ear_flow() {
         channels: 0,
         tx_channels: Some(vec![Some(1)]),
         receiver_latency_us: 0,
+        live: None,
     });
     assert_eq!(judge(&box_guard(), Some(&flows)).line.unread_tx, 0);
 }
