@@ -431,3 +431,35 @@ fn the_line_is_numbers_or_null() {
         "{\"inputs\":0,\"known\":0,\"over\":0,\"unread_tx\":0,\"worst_samples\":null,\"budget_samples\":null}"
     );
 }
+
+/// #158: a flow its receiver no longer asks for (`live` 0: expired) keeps
+/// receiver latency 0 for good; it is no in-ear flow to read, so it never
+/// holds health at `latency_unread`. A live one still counts, and a row
+/// without `live` (a dstack before the flag) counts as live.
+#[test]
+fn an_in_ear_flow_that_is_no_longer_live_is_never_unread() {
+    let with = |extra: &str| {
+        STATUS.replacen(
+            r#"{"flow":2,"live":0,"fpp":0,"channels":0,"packets":3,"receiver_latency_us":0}"#,
+            extra,
+            1,
+        )
+    };
+    let unread_of = |text: &str| {
+        judge(&box_guard(), parse_flows(text).as_ref())
+            .line
+            .unread_tx
+    };
+    let expired = with(
+        r#"{"flow":2,"live":0,"fpp":4,"channels":2,"tx_channels":[3,4],"packets":3,"receiver_latency_us":0}"#,
+    );
+    assert_eq!(unread_of(&expired), 0, "{expired}");
+    let live = with(
+        r#"{"flow":2,"live":1,"fpp":4,"channels":2,"tx_channels":[3,4],"packets":3,"receiver_latency_us":0}"#,
+    );
+    assert_eq!(unread_of(&live), 1);
+    let older = with(
+        r#"{"flow":2,"fpp":4,"channels":2,"tx_channels":[3,4],"packets":3,"receiver_latency_us":0}"#,
+    );
+    assert_eq!(unread_of(&older), 1);
+}
