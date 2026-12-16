@@ -114,8 +114,9 @@ pub struct RxFlow {
 }
 
 /// A `tx[]` row: its slot count, the TX channel of each slot (`null` for
-/// an empty one; absent without a flow) and its receiver's latency, whole
-/// µs (0: not known).
+/// an empty one; absent without a flow), its receiver's latency, whole
+/// µs (0: not known), and whether its receiver still asks for it (`live`,
+/// 0: expired; absent on a dstack before the flag: live).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct TxFlow {
     #[serde(default)]
@@ -124,6 +125,8 @@ pub struct TxFlow {
     pub tx_channels: Option<Vec<Option<u64>>>,
     #[serde(default)]
     pub receiver_latency_us: u64,
+    #[serde(default)]
+    pub live: Option<u64>,
 }
 
 /// A status line's flows; `None` for a line that does not read as them.
@@ -162,11 +165,14 @@ fn samples_of_us(us: u64, rate: u64) -> u64 {
     us.saturating_mul(rate).div_ceil(1_000_000)
 }
 
-/// Whether a TX flow with slots carries an in-ear output. A flow with slots
-/// and no `tx_channels` (the gates' `tx_unmapped`, a dstack before v0.6.137)
-/// carries none here: this build's dstack always names them.
+/// Whether a live TX flow with slots carries an in-ear output. A flow with
+/// slots and no `tx_channels` (the gates' `tx_unmapped`, a dstack before
+/// v0.6.137) carries none here: this build's dstack always names them. An
+/// expired flow (`live` 0, #158) carries none either: its receiver stopped
+/// asking for it, so its latency is never read again.
 fn in_ear(flow: &TxFlow, outputs: &[u64]) -> bool {
-    flow.channels > 0
+    flow.live != Some(0)
+        && flow.channels > 0
         && flow
             .tx_channels
             .iter()

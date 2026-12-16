@@ -171,7 +171,8 @@ def samples_of_us(us: float, rate: int) -> int:
 
 
 def tx_flows(status: dict, in_ear: frozenset[int]) -> list[dict]:
-    """Each TX flow with channels: {receiver_latency_us, state}, `state`
+    """Each live TX flow with channels (`live` 0: expired, left out; no
+    `live`: live): {receiver_latency_us, state}, `state`
     in_ear (carries an in-ear output, latency known), tx_unread (carries one,
     no latency known: dstack's 0), tx_unmapped (no readable `tx_channels`)
     or non_inear (carries no in-ear output). dstack states the latency in
@@ -183,6 +184,10 @@ def tx_flows(status: dict, in_ear: frozenset[int]) -> list[dict]:
             continue
         channels, us = flow.get("channels"), flow.get("receiver_latency_us")
         if type(channels) is not int or channels <= 0:
+            continue
+        if flow.get("live") == 0:
+            # Expired (#158): its receiver stopped asking for it, so its
+            # latency is never read again; it carries nothing now.
             continue
         known = us if type(us) in (int, float) and us > 0 else None
         carried = flow.get("tx_channels")

@@ -274,6 +274,18 @@ class TxTests(unittest.TestCase):
         tx = [tx_flow([1, 2, None, None], 250), tx_flow([3, 4], 0, channels=0)]
         self.assertEqual(len(lat.tx_flows(status(tx=tx), IN_EAR)), 1)
 
+    def test_an_in_ear_flow_that_is_no_longer_live_is_never_read(self) -> None:
+        # #158: an expired flow (live 0: its receiver stopped asking for it)
+        # keeps receiver latency 0 for good; it fails no gate. A live one
+        # still does, and a row without `live` (older dstack) counts as live.
+        def doc(**extra):
+            return status(tx=[tx_flow([1, 2, None, None], 250), {**tx_flow([3, 4], 0), **extra}])
+        self.assertEqual(len(lat.tx_flows(doc(live=0), IN_EAR)), 1)
+        self.assertEqual(verdict(paths(doc(live=0), inputs=[("mic1", [1])]), doc(live=0))["pass"], 1)
+        for extra in ({"live": 1}, {}):
+            with self.subTest(extra=extra):
+                self.assertEqual(lat.tx_flows(doc(**extra), IN_EAR)[1]["state"], "tx_unread")
+
     def test_a_tx_flow_whose_channels_cannot_be_read_fails(self) -> None:
         for carried in (None, "1,2", [0, 1], [1.0]):
             with self.subTest(carried=carried):
