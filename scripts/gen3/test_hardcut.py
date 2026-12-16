@@ -8,6 +8,7 @@ import importlib.machinery
 import importlib.util
 import os
 import stat
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -286,12 +287,107 @@ unit: sectors
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("sector size 520", r.stderr)
 
+    # The tools the box's initramfs has (busybox's, the hook's; lsinitramfs,
+    # 2026-12-16): no `head`. The split's first boot on the box failed for it.
+    INITRAMFS_TOOLS = ("awk", "basename", "blkid", "cat", "cut", "dirname", "echo", "grep", "printf",
+                       "readlink", "sed", "sh", "sleep", "sort", "tail", "test", "tr", "[", "uniq", "wc")
+
+    def test_plan_needs_only_the_initramfs_s_tools(self) -> None:
+        tools = Path(tempfile.mkdtemp())
+        try:
+            for name in self.INITRAMFS_TOOLS:
+                found = shutil.which(name)
+                if found:
+                    (tools / name).symlink_to(found)
+            dump = (self.DUMP.replace("size=   247457792", f"size=    {24 * 2097152}")
+                    + f"/dev/sda3 : start=    {2099200 + 24 * 2097152}, size=    1000, type=0FC63DAF\n")
+            script = f'IEM_REPART_LIB=1 . "{HARDCUT / "repart-premount"}"; plan "$1" "$2" "$3"'
+            for d, want in ((dump, f"2 2099200 {24 * 2097152} format /dev/sda3"),
+                            (self.DUMP.replace("unit: sectors", "unit: sectors\nsector-size: 4096"),
+                             f"2 2099200 {24 * 262144} shrink")):
+                r = subprocess.run([str(tools / "sh"), "-c", script, "sh", d, "/dev/sda2", "24"],
+                                   capture_output=True, text=True, timeout=10, env={"PATH": str(tools)})
+                self.assertEqual((r.returncode, r.stdout.strip(), r.stderr), (0, want, ""))
+        finally:
+            shutil.rmtree(tools)
+
     def test_an_nvme_node_reads_its_partition_number(self) -> None:
         dump = self.DUMP.replace("/dev/sda", "/dev/nvme0n1p")
         dump = dump.replace("/dev/nvme0n1p1 :", "/dev/nvme0n1p1 :").replace("device: /dev/nvme0n1p", "device: /dev/nvme0n1")
         r = self.plan(dump, "/dev/nvme0n1p2", "24")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(r.stdout.startswith("2 2099200 "))
+
+
+def harden_lib(call: str) -> subprocess.CompletedProcess:
+    """harden-root.sh's functions (IEM_HARDEN_LIB=1), then `call`."""
+    script = f'IEM_HARDEN_LIB=1 source "{HARDCUT / "harden-root.sh"}"; {call}'
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+
+
+# grub.cfg as update-grub writes it on the box (2026-12-16): grubenv loaded at
+# the top, the saved entry inside the "Advanced options" submenu. A submenu
+# sees only exported variables, so $iem_once there is empty unless exported.
+GRUB_CFG_BOX = """if [ -s $prefix/grubenv ]; then
+  set have_grubenv=true
+  load_env
+fi
+{export}menuentry 'Ubuntu' {{
+	linux /boot/vmlinuz root=UUID=x ro fsck.repair=yes $iem_once quiet
+}}
+submenu 'Advanced options for Ubuntu' {{
+	menuentry 'Ubuntu, with Linux realtime' {{
+		linux /boot/vmlinuz-realtime root=UUID=x ro fsck.repair=yes $iem_once quiet
+	}}
+}}
+"""
+
+
+class GrubOnceTests(unittest.TestCase):
+    """#155 on the box: the split's words never reached the kernel, because
+    the saved entry sits in a submenu and grub's submenu sees only exported
+    variables (the VM booted the top entry, where it worked)."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def tearDown(self) -> None:
+        subprocess.run(["rm", "-rf", str(self.tmp)], check=True)
+
+    def cfg_ok(self, text: str) -> int:
+        cfg = self.tmp / "grub.cfg"
+        cfg.write_text(text)
+        return harden_lib(f'grub_cfg_ok "{cfg}"').returncode
+
+    def test_the_grub_d_script_exports_the_one_boot_words(self) -> None:
+        r = harden_lib("grub_once_script | sh")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "export iem_once\n")
+
+    def test_grub_cfg_is_ready_only_with_the_words_exported_after_load_env(self) -> None:
+        self.assertNotEqual(self.cfg_ok(GRUB_CFG_BOX.format(export="")), 0)
+        self.assertEqual(self.cfg_ok(GRUB_CFG_BOX.format(export="export iem_once\n")), 0)
+        before = "export iem_once\n" + GRUB_CFG_BOX.format(export="")
+        self.assertNotEqual(self.cfg_ok(before), 0)
+        no_words = GRUB_CFG_BOX.format(export="export iem_once\n").replace(" $iem_once", "")
+        self.assertNotEqual(self.cfg_ok(no_words), 0)
+
+
+class GrubEnvUnitsTests(unittest.TestCase):
+    """#155 on the box: Ubuntu's grub2-common and grub-initrd-fallback run
+    grub-editenv on /boot/grub/grubenv at every boot; under the overlay it
+    fails (exit 1), so both units read failed at every protected boot. They
+    are skipped while the overlay's lower is mounted (iem-root's LOWER) and
+    run as before on a maintenance boot."""
+
+    def test_both_units_skip_while_the_lower_is_mounted(self) -> None:
+        r = harden_lib('printf "%s\\n" "${GRUB_ENV_UNITS[@]}"; echo ---; grub_env_dropin')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        units, dropin = r.stdout.split("---\n")
+        self.assertEqual(units.split(), ["grub2-common.service", "grub-initrd-fallback.service"])
+        lower = load_iem_root().LOWER
+        lines = [line for line in dropin.splitlines() if line and not line.startswith("#")]
+        self.assertEqual(lines, ["[Unit]", f"ConditionPathIsMountPoint=!{lower}"])
 
 
 if __name__ == "__main__":

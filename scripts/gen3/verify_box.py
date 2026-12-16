@@ -354,7 +354,10 @@ def check_realtime(box: Box) -> None:
     version = newest_realtime()
     if version is None:
         raise Failed("no realtime kernel in /boot")
-    r = run("grub-editenv", "list")
+    # Under the overlay root (#155) grub-editenv cannot find the root's device
+    # and fails; grubenv is the lower root's file.
+    lower = mount_points().get(LOWER) is not None
+    r = run("grub-editenv", f"{LOWER}/boot/grub/grubenv", "list") if lower else run("grub-editenv", "list")
     if r.returncode != 0:
         raise Failed("grub-editenv list fails")
     saved = [line[len("saved_entry="):] for line in r.stdout.splitlines() if line.startswith("saved_entry=")]
@@ -586,20 +589,28 @@ def realtime_running() -> int:
 
 # The state folders the hard-cut layout binds from /data (#155): the stack's
 # two at least (harden-root.sh binds more where the box has them).
+LOWER = "/media/root-ro"  # the overlay root's read-only lower (#155)
 HARDCUT_BINDS = ("/var/lib/iemmixer", "/var/lib/iem-dante")
+
+
+def mount_points() -> dict[str, str]:
+    """Each mount point of /proc/self/mountinfo and its file system type;
+    empty when it cannot be read."""
+    points: dict[str, str] = {}
+    try:
+        for line in read("/proc/self/mountinfo").splitlines():
+            left, _, right = line.partition(" - ")
+            points[left.split()[4]] = right.split()[0]
+    except (Failed, OSError, ValueError, IndexError):
+        return {}
+    return points
 
 
 def root_protected() -> int:
     """1 when the root is the read-only overlay and the stack's state is on /data."""
-    try:
-        points: dict[str, str] = {}
-        for line in read("/proc/self/mountinfo").splitlines():
-            left, _, right = line.partition(" - ")
-            points[left.split()[4]] = right.split()[0]
-        return int(points.get("/") == "overlay" and "/media/root-ro" in points and "/data" in points
-                   and all(p in points for p in HARDCUT_BINDS))
-    except (Failed, OSError, ValueError, IndexError):
-        return 0
+    points = mount_points()
+    return int(points.get("/") == "overlay" and LOWER in points and "/data" in points
+               and all(p in points for p in HARDCUT_BINDS))
 
 
 def main() -> int:
