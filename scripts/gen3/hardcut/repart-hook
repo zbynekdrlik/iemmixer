@@ -1,0 +1,13 @@
+#!/bin/sh
+# initramfs-tools hook (#155): the tools the one-time data-partition split
+# (scripts/local-premount/iem-repart) needs before the root is mounted.
+# Installed as /etc/initramfs-tools/hooks/iem-repart.
+set -eu
+PREREQ=""
+case "${1:-}" in prereqs) echo "$PREREQ"; exit 0 ;; esac
+. /usr/share/initramfs-tools/hook-functions
+for bin in /usr/sbin/e2fsck /usr/sbin/resize2fs /usr/sbin/sfdisk /usr/sbin/mke2fs \
+  /usr/sbin/blockdev /usr/sbin/blkid; do
+  copy_exec "$bin"
+done
+copy_file config /etc/mke2fs.conf /etc/mke2fs.conf

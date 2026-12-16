@@ -5,7 +5,7 @@ root script; by hand: `ssh <host> python3 - < scripts/gen3/verify_box.py`
 (nothing is left on the box). It changes nothing.
 
 Prints one JSON line of numbers, `{"verify": {"pass": 0|1, "<check>": 0|1, ...,
-"tpm2": 0|1, "realtime_running": 0|1}}`, names each failing check on stderr
+"tpm2": 0|1, "realtime_running": 0|1, "root_protected": 0|1}}`, names each failing check on stderr
 with a fixed reason
 (`verify_box: <check>: <reason>`), and exits 0 only when every check passes,
 1 otherwise. The checks:
@@ -72,7 +72,10 @@ with a fixed reason
 key `--with-key=auto` sealed the pepper with besides the host key.
 `realtime_running` is 1 when /sys/kernel/realtime reads 1 and /proc/cmdline
 holds the realtime check's command line: the box booted what provision set
-(it does after its next reboot). Both are information, never checks. Its output
+(it does after its next reboot). `root_protected` is 1 when the root is
+overlayroot's read-only overlay over /media/root-ro and /data is mounted with
+the stack's state folders bound from it (#155, hardcut/harden-root.sh; after
+the reboot that follows it). All three are information, never checks. Its output
 names no host, user, address, interface or value of a file (P6).
 IEM_VERIFY_ROOT prefixes every path it reads, and every command is called by
 name: the tests' seams.
@@ -581,6 +584,24 @@ def realtime_running() -> int:
         return 0
 
 
+# The state folders the hard-cut layout binds from /data (#155): the stack's
+# two at least (harden-root.sh binds more where the box has them).
+HARDCUT_BINDS = ("/var/lib/iemmixer", "/var/lib/iem-dante")
+
+
+def root_protected() -> int:
+    """1 when the root is the read-only overlay and the stack's state is on /data."""
+    try:
+        points: dict[str, str] = {}
+        for line in read("/proc/self/mountinfo").splitlines():
+            left, _, right = line.partition(" - ")
+            points[left.split()[4]] = right.split()[0]
+        return int(points.get("/") == "overlay" and "/media/root-ro" in points and "/data" in points
+                   and all(p in points for p in HARDCUT_BINDS))
+    except (Failed, OSError, ValueError, IndexError):
+        return 0
+
+
 def main() -> int:
     box = Box()
     results: dict[str, int] = {}
@@ -595,7 +616,8 @@ def main() -> int:
             results[name] = 0
             print(f"verify_box: {name}: could not be read ({type(e).__name__})", file=sys.stderr)
     passed = int(all(results.values()))
-    print(json.dumps({"verify": {"pass": passed, **results, "tpm2": tpm2(), "realtime_running": realtime_running()}},
+    print(json.dumps({"verify": {"pass": passed, **results, "tpm2": tpm2(), "realtime_running": realtime_running(),
+                                 "root_protected": root_protected()}},
                      separators=(",", ":")))
     return 0 if passed else 1
 

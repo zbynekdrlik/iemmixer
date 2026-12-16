@@ -60,6 +60,8 @@ ENGINEER_PIN = "3917"
 MEMBER_PIN = "6284"
 ENABLE = "sudo -n systemctl enable iem-engine iem-server"
 IS_ENABLED = "systemctl is-enabled iem-engine iem-server"
+PERSIST_LOOK = "test -x /usr/local/sbin/iem-root && echo yes || echo no"
+PERSIST = "sudo -n /usr/local/sbin/iem-root persist /opt/iemmixer /etc/iemmixer /etc/systemd/system"
 # The closing line of a deploy that started the engine (phase H): the box's three gates on the build
 # it now runs, in order, with the restart budget's waits; fixed words, no host or value.
 GATES = ("deploy.sh: next, the box's three gates on this build, in this order: iempc gen3-gate soak (no engine "
@@ -254,6 +256,12 @@ def sudo(words):
         log("pins.log", json.dumps([line[len(PIN):], data.decode()]))
         sys.stderr.write("iem-server: stored the PIN hash\n")
         return 0
+    if line == "/usr/local/sbin/iem-root persist /opt/iemmixer /etc/iemmixer /etc/systemd/system":
+        if failing("FAKE_PERSIST_FAILS"):
+            return err("iem-root: persist failed: [Errno 28] No space left on device")
+        log("persist.log", open(at("/opt/iemmixer/bin/BUILD")).read().strip())
+        print("persist: 7 entries written into the root")
+        return 0
     return err("unexpected sudo command: " + line, 97)
 
 def run(line):
@@ -345,6 +353,9 @@ def run(line):
         return 0
     if line == "/opt/iemmixer/bin/iem-dante-dev health":
         return health()
+    if line == "test -x /usr/local/sbin/iem-root && echo yes || echo no":
+        print("yes" if os.path.lexists(at("/usr/local/sbin/iem-root")) else "no")
+        return 0
     return err("unexpected command: " + line, 97)
 
 if cmd.startswith("set -e\n"):
@@ -625,7 +636,7 @@ class DeployTests(unittest.TestCase):
 
     def clear_logs(self) -> None:
         for name in ("calls.log", "stdin.log", "env.log", "modes.log", "health.count", "gh.log", "pins.log",
-                     "reset.log", "removed.log"):
+                     "reset.log", "removed.log", "persist.log"):
             (self.box / name).unlink(missing_ok=True)
 
     def calls(self) -> list[list[str]]:
@@ -732,7 +743,8 @@ class DeployTests(unittest.TestCase):
 
     def expected(self, target: str, *, link: str | None = None, back: bool = False, phase_c: bool = False,
                  start: str = "engine", held: tuple[str, ...] = (), people: tuple[str, ...] | None = None,
-                 health: int = 1, left: bool = False, serving: bool = False) -> list[str]:
+                 health: int = 1, left: bool = False, serving: bool = False,
+                 persist: bool = False) -> list[str]:
         slot = f"/opt/iemmixer/slot-{target}/bin"
         out = ["sudo -n -l systemctl stop iem-server iem-engine iem-dante", "readlink /opt/iemmixer/bin"]
         if link is None:
@@ -756,7 +768,8 @@ class DeployTests(unittest.TestCase):
                            *([] if serving else ["sudo -n systemctl disable iem-dante iem-engine iem-server"]),
                            f"sudo -n systemctl start {started}"]),
                 *([ENABLE, IS_ENABLED] if serving else []),
-                *self.READ_BACK, *["/opt/iemmixer/bin/iem-dante-dev health"] * health]
+                *self.READ_BACK, *["/opt/iemmixer/bin/iem-dante-dev health"] * health, PERSIST_LOOK,
+                *([PERSIST] if persist else [])]
         return out
 
     # The whole deploy, none → a, a → b, b → a.
@@ -1495,6 +1508,51 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.sequence(), self.expected("a", health=3))
         self.assertIn('{"health": {"state": "healthy", "reasons": [], "read": 3}}', r.stdout.strip().splitlines()[-2])
 
+    def hardened(self) -> None:
+        """The box's root read-only (#155): iem-root installed."""
+        tool = self.box / "root/usr/local/sbin/iem-root"
+        tool.parent.mkdir(parents=True, exist_ok=True)
+        tool.write_text("#!/bin/sh\n")
+
+    def persisted(self) -> list[str]:
+        log = self.box / "persist.log"
+        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+    def test_a_healthy_build_is_copied_into_the_read_only_root_last(self) -> None:
+        self.hardened()
+        r = self.deploy()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.sequence(), self.expected("a", persist=True))
+        self.assertEqual(self.persisted(), [self.sha], "the slot's build is live when it is copied")
+        self.assertIn("deploy.sh: persist: 7 entries written into the root", r.stdout)
+        self.clear_logs()
+        sha2, second = self.next_build("the second build")
+        r = self.deploy(args=self.full_args(sha2, second))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.persisted(), [sha2])
+
+    def test_a_box_without_iem_root_has_a_writable_root_and_nothing_is_copied(self) -> None:
+        r = self.deploy()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.sequence()[-1], PERSIST_LOOK)
+        self.assertEqual(self.persisted(), [])
+        self.assertIn("its root is writable, nothing to copy", r.stdout)
+
+    def test_a_build_never_healthy_is_never_copied_into_the_root(self) -> None:
+        self.hardened()
+        r = self.deploy(FAKE_HEALTH="1")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertNotIn(PERSIST_LOOK, self.remote())
+        self.assertEqual(self.persisted(), [])
+
+    def test_a_copy_that_fails_fails_the_deploy_and_says_what_the_next_boot_runs(self) -> None:
+        self.hardened()
+        r = self.deploy(FAKE_PERSIST_FAILS="1")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("its copy into the read-only root failed", r.stderr)
+        self.assertIn("the next boot runs the build before", r.stderr)
+        self.assertNotIn("gen3-gate", r.stdout)
+
     def test_a_deploy_that_starts_the_engine_closes_with_the_box_s_three_gates(self) -> None:
         # A deploy (and a way back) that started the engine: once, the closing line, no host or value.
         first_sha = self.sha
@@ -1859,7 +1917,7 @@ class DeployTests(unittest.TestCase):
                 self.assertEqual(len(starts), 1, remote)
                 self.assertNotIn(STOP, remote[starts[0]:])
                 self.assertEqual(remote[starts[0] + 1:starts[0] + 3], [ENABLE, IS_ENABLED])
-                self.assertEqual(remote[-1], "/opt/iemmixer/bin/iem-dante-dev health")
+                self.assertEqual(remote[-2:], ["/opt/iemmixer/bin/iem-dante-dev health", PERSIST_LOOK])
                 self.assertEqual(self.states(),
                                  {"iem-dante": "inactive", "iem-engine": "active", "iem-server": "active"})
                 self.assertEqual(self.enabled(), ["iem-engine", "iem-server"])

@@ -7,6 +7,8 @@ paths:
   - "scripts/gen3/install-cloudflared.sh"
   - "scripts/gen3/deploy.sh"
   - "scripts/gen3/napi-priority"
+  - "scripts/gen3/hardcut/**"
+  - "scripts/gen3/test_hardcut.py"
 ---
 
 # A Gen 3 box from zero (#72; the cookbook)
@@ -56,6 +58,16 @@ Everything below was worked out on the first box (Intel N100, 4 cores, Realtek r
 - `iem-dante.service` disabled at boot (the engine and the server are the deploy's to enable); the sudoers rule.
 
 Then reboot once (`# airuleset:destructive-ok <reason>` on the command) and run verify again: every check 1, `realtime_running` 1 (`uname -r` ends `-realtime`, `/sys/devices/system/cpu/isolated` the last two CPUs).
+
+## 3b. Hard power cuts (#155): read-only root, data partition
+
+The box must survive any power cut, also one in the middle of a write (owner, 16.12: technicians switch sockets at events; a Companion shutdown is only an extra). provision.sh runs `scripts/gen3/hardcut/harden-root.sh` after provision-root.sh; it never reboots, its `reboot:` lines say when one is due, then provision runs again:
+
+- **First run:** grub's `$iem_once` and `fsck.repair=yes` on the kernel line (`/etc/default/grub.d/99-iemmixer-hardcut.cfg`, `GRUB_RECORDFAIL_TIMEOUT=0`), then the split: `repart-hook`/`repart-premount` into the initramfs and grubenv `iem_once=iem.repart=24`. The next boot shrinks the root (the last partition) to 24 GiB and makes the rest `iem-data` (log `/run/iem-repart.log`; any refused check boots unsplit).
+- **Second run:** `/data` mounted; the state folders (the stack's, `/var/lib/iem-dante`, `/etc/dantesync` with its `drift.json`, `/var/lib/fleetbackup`, `/etc/remoteos-mcp`, `/opt/remoteos-mcp-venvs`, `/var/log/journal`) copied once to `/data/<name>` and bound over their paths in fstab; swap moves to `/data/swapfile` as `data-swapfile.swap` (overlayroot comments out every swap file of fstab: the fleet's swap rule holds through the unit); overlayroot `tmpfs:swap=1,recurse=0`, `/boot/efi` ro, `iem-root` and `iem-root-once.service`. The reboot after it runs protected: verify's `root_protected` 1.
+- **What survives a boot:** only `/data` and what `iem-root persist` copied. deploy.sh runs `sudo -n /usr/local/sbin/iem-root persist /opt/iemmixer /etc/iemmixer /etc/systemd/system` after health reads healthy (each file and link synced beside its target, renamed over it; nothing deleted), so a build that never got healthy is gone at the next boot. Everything else written on the box (apt, `/etc` by hand, an admin's home) is gone at the next boot.
+- **Changing the system:** `sudo iem-root maint`, reboot: that one boot is writable (grub's `overlayroot=disabled`, cleared at that boot), provision or apt there, reboot again. provision-root.sh and harden-root.sh refuse to run on the overlay. `iem-root status` says `protected` or `writable`.
+- **Proven in a VM** (Ubuntu 26.04, initramfs-tools, `kill -9` of qemu during synced writes into `/var/lib/iemmixer` and during `iem-root persist`): every boot came up protected, no ext4 error, the last synced value kept, a cut mid-persist left the old file and one `*.iem-root-new` beside it (the next persist replaces it). The box's proof is real socket cuts (section 7's BIOS line).
 
 ## 4. The device config (ops)
 

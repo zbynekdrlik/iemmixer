@@ -23,7 +23,7 @@ An in-ear-monitor mixer for a band: a native Rust audio engine with its own Dant
 - DSP kernels, EQ/pan/limiter parity, the frozen goldens and `iem-golden` → `.claude/rules/dsp-parity.md`
 - Soak harness, verdict → `.claude/rules/soak.md`
 - Live E2E on the band's public URL, live verdict → `.claude/rules/live.md`
-- A box from zero (new hardware, OS, provisioning with the realtime kernel and isolated cores, the device config's timing, deploy, proving it) → `.claude/rules/gen3-new-box.md`
+- A box from zero (new hardware, OS, provisioning with the realtime kernel and isolated cores, the hard-cut layout (read-only root, /data, `iem-root`), the device config's timing, deploy, proving it) → `.claude/rules/gen3-new-box.md`
 - The Gen 3 stack: our own Dante device and the engine on Linux (the engine's Dante backend, the units run as the service user `iemmixer`, `scripts/gen3/deploy.sh` into two slots with `--back`, `provision.sh`/`verify_box.py`, `iem-dante-dev health`, `iempc gen3-gate`, `sudo-lines.txt`, the event flag; real device and channel names only in the ops repo's device config) → `.claude/rules/gen3.md`
 
 ## Always-apply rules

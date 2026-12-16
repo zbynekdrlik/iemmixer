@@ -1,0 +1,237 @@
+"""Tests for the Gen 3 box's hard-cut layout (#155): iem-root (the read-only
+root's writes on purpose) on a temporary lower root with a stand-in mount
+table, `mount` and `grub-editenv` first on PATH; the initramfs split's
+`plan` (repart-premount sourced as a library). Every value is synthetic (P6)."""
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+HARDCUT = HERE / "hardcut"
+
+
+def load_iem_root():
+    loader = importlib.machinery.SourceFileLoader("iem_root", str(HARDCUT / "iem-root"))
+    spec = importlib.util.spec_from_loader("iem_root", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+MOUNTINFO_OVERLAY = """\
+20 1 0:20 / / rw,relatime - overlay overlayroot rw,lowerdir={lower}
+21 20 8:2 / {lower} ro,relatime - ext4 /dev/sda2 ro
+22 20 8:3 / /data rw,noatime - ext4 /dev/sda3 rw
+"""
+MOUNTINFO_PLAIN = """\
+20 1 8:2 / / rw,relatime - ext4 /dev/sda2 rw
+22 20 8:3 / /data rw,noatime - ext4 /dev/sda3 rw
+"""
+
+# A stand-in grub-editenv: `<file> list|set k=v|unset k` on a plain k=v file.
+GRUB_EDITENV = """#!/usr/bin/env python3
+import sys
+path, cmd, *args = sys.argv[1:]
+try:
+    lines = [l for l in open(path).read().splitlines() if l and not l.startswith("#")]
+except FileNotFoundError:
+    lines = []
+env = dict(l.split("=", 1) for l in lines)
+if cmd == "list":
+    print("\\n".join(f"{k}={v}" for k, v in env.items()))
+    sys.exit(0)
+if cmd == "set":
+    k, v = args[0].split("=", 1)
+    env[k] = v
+elif cmd == "unset":
+    env.pop(args[0], None)
+open(path, "w").write("".join(f"{k}={v}\\n" for k, v in env.items()))
+with open(path + ".log", "a") as f:
+    f.write(" ".join(sys.argv[2:]) + "\\n")
+"""
+MOUNT = """#!/bin/sh
+echo "$*" >> "$FAKE_LOG"
+"""
+
+
+class IemRootTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.lower = self.tmp / "lower"
+        self.lower.mkdir()
+        self.mounts = self.tmp / "mountinfo"
+        self.log = self.tmp / "mount.log"
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        for name, text in (("grub-editenv", GRUB_EDITENV), ("mount", MOUNT)):
+            (bin_dir / name).write_text(text)
+            (bin_dir / name).chmod(0o755)
+        self.env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                    "IEM_ROOT_LOWER": str(self.lower), "IEM_ROOT_MOUNTS": str(self.mounts), "FAKE_LOG": str(self.log)}
+        self.overlay(True)
+        self.mod = load_iem_root()
+        self.mod.LOWER = self.lower
+        self.mod.MOUNTS = self.mounts
+
+    def tearDown(self) -> None:
+        subprocess.run(["rm", "-rf", str(self.tmp)], check=True)
+
+    def overlay(self, on: bool) -> None:
+        text = MOUNTINFO_OVERLAY if on else MOUNTINFO_PLAIN
+        self.mounts.write_text(text.format(lower=self.lower))
+
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "-I", str(HARDCUT / "iem-root"), *args], env=self.env,
+                              capture_output=True, text=True, timeout=30)
+
+    def test_status_reads_the_overlay(self) -> None:
+        self.assertEqual(self.run_cli("status").stdout.strip(), "protected")
+        self.overlay(False)
+        self.assertEqual(self.run_cli("status").stdout.strip(), "writable")
+
+    def test_persist_refuses_paths_outside_the_allowed_folders(self) -> None:
+        for path in ("/etc/passwd", "/opt/iemmixer/../../etc/shadow", "opt/iemmixer", "/opt/iemmixerx/bin",
+                     "/opt/iemmixer/./bin"):
+            r = self.run_cli("persist", path)
+            self.assertEqual(r.returncode, 1, path)
+            self.assertIn("iem-root:", r.stderr)
+        self.assertFalse(self.log.exists(), "nothing was remounted")
+
+    def test_the_command_line(self) -> None:
+        self.assertEqual(self.run_cli().returncode, 2)
+        self.assertEqual(self.run_cli("bogus").returncode, 2)
+        self.assertEqual(self.run_cli("maint", "x").returncode, 2)
+        self.assertEqual(self.run_cli("persist").returncode, 1)
+
+    def tree(self) -> Path:
+        live = self.tmp / "live"
+        (live / "slot-b/bin").mkdir(parents=True)
+        (live / "slot-b/bin/iem-engine").write_bytes(b"new engine")
+        (live / "slot-b/bin/iem-engine").chmod(0o755)
+        (live / "slot-b/bin/BUILD").write_text("sha\n")
+        os.symlink("slot-b/bin", live / "bin")
+        return live
+
+    def test_copy_into_writes_files_and_links_and_keeps_what_the_lower_had(self) -> None:
+        live = self.tree()
+        target = self.lower / "opt/iemmixer"
+        (target / "slot-a/bin").mkdir(parents=True)
+        (target / "slot-a/bin/iem-engine").write_bytes(b"old engine")
+        os.symlink("slot-a/bin", target / "bin")
+        written = self.mod.copy_into(live, target)
+        self.assertEqual(written, 3)
+        self.assertEqual(os.readlink(target / "bin"), "slot-b/bin")
+        self.assertEqual((target / "slot-b/bin/iem-engine").read_bytes(), b"new engine")
+        self.assertEqual(stat.S_IMODE((target / "slot-b/bin/iem-engine").stat().st_mode), 0o755)
+        self.assertEqual((target / "slot-a/bin/iem-engine").read_bytes(), b"old engine", "nothing deleted")
+        self.assertEqual(list(target.rglob("*" + self.mod.SUFFIX)), [], "no temporary file left")
+        self.assertEqual(self.mod.copy_into(live, target), 0, "a second copy writes nothing")
+
+    def test_a_temporary_file_left_by_a_cut_is_replaced_and_never_copied(self) -> None:
+        live = self.tree()
+        (live / ("BUILD" + self.mod.SUFFIX)).write_text("half")
+        target = self.lower / "opt/iemmixer"
+        target.mkdir(parents=True)
+        (target / "slot-b/bin").mkdir(parents=True)
+        (target / "slot-b/bin" / ("BUILD" + self.mod.SUFFIX)).write_text("half")
+        self.mod.copy_into(live, target)
+        self.assertFalse((target / ("BUILD" + self.mod.SUFFIX)).exists())
+        self.assertEqual((target / "slot-b/bin/BUILD").read_text(), "sha\n")
+        self.assertFalse((target / "slot-b/bin" / ("BUILD" + self.mod.SUFFIX)).exists())
+
+    def test_a_link_where_the_live_root_has_a_folder_is_refused(self) -> None:
+        live = self.tree()
+        target = self.lower / "opt/iemmixer"
+        target.mkdir(parents=True)
+        os.symlink("elsewhere", target / "slot-b")
+        with self.assertRaises(self.mod.Refused):
+            self.mod.copy_into(live, target)
+
+    def test_persist_without_the_overlay_copies_nothing(self) -> None:
+        self.overlay(False)
+        r = self.run_cli("persist", "/etc/systemd/system")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("nothing to copy", r.stdout)
+        self.assertFalse(self.log.exists())
+
+    def test_persist_remounts_rw_then_ro_even_when_the_copy_fails(self) -> None:
+        def boom():
+            raise OSError("disk full")
+        calls = []
+        old = self.mod.subprocess.run
+        self.mod.subprocess.run = lambda cmd, **kw: calls.append(cmd)
+        try:
+            with self.assertRaises(OSError):
+                self.mod.with_lower_writable(boom)
+        finally:
+            self.mod.subprocess.run = old
+        self.assertEqual([c[2] for c in calls], ["remount,rw", "remount,ro"])
+
+    def test_maint_and_clear_once_on_a_root_with_its_own_boot(self) -> None:
+        env = self.lower / "boot/grub/grubenv"
+        env.parent.mkdir(parents=True)
+        env.write_text("saved_entry=rt\n")
+        r = self.run_cli("maint")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("iem_once=overlayroot=disabled", env.read_text())
+        self.assertIn("saved_entry=rt", env.read_text())
+        self.assertEqual(self.log.read_text().split("\n")[:2], [f"-o remount,rw {self.lower}", f"-o remount,ro {self.lower}"])
+        r = self.run_cli("clear-once")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("iem_once", env.read_text())
+        log_lines = self.log.read_text().splitlines()
+        r = self.run_cli("clear-once")
+        self.assertIn("nothing set", r.stdout)
+        self.assertEqual(self.log.read_text().splitlines(), log_lines, "nothing set: no remount")
+
+
+class PlanTests(unittest.TestCase):
+    DUMP = """label: gpt
+device: /dev/sda
+unit: sectors
+
+/dev/sda1 : start=        2048, size=     2097152, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
+/dev/sda2 : start=     2099200, size=   247457792, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
+"""
+
+    def plan(self, dump: str, node: str, gib: str) -> subprocess.CompletedProcess:
+        script = f'IEM_REPART_LIB=1 . "{HARDCUT / "repart-premount"}"; plan "$1" "$2" "$3"'
+        return subprocess.run(["sh", "-c", script, "sh", dump, node, gib], capture_output=True, text=True, timeout=10)
+
+    def test_the_last_partition_shrinks_to_whole_gib(self) -> None:
+        r = self.plan(self.DUMP, "/dev/sda2", "24")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), f"2 2099200 {24 * 2097152}")
+
+    def test_refusals(self) -> None:
+        cases = {
+            ("/dev/sda2", "2x"): "no whole number",
+            ("/dev/sda2", ""): "no whole number",
+            ("/dev/sda9", "24"): "not in the partition table",
+            ("/dev/sda1", "0"): "not the last partition",
+            ("/dev/sda2", "118"): "not more than",
+        }
+        for (node, gib), why in cases.items():
+            r = self.plan(self.DUMP, node, gib)
+            self.assertNotEqual(r.returncode, 0, (node, gib))
+            self.assertIn(why, r.stderr, (node, gib))
+        self.assertEqual(r.stdout, "")
+
+    def test_an_nvme_node_reads_its_partition_number(self) -> None:
+        dump = self.DUMP.replace("/dev/sda", "/dev/nvme0n1p")
+        dump = dump.replace("/dev/nvme0n1p1 :", "/dev/nvme0n1p1 :").replace("device: /dev/nvme0n1p", "device: /dev/nvme0n1")
+        r = self.plan(dump, "/dev/nvme0n1p2", "24")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.startswith("2 2099200 "))
+
+
+if __name__ == "__main__":
+    unittest.main()
