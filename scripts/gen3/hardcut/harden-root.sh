@@ -58,6 +58,7 @@ BINDS=(iemmixer:/var/lib/iemmixer iem-dante:/var/lib/iem-dante dantesync:/etc/da
   journal:/var/log/journal)
 MADE_BINDS=(iemmixer iem-dante)
 GRUB_CFG=/etc/default/grub.d/99-iemmixer-hardcut.cfg
+GRUB_ONCE=/etc/grub.d/01_iem_once
 OVERLAY_CONF=/etc/overlayroot.conf
 OVERLAY_LINE='overlayroot="tmpfs:swap=1,recurse=0"'
 SWAP_UNIT=/etc/systemd/system/data-swapfile.swap
@@ -133,6 +134,22 @@ swap_gib() {
   echo "$g"
 }
 
+# The grub.d script (after 00_header's load_env) that exports $iem_once: a
+# submenu entry (the box's saved "Advanced options" one) sees only exported
+# variables, so without it the one-boot words never reach that kernel.
+grub_once_script() {
+  printf '%s\n' '#!/bin/sh' '# #155: written by scripts/gen3/hardcut/harden-root.sh' \
+    "echo 'export iem_once'"
+}
+
+# Whether grub.cfg ($1) passes the one-boot words to its kernels: $iem_once
+# on the linux lines and exported after grubenv's load_env.
+grub_cfg_ok() {
+  grep -q -F '$iem_once' "$1" || return 1
+  awk '/^[ \t]*load_env([ \t]|$)/ { loaded = 1 } loaded && /^[ \t]*export[ \t]+iem_once[ \t]*$/ { ok = 1 }
+    END { exit !ok }' "$1"
+}
+
 [ "${IEM_HARDEN_LIB:-}" != 1 ] || return 0
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -157,6 +174,7 @@ cat > "$work/grub.cfg" << 'EOF'
 GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX fsck.repair=yes \$iem_once"
 GRUB_RECORDFAIL_TIMEOUT=0
 EOF
+grub_once_script > "$work/grub-once"
 cat > "$work/swap" << EOF
 # The Gen 3 box's swap (#155): on the data partition, since the root is
 # read-only and overlayroot comments out every swap file of fstab. Written by
@@ -197,11 +215,15 @@ apt_install() {
 split_pending=0
 
 step_grub() {
+  local any=0
   put 0644 "$GRUB_CFG" "$work/grub.cfg"
-  if [ "$wrote" = 1 ] || ! grep -q -F 'iem_once' /boot/grub/grub.cfg; then
+  [ "$wrote" = 0 ] || any=1
+  put 0755 "$GRUB_ONCE" "$work/grub-once"
+  [ "$wrote" = 0 ] || any=1
+  if [ "$any" = 1 ] || ! grub_cfg_ok /boot/grub/grub.cfg; then
     update-grub || die "update-grub failed: run it again before any reboot"
     changed=1
-    grep -q -F 'iem_once' /boot/grub/grub.cfg || die "grub.cfg lacks \$iem_once after update-grub: look at it"
+    grub_cfg_ok /boot/grub/grub.cfg || die "grub.cfg does not pass \$iem_once (exported after load_env) after update-grub: look at it"
   fi
 }
 
