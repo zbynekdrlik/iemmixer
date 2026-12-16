@@ -760,3 +760,47 @@ fn a_damaged_pending_file_is_an_error_and_deletes_nothing() {
         assert!(d.join(file_of("presets", "member1")).exists(), "{text}");
     }
 }
+
+/// #155: every lineup file's new name reaches the disk (its directory is
+/// synced), so a power cut right after a switch never brings back the band
+/// before, a cleared intent or a lost state.
+#[test]
+fn every_lineup_write_and_the_intents_removal_sync_the_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = LineupStore::new(dir.path());
+    let lineups = dir.path().join(LINEUPS_DIR);
+    crate::durable::record::take();
+
+    s.set_active("youth", 1).unwrap();
+    s.set_intent(&SwitchIntent {
+        from: "main".into(),
+        to: "youth".into(),
+    })
+    .unwrap();
+    s.save_state("youth", &stored(1.0)).unwrap();
+    s.set_applied_roster("x = 1\n").unwrap();
+    s.clear_intent().unwrap();
+
+    let synced = crate::durable::record::take();
+    for name in [
+        lineups.join(ACTIVE_NAME),
+        lineups.join(SWITCH_NAME),
+        s.data_dir("youth").join(STATE_NAME),
+        lineups.join(APPLIED_NAME),
+    ] {
+        assert!(
+            synced.contains(&name),
+            "{} not made durable: {synced:?}",
+            name.display()
+        );
+    }
+    // The intent's removal is synced after its write.
+    assert_eq!(
+        synced
+            .iter()
+            .filter(|p| **p == lineups.join(SWITCH_NAME))
+            .count(),
+        2,
+        "{synced:?}"
+    );
+}

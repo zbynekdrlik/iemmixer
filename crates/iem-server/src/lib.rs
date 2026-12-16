@@ -19,6 +19,7 @@ pub mod cf_token;
 pub mod cloudflare;
 pub mod console;
 pub mod day_files;
+pub mod durable;
 pub mod engine;
 pub mod lineup_routes;
 pub mod lineup_store;

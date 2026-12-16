@@ -169,6 +169,30 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
     }
 
+    /// #155: a new secret's name reaches the disk, and only with its synced
+    /// bytes: a power cut during the first start must not leave an empty
+    /// secret, which refuses every later start.
+    #[test]
+    fn a_new_secret_appears_whole_and_its_name_is_made_durable() {
+        let dir = tempfile::tempdir().unwrap();
+        // A temporary file a cut first start left behind.
+        std::fs::write(dir.path().join("jwt_secret.new"), b"").unwrap();
+        crate::durable::record::take();
+        let s = load_or_create(dir.path()).unwrap();
+        let synced = crate::durable::record::take();
+        for name in [JWT_SECRET_FILE, VAPID_PRIVATE_FILE] {
+            assert!(
+                synced.contains(&dir.path().join(name)),
+                "{name}: {synced:?}"
+            );
+            assert!(!dir.path().join(name).with_extension("new").exists());
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(JWT_SECRET_FILE)).unwrap(),
+            s.jwt_secret
+        );
+    }
+
     #[test]
     fn creates_both_secrets_once_and_reloads_them() {
         let dir = tempfile::tempdir().unwrap();

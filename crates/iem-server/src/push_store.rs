@@ -130,6 +130,20 @@ impl PushStore {
 mod tests {
     use super::*;
 
+    /// #155: the migration marker reaches the disk (synced, its directory
+    /// too): a lost marker would wipe the engineer's devices at the next start.
+    #[test]
+    fn the_migration_marker_is_made_durable() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::durable::record::take();
+        let _ = PushStore::load(dir.path());
+        assert!(dir.path().join(MARKER).exists());
+        assert!(
+            crate::durable::record::take().contains(&dir.path().join(MARKER)),
+            "the marker's name was not synced"
+        );
+    }
+
     #[test]
     fn test_push_store_crud() {
         let dir = tempfile::tempdir().unwrap();
