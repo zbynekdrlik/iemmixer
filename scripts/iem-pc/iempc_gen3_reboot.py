@@ -7,13 +7,19 @@ from outside to serve again with no manual step.
 comes: the kernel's magic SysRq `b` (no sync, no unmount) while the engine
 saves, its writes kept up by `Writes`: the engineer's level over the band's
 WebSocket, 20 times a second, moved by LOAD_DB and back. `reset` puts the
-exact level back afterwards. A real power cut stays a physical step (#72).
+exact level back afterwards. `powercut` (#155, owner 2026-12-16: the box on
+a switched socket, its BIOS powering it on after AC loss) is the real thing:
+the same writes, then the socket switched off for POWER_OFF_S and on again
+through the two URLs of the private env (GEN3_POWER_OFF_URL,
+GEN3_POWER_ON_URL: the site's switch, never in this repository, P6); the
+ON press is retried, never left undone, and the box must boot by itself.
 
 Dev time, locked, a box command, (iempc's Spec, as the
 other gates). No owner question: the owner approved reboots and hard kills of
 the box for robustness (#72, 2026-11-01).
 
-**Before any change** (Refused): `GEN3_HOST`, for `reset` also `LIVE_MEMBER`
+**Before any change** (Refused): `GEN3_HOST`, for `reset` and `powercut` also `LIVE_MEMBER`
+(and for `powercut` both power URLs, each an http(s) URL)
 (the mint's member); no HIL job left; healthy; a CI build its server names;
 every required RX channel Receiving; the TX judge's baseline (BASELINE_S of
 reads, a ready clock, a flow reading above PHASE_US); the boot id; the
@@ -75,6 +81,7 @@ import struct
 import tempfile
 import threading
 import time
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -92,6 +99,9 @@ PHASE_US = 150.0   # past this a receiver at 250 us counted every packet late
 LOAD_DB = 0.1   # the writes' move: no one hears it
 WRITE_EVERY_S = 0.05
 TOKEN_S = 3600
+POWER_OFF_S = 10.0   # the socket stays off this long: the box's supply drains, a real cut
+PRESS_S = 5.0   # one press of the switch's URL
+ON_TRIES = 5   # the ON press is retried this often, a second apart
 MIX = "engineer"
 STATE = "/var/lib/iemmixer/engine/current.json"
 FILES = ("/var/lib/iemmixer/site/iemmixer.toml", "/var/lib/iemmixer/site/roster.toml",
@@ -430,7 +440,49 @@ def prove(box: gate.Box, s: Seen, t0: float, sums: str, sha: str, base: Baseline
     s.tx_late_us = None if judge.worst_ns is None else round(judge.worst_ns / 1000, 1)
 
 
-def restart(box: gate.Box, kind: str) -> float:
+class Cut(NamedTuple):
+    off: str
+    on: str
+
+
+def press(url: str) -> None:
+    """One POST to the switch (a socket key); any failure raises."""
+    with urllib.request.urlopen(urllib.request.Request(url, data=b"", method="POST"), timeout=PRESS_S):
+        pass
+
+
+def power_cut(ip, cut: Cut, sleep=time.sleep) -> float:
+    """The socket off, POWER_OFF_S, on again; the time of the OFF press. The
+    wait never looks at the event flag: once off, the box is switched on
+    again whatever comes. URLs are never printed (P6)."""
+    t0 = time.monotonic()
+    try:
+        press(cut.off)
+    except (OSError, ValueError) as e:
+        raise ip.Refused(f"no powercut gate: the switch did not take the OFF press ({type(e).__name__}); "
+                         "nothing was changed") from None
+    sleep(POWER_OFF_S)
+    for attempt in range(ON_TRIES):
+        try:
+            press(cut.on)
+            return t0
+        except (OSError, ValueError):
+            if attempt + 1 < ON_TRIES:
+                sleep(1.0)
+    raise ip.StepError(f"powercut: the switch did not take the ON press {ON_TRIES} times: the box's socket may "
+                       "still be off, press its ON key by hand (GEN3_POWER_ON_URL)")
+
+
+def cut_of(ip, env: dict[str, str]) -> Cut:
+    urls = {key: env.get(key, "") for key in ("GEN3_POWER_OFF_URL", "GEN3_POWER_ON_URL")}
+    for key, url in urls.items():
+        if not re.fullmatch(r"https?://\S+", url):
+            raise ip.Refused(f"gen3-gate: {key} of the private env is not an http(s) URL (the powercut gate's "
+                             "switch; nothing was changed)")
+    return Cut(urls["GEN3_POWER_OFF_URL"], urls["GEN3_POWER_ON_URL"])
+
+
+def restart(box: gate.Box, kind: str, cut: Cut | None = None) -> float:
     """The restart sent; its time. A reset's call never answers."""
     if kind == "reboot":
         try:
@@ -438,6 +490,8 @@ def restart(box: gate.Box, kind: str) -> float:
         except box.ip.StepError:
             pass   # ssh may lose the box before it answers: the new boot id judges it
         return time.monotonic()
+    if kind == "powercut":
+        return power_cut(box.ip, cut)
     box.call(list(SYSRQ_ON), change=True, timeout=30)
     t0 = time.monotonic()
     try:
@@ -450,11 +504,13 @@ def restart(box: gate.Box, kind: str) -> float:
 # ---- the command ----
 
 def run(ctx, ip, kind: str) -> int:
-    """`iempc gen3-gate reboot|reset` (dev time, locked)."""
+    """`iempc gen3-gate reboot|reset|powercut` (dev time, locked)."""
     host = g3.gen3_host(ip, ctx.env, gate.WORDS)
     member = ctx.env.get("LIVE_MEMBER", "")
-    if kind == "reset" and not soak.ID.fullmatch(member):
-        raise ip.Refused("gen3-gate: LIVE_MEMBER of the private env is not an id (the reset gate's token mint)")
+    writes_too = kind in ("reset", "powercut")
+    if writes_too and not soak.ID.fullmatch(member):
+        raise ip.Refused(f"gen3-gate: LIVE_MEMBER of the private env is not an id (the {kind} gate's token mint)")
+    cut = cut_of(ip, ctx.env) if kind == "powercut" else None
     box = gate.Box(ip, ctx, host, kind)
     if soak.end_left_job(box) or not box.healthy():
         raise ip.Refused(f"no {kind} gate: the box is not healthy or a HIL job was just ended (nothing was changed)")
@@ -480,7 +536,7 @@ def run(ctx, ip, kind: str) -> int:
         s, sent = Seen(), 0
         lan = host.rsplit("@", 1)[-1]
         token = ""
-        if kind == "reset":
+        if writes_too:
             path = g3.mint_tokens(ip, ctx, host, member, folder, TOKEN_S, "gen3-gate")
             token = json.loads(path.read_text(encoding="utf-8"))["engineer"]
             writes = Writes(lan, token, level0)
@@ -494,14 +550,16 @@ def run(ctx, ip, kind: str) -> int:
             sent = writes.sent
             if not sent:
                 writes.done.set()
-                raise ip.Refused("no reset gate: the writes did not reach the box (nothing was changed)")
-        t0 = restart(box, kind)
-        if kind == "reset":
-            writes.done.set()
+                raise ip.Refused(f"no {kind} gate: the writes did not reach the box (nothing was changed)")
+        try:
+            t0 = restart(box, kind, cut)
+        finally:
+            if writes_too:
+                writes.done.set()
         s.back_s = timed(box, t0, lambda: boot_id(box) not in (None, before), BACK_S)
         if s.back_s is not None:
             prove(box, s, t0, sums, sha, base)
-        if kind == "reset" and s.back_s is not None:
+        if writes_too and s.back_s is not None:
             put_back(lan, token, level0)
             box.wait(lambda: abs((read_state(box) or (0, math.inf))[1] - level0) < 0.01, 15.0)
             now = read_state(box)
