@@ -294,5 +294,59 @@ unit: sectors
         self.assertTrue(r.stdout.startswith("2 2099200 "))
 
 
+def harden_lib(call: str) -> subprocess.CompletedProcess:
+    """harden-root.sh's functions (IEM_HARDEN_LIB=1), then `call`."""
+    script = f'IEM_HARDEN_LIB=1 source "{HARDCUT / "harden-root.sh"}"; {call}'
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+
+
+# grub.cfg as update-grub writes it on the box (2026-12-16): grubenv loaded at
+# the top, the saved entry inside the "Advanced options" submenu. A submenu
+# sees only exported variables, so $iem_once there is empty unless exported.
+GRUB_CFG_BOX = """if [ -s $prefix/grubenv ]; then
+  set have_grubenv=true
+  load_env
+fi
+{export}menuentry 'Ubuntu' {{
+	linux /boot/vmlinuz root=UUID=x ro fsck.repair=yes $iem_once quiet
+}}
+submenu 'Advanced options for Ubuntu' {{
+	menuentry 'Ubuntu, with Linux realtime' {{
+		linux /boot/vmlinuz-realtime root=UUID=x ro fsck.repair=yes $iem_once quiet
+	}}
+}}
+"""
+
+
+class GrubOnceTests(unittest.TestCase):
+    """#155 on the box: the split's words never reached the kernel, because
+    the saved entry sits in a submenu and grub's submenu sees only exported
+    variables (the VM booted the top entry, where it worked)."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def tearDown(self) -> None:
+        subprocess.run(["rm", "-rf", str(self.tmp)], check=True)
+
+    def cfg_ok(self, text: str) -> int:
+        cfg = self.tmp / "grub.cfg"
+        cfg.write_text(text)
+        return harden_lib(f'grub_cfg_ok "{cfg}"').returncode
+
+    def test_the_grub_d_script_exports_the_one_boot_words(self) -> None:
+        r = harden_lib("grub_once_script | sh")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "export iem_once\n")
+
+    def test_grub_cfg_is_ready_only_with_the_words_exported_after_load_env(self) -> None:
+        self.assertNotEqual(self.cfg_ok(GRUB_CFG_BOX.format(export="")), 0)
+        self.assertEqual(self.cfg_ok(GRUB_CFG_BOX.format(export="export iem_once\n")), 0)
+        before = "export iem_once\n" + GRUB_CFG_BOX.format(export="")
+        self.assertNotEqual(self.cfg_ok(before), 0)
+        no_words = GRUB_CFG_BOX.format(export="export iem_once\n").replace(" $iem_once", "")
+        self.assertNotEqual(self.cfg_ok(no_words), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
