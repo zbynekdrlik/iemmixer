@@ -8,6 +8,7 @@ import importlib.machinery
 import importlib.util
 import os
 import stat
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -285,6 +286,30 @@ unit: sectors
         r = self.plan(self.DUMP.replace("unit: sectors", "unit: sectors\nsector-size: 520"), "/dev/sda2", "24")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("sector size 520", r.stderr)
+
+    # The tools the box's initramfs has (busybox's, the hook's; lsinitramfs,
+    # 2026-12-16): no `head`. The split's first boot on the box failed for it.
+    INITRAMFS_TOOLS = ("awk", "basename", "blkid", "cat", "cut", "dirname", "echo", "grep", "printf",
+                       "readlink", "sed", "sh", "sleep", "sort", "tail", "test", "tr", "[", "uniq", "wc")
+
+    def test_plan_needs_only_the_initramfs_s_tools(self) -> None:
+        tools = Path(tempfile.mkdtemp())
+        try:
+            for name in self.INITRAMFS_TOOLS:
+                found = shutil.which(name)
+                if found:
+                    (tools / name).symlink_to(found)
+            dump = (self.DUMP.replace("size=   247457792", f"size=    {24 * 2097152}")
+                    + f"/dev/sda3 : start=    {2099200 + 24 * 2097152}, size=    1000, type=0FC63DAF\n")
+            script = f'IEM_REPART_LIB=1 . "{HARDCUT / "repart-premount"}"; plan "$1" "$2" "$3"'
+            for d, want in ((dump, f"2 2099200 {24 * 2097152} format /dev/sda3"),
+                            (self.DUMP.replace("unit: sectors", "unit: sectors\nsector-size: 4096"),
+                             f"2 2099200 {24 * 262144} shrink")):
+                r = subprocess.run([str(tools / "sh"), "-c", script, "sh", d, "/dev/sda2", "24"],
+                                   capture_output=True, text=True, timeout=10, env={"PATH": str(tools)})
+                self.assertEqual((r.returncode, r.stdout.strip(), r.stderr), (0, want, ""))
+        finally:
+            shutil.rmtree(tools)
 
     def test_an_nvme_node_reads_its_partition_number(self) -> None:
         dump = self.DUMP.replace("/dev/sda", "/dev/nvme0n1p")
