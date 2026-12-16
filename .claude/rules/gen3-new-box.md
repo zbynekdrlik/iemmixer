@@ -127,6 +127,8 @@ Besides the gates, on new hardware or after a timing change:
 
 **The BIOS must power the box up by itself** after a power cut (the setting's name differs by board; look for restore on AC power, Power On). Set it before the box serves: a box that stays off is an event without in-ears. Software cannot read it, so a real power cut proves it.
 
+**Real power cuts (#155):** `iempc gen3-gate powercut` is the reset gate's writes and checks with the box's socket switched off for 10 s and on again through `GEN3_POWER_OFF_URL` / `GEN3_POWER_ON_URL` of iempc's private env (the site's switch keys, never in this repo); the ON press is retried, and the box must boot by itself. Status `powercut/gen3`. The serving box sits on the stage rack's switched socket (owner 16.12.2026), so a cut also powers the stage devices off: the gate's RX wait covers their boot.
+
 ## Gotchas that cost time once
 
 - At most two `iem-engine` restarts in ten minutes: a third hits the start limit and runs the alarm unit (which notifies people only while the box serves the band). `reset-failed` before a deliberate start resets that count, as deploy.sh and the gates do; the gates' own budget still waits ten minutes between runs (section 7).

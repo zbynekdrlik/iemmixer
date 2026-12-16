@@ -1273,7 +1273,7 @@ def run(ctx, ip) -> int:
         return iempc_gen3_soak.run(ctx, ip)
     if ctx.args.gate == "latency":
         return run_latency(ctx, ip)
-    if ctx.args.gate in ("reboot", "reset"):
+    if ctx.args.gate in ("reboot", "reset", "powercut"):
         import iempc_gen3_reboot   # it imports this module: imported here, never at the top
         return iempc_gen3_reboot.run(ctx, ip, ctx.args.gate)
     if ctx.args.gate != "hil":

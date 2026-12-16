@@ -398,6 +398,138 @@ class PureTests(unittest.TestCase):
         self.assertEqual(bytes(b ^ frame[2 + i % 4] for i, b in enumerate(frame[6:])), b"ab")
 
 
+class PowerCutTests(unittest.TestCase):
+    """`powercut` (#155): the box's socket switched off, then on, from outside;
+    the URLs come from the private env, never from this repository (P6)."""
+    CUT = None
+
+    def setUp(self):
+        self.CUT = rb.Cut(off="http://switch.example/off", on="http://switch.example/on")
+
+    def run_cut(self, fail_on: int = 0, fail_off: bool = False):
+        now, log = [0.0], []
+
+        def press(url):
+            log.append((url, now[0]))
+            if url == self.CUT.off and fail_off:
+                raise OSError("no answer")
+            if url == self.CUT.on and sum(1 for u, _ in log if u == self.CUT.on) <= fail_on:
+                raise OSError("no answer")
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        saved = rb.press, rb.time.monotonic
+        rb.press, rb.time.monotonic = press, (lambda: now[0])
+        try:
+            t0 = rb.power_cut(Ip, self.CUT, sleep=sleep)
+        finally:
+            rb.press, rb.time.monotonic = saved
+        return t0, log
+
+    def test_the_socket_goes_off_then_on_after_power_off_s(self):
+        t0, log = self.run_cut()
+        self.assertEqual(t0, 0.0)
+        self.assertEqual([u for u, _ in log], [self.CUT.off, self.CUT.on])
+        self.assertEqual(log[1][1] - log[0][1], rb.POWER_OFF_S)
+        self.assertGreaterEqual(rb.POWER_OFF_S, 5.0)
+
+    def test_a_failed_on_press_is_pressed_again_never_left_off(self):
+        _, log = self.run_cut(fail_on=2)
+        self.assertEqual([u for u, _ in log], [self.CUT.off, self.CUT.on, self.CUT.on, self.CUT.on])
+
+    def test_an_on_press_that_never_answers_says_to_press_it_by_hand(self):
+        with self.assertRaises(Ip.StepError) as caught:
+            self.run_cut(fail_on=rb.ON_TRIES)
+        self.assertIn("socket may still be off", str(caught.exception))
+        self.assertNotIn("switch.example", str(caught.exception))
+
+    def test_an_off_press_that_fails_changed_nothing(self):
+        with self.assertRaises(Ip.Refused) as caught:
+            self.run_cut(fail_off=True)
+        self.assertIn("nothing was changed", str(caught.exception))
+        self.assertNotIn("switch.example", str(caught.exception))
+
+    def test_a_power_cut_needs_both_urls_before_any_call(self):
+        boxes = []
+        saved = rb.gate.Box
+        rb.gate.Box = lambda *a: boxes.append(a)
+        try:
+            for env in ({"GEN3_HOST": "box", "LIVE_MEMBER": "member1"},
+                        {"GEN3_HOST": "box", "LIVE_MEMBER": "member1", "GEN3_POWER_OFF_URL": "http://x/off"},
+                        {"GEN3_HOST": "box", "LIVE_MEMBER": "member1", "GEN3_POWER_OFF_URL": "x",
+                         "GEN3_POWER_ON_URL": "http://x/on"}):
+                class Ctx:
+                    pass
+                Ctx.env = env
+                with self.subTest(env=sorted(env)), self.assertRaises(Ip.Refused) as caught:
+                    rb.run(Ctx(), Ip, "powercut")
+                self.assertIn("GEN3_POWER_", str(caught.exception))
+                self.assertNotIn("http://x", str(caught.exception))
+        finally:
+            rb.gate.Box = saved
+        self.assertEqual(boxes, [])
+
+    def test_an_off_press_the_switch_refuses_puts_the_level_back(self):
+        # Review of PR #162: the writes ran before the OFF press; a refused
+        # press changed no power, but the level must come back as after a cut.
+        import tempfile as tf
+        calls = []
+
+        class Writes:
+            def __init__(self, *_):
+                self.sent, self.done = 7, type("E", (), {"set": lambda _self: calls.append("done")})()
+
+            def start(self):
+                calls.append("start")
+
+        class Ctx:
+            env = {"GEN3_HOST": "box", "LIVE_MEMBER": "member1", "GEN3_POWER_OFF_URL": "http://x/off",
+                   "GEN3_POWER_ON_URL": "http://x/on"}
+
+        class RunIp(Ip):
+            @staticmethod
+            def pause(*_):
+                pass
+
+            @staticmethod
+            def state_dir():
+                return Path(folder)
+
+        folder = tf.mkdtemp()
+        token = Path(folder) / "t.json"
+        token.write_text(json.dumps({"engineer": "tok"}), encoding="utf-8")
+        box = FakeBox(rx=LIVE)
+        saved = (rb.gate.Box, rb.soak.end_left_job, rb.soak.box_build, rb.g3.mint_tokens, rb.g3.drop_folder,
+                 rb.Writes, rb.put_back, rb.power_cut, rb.sample_baseline, rb.boot_id, rb.read_state, rb.read,
+                 rb.receives)
+
+        def refused(ip, cut, sleep=None):
+            raise ip.Refused("no powercut gate: the switch did not take the OFF press; nothing was changed")
+        rb.gate.Box = lambda *_: box
+        rb.soak.end_left_job, rb.soak.box_build = (lambda _b: False), (lambda _b: SHA)
+        rb.g3.mint_tokens, rb.g3.drop_folder = (lambda *_: token), (lambda _f: None)
+        rb.Writes, rb.power_cut = Writes, refused
+        rb.put_back = lambda host, tok, level: calls.append(("put_back", tok, level)) or True
+        rb.sample_baseline = lambda *_: rb.Baseline((200_000,))
+        rb.boot_id, rb.read_state, rb.read = (lambda _b: "boot"), (lambda _b: (10, -16.4)), (lambda *_: "sums")
+        rb.receives = lambda *_: True
+        try:
+            with self.assertRaises(Ip.Refused):
+                rb.run(Ctx(), RunIp, "powercut")
+        finally:
+            (rb.gate.Box, rb.soak.end_left_job, rb.soak.box_build, rb.g3.mint_tokens, rb.g3.drop_folder,
+             rb.Writes, rb.put_back, rb.power_cut, rb.sample_baseline, rb.boot_id, rb.read_state, rb.read,
+             rb.receives) = saved
+        self.assertEqual(calls, ["start", "done", ("put_back", "tok", -16.4)])
+
+    def test_the_cli_offers_the_power_cut(self):
+        text = (HERE / "iempc.py").read_text(encoding="utf-8")
+        self.assertIn('"powercut"', text)
+        gate_text = (HERE / "iempc_gen3_gate.py").read_text(encoding="utf-8")
+        self.assertIn('"powercut"', gate_text)
+
+
 class SudoTests(unittest.TestCase):
     def test_every_sudo_line_is_in_the_template(self):
         template = {(runas, text) for runas, command in template_lines() for text in expand(command)}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dev-box control of the Gen 3 box (#72, #86).
 
-The box's own gates (`gen3-gate hil|live|soak|reboot|reset|latency`: iempc_gen3_gate.py,
+The box's own gates (`gen3-gate hil|live|soak|reboot|reset|powercut|latency`: iempc_gen3_gate.py,
 iempc_gen3_live.py, iempc_gen3_soak.py, iempc_gen3_reboot.py; the verdicts are the
 commit statuses hil/gen3, live/gen3 and soak/gen3), the box deployed in place
 (`gen3-deploy`: iempc_gen3_deploy.py and scripts/gen3/deploy.sh), the box's data
@@ -26,7 +26,9 @@ GEN3_PUBLIC_URL (the band's public https:// URL, the live specs' origin in
 specs' member, burst input, `mic1`, and talkback input; `gen3-gate live` refuses
 without them, iempc_gen3_live.py), SOAK_MEMBER (the member whose mix `gen3-gate
 soak`'s client listens to, one not active; it refuses without it,
-iempc_gen3_soak.py), and GEN3_DEVICE_CONFIG, GEN3_SITE_FILE and GEN3_ROSTER_FILE
+iempc_gen3_soak.py), GEN3_POWER_OFF_URL and GEN3_POWER_ON_URL (the switch
+keys of the box's socket; `gen3-gate powercut` refuses without them,
+iempc_gen3_reboot.py), and GEN3_DEVICE_CONFIG, GEN3_SITE_FILE and GEN3_ROSTER_FILE
 (the ops repo's device config, the device's whole identity, and the band's
 site.toml and roster.toml, which `gen3-deploy` gives deploy.sh; it refuses without
 them and GEN3_HOST, iempc_gen3_deploy.py).
@@ -157,7 +159,7 @@ def build_parser() -> argparse.ArgumentParser:
     fresh.add_argument("--iface", help="the Dante interface (default: the box's default route's)")
     fresh.add_argument("--from-backup", help="a gen3-backup stamp, for a box that no longer answers")
     gate = sub.add_parser("gen3-gate")
-    gate.add_argument("gate", choices=("hil", "live", "soak", "reboot", "reset", "latency"),
+    gate.add_argument("gate", choices=("hil", "live", "soak", "reboot", "reset", "powercut", "latency"),
                       help="hil: the box's HIL job and checks (versions, health, the test signal, the D5(b) loop, the "
                            "alarm path's count), posted as hil/gen3 on the box's build; live: the live specs in a "
                            "browser through the band's public URL with a burst every minute, posted as live/gen3; "
