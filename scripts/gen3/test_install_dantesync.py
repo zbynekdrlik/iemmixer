@@ -29,8 +29,10 @@ HOST = "tester@gen3.test"
 TAG = "v1.18.0"
 GM = "10.0.0.11"
 STAGE = ".cache/dantesync-install"
-LOOK = "test -x /usr/local/sbin/iem-root && echo yes || echo no"
-PERSIST = "sudo -n /usr/local/sbin/iem-root persist /usr/local/bin/dantesync /etc/systemd/system"
+# dantesync's three files, never the folder: a stack unit of a deploy that did
+# not get healthy must not reach the root with them.
+PERSIST = ("sudo -n /usr/local/sbin/iem-root persist /usr/local/bin/dantesync /etc/systemd/system/dantesync.service "
+           "/etc/systemd/system/multi-user.target.wants/dantesync.service")
 PROBE_OK = '{"waited_s":12,"dsyx":1,"locked":1,"mode":4,"ext":2,"freq_ppb":-750,"http":1,"follower":1,"gm_allowed":1}'
 
 # The box: `ssh` answers the install's commands from FAKE_BOX (home/ and
@@ -50,6 +52,10 @@ if cmd.startswith(": install-dantesync survey\n"):
         print("daemon " + name)
     for unit in env("FAKE_TIME", "systemd-timesyncd").split():
         print("time " + unit)
+    if env("FAKE_ROOT"):
+        print("root " + env("FAKE_ROOT"))
+    if env("FAKE_OLD_IEM_ROOT"):
+        print("iem-root-old")
     if not env("FAKE_NO_PYTHON"):
         print("python3")
 elif cmd == "sudo -n ss -Hulnp":
@@ -95,9 +101,7 @@ elif cmd.startswith("python3 - --wait "):
     print(env("FAKE_PROBE_OUT", "PROBE_OK"))
     sys.stderr.write(env("FAKE_PROBE_ERR", ""))
     sys.exit(int(env("FAKE_PROBE_RC", "0")))
-elif cmd == "test -x /usr/local/sbin/iem-root && echo yes || echo no":
-    print(env("FAKE_IEM_ROOT", "no"))
-elif cmd == "sudo -n /usr/local/sbin/iem-root persist /usr/local/bin/dantesync /etc/systemd/system":
+elif cmd == "sudo -n /usr/local/sbin/iem-root persist /usr/local/bin/dantesync /etc/systemd/system/dantesync.service /etc/systemd/system/multi-user.target.wants/dantesync.service":
     if env("FAKE_PERSIST_FAILS"):
         sys.stderr.write("iem-root: /usr/local/bin/dantesync: outside /opt/iemmixer\n")
         sys.exit(1)
@@ -258,7 +262,7 @@ class InstallTests(unittest.TestCase):
             "sudo -n systemctl restart dantesync",
         ])
         self.assertEqual(remote[5:], ["sha256sum /usr/local/bin/dantesync", "/usr/local/bin/dantesync --version",
-                                      "systemctl is-active dantesync", "python3 - --wait 300", LOOK])
+                                      "systemctl is-active dantesync", "python3 - --wait 300"])
         # The probe goes to the box's python3 on stdin, nothing left there.
         self.assertEqual((self.box / "probe.stdin").read_bytes(), PROBE.read_bytes())
         self.assertTrue(all("BatchMode=yes" in c for c in self.calls()))
@@ -273,7 +277,7 @@ class InstallTests(unittest.TestCase):
 
     def test_every_sudo_line_the_install_sends_is_in_the_template(self) -> None:
         # Every time service the box may have, so each disable line is sent.
-        r = self.install(FAKE_TIME="systemd-timesyncd chrony ntp time-sync-coordinator", FAKE_IEM_ROOT="yes")
+        r = self.install(FAKE_TIME="systemd-timesyncd chrony ntp time-sync-coordinator", FAKE_ROOT="protected")
         self.assertEqual(r.returncode, 0, r.stderr)
         allowed = {(runas, text) for runas, command in template_lines() for text in expand(command)}
         lines = sudo_lines(self.remote())
@@ -419,20 +423,42 @@ class InstallTests(unittest.TestCase):
 
     def test_on_the_read_only_root_a_locked_dantesync_is_copied_into_it(self) -> None:
         # #163: without the copy the next boot brings the old version back.
-        r = self.install(FAKE_IEM_ROOT="yes")
+        for state in ("protected", "lower-writable"):
+            with self.subTest(state):
+                r = self.install(FAKE_ROOT=state)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(self.remote()[-2:], ["python3 - --wait 300", PERSIST])
+                self.assertIn("persist: 3 entries written into the root", r.stdout)
+
+    def test_a_writable_root_needs_no_copy_even_with_an_older_iem_root(self) -> None:
+        r = self.install(FAKE_ROOT="writable", FAKE_OLD_IEM_ROOT="1")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.remote()[-3:], ["python3 - --wait 300", LOOK, PERSIST])
-        self.assertIn("persist: 3 entries written into the root", r.stdout)
+        self.assertNotIn(PERSIST, self.remote())
+
+    def test_an_iem_root_that_would_refuse_the_copy_is_refused_before_any_copy(self) -> None:
+        r = self.install(FAKE_ROOT="protected", FAKE_OLD_IEM_ROOT="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("sudo iem-root maint", r.stderr)
+        self.assert_nothing_copied()
+
+    def test_an_unknown_root_state_is_refused_before_any_copy(self) -> None:
+        r = self.install(FAKE_ROOT="perhaps")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("'perhaps'", r.stderr)
+        self.assert_nothing_copied()
 
     def test_a_failed_copy_into_the_read_only_root_fails_the_install(self) -> None:
-        r = self.install(FAKE_IEM_ROOT="yes", FAKE_PERSIST_FAILS="1")
+        r = self.install(FAKE_ROOT="protected", FAKE_PERSIST_FAILS="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("the next boot runs the dantesync before", r.stderr)
 
-    def test_a_look_for_iem_root_without_an_answer_fails_the_install(self) -> None:
-        r = self.install(FAKE_IEM_ROOT="perhaps")
+    def test_a_late_lock_names_the_copy_that_is_still_to_do(self) -> None:
+        r = self.install(FAKE_ROOT="protected", FAKE_PROBE_RC="1")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("neither yes nor no", r.stderr)
+        self.assertNotIn(PERSIST, self.remote())
+        self.assertIn(PERSIST.replace("sudo -n", "sudo"), r.stderr)
+        r = self.install(FAKE_PROBE_RC="1")
+        self.assertNotIn("iem-root", r.stderr, "a writable root has nothing to copy")
 
     def test_a_dantesync_that_is_not_active_fails_before_the_probe(self) -> None:
         r = self.install(FAKE_ACTIVE="activating")
