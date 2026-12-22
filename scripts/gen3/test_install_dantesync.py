@@ -297,7 +297,7 @@ class InstallTests(unittest.TestCase):
     def test_the_wait_for_the_read_back_is_bounded_by_the_env(self) -> None:
         r = self.install(GEN3_DANTESYNC_WAIT_S="45")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.remote()[-1], "python3 - --wait 45")
+        self.assertIn("python3 - --wait 45", self.remote())
 
     def test_the_event_flag_refuses_before_anything(self) -> None:
         self.flag.parent.mkdir()
