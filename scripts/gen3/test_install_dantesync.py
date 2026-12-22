@@ -187,13 +187,13 @@ class InstallTests(unittest.TestCase):
         self.flag = self.tmp / "config" / "EVENT-NOW"
         # The release as GitHub serves it: the asset and its .sha256.
         releases = self.tmp / "releases"
-        asset = releases / TAG / "dantesync-linux-amd64"
+        asset = releases / TAG / "dsync-linux-amd64"
         asset.parent.mkdir(parents=True)
         self.binary = b"\x7fELF a synthetic dantesync"
         asset.write_bytes(self.binary)
         self.sha = hashlib.sha256(self.binary).hexdigest()
-        (releases / TAG / "dantesync-linux-amd64.sha256").write_text(
-            f"{self.sha}  dantesync-linux-amd64\n", encoding="utf-8")
+        (releases / TAG / "dsync-linux-amd64.sha256").write_text(
+            f"{self.sha}  dsync-linux-amd64\n", encoding="utf-8")
         self.env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_BOX": str(self.box),
                     "IEMMIXER_EVENT_NOW": str(self.flag), "GEN3_SETTLE_S": "0",
                     "DANTESYNC_RELEASE_BASE": releases.as_uri()}
@@ -391,7 +391,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         # The release's .sha256 agrees with --sha256, the binary does not
         # (a corrupt download): refused too.
-        asset = self.tmp / "releases" / TAG / "dantesync-linux-amd64"
+        asset = self.tmp / "releases" / TAG / "dsync-linux-amd64"
         asset.write_bytes(self.binary + b"!")
         r = self.install()
         self.assertEqual(r.returncode, 1)
@@ -401,7 +401,7 @@ class InstallTests(unittest.TestCase):
         r = self.install(args=["--host", HOST, "--version", "v9.9.9", "--sha256", self.sha,
                                "--config", str(self.config)])
         self.assertEqual(r.returncode, 1)
-        self.assertIn("the download of dantesync-linux-amd64 v9.9.9 failed", r.stderr)
+        self.assertIn("the download of dsync-linux-amd64 v9.9.9 failed", r.stderr)
         self.assertEqual(self.calls(), [])
 
     def test_a_staged_binary_of_another_version_is_never_installed(self) -> None:
