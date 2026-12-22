@@ -13,7 +13,7 @@ set -euo pipefail
 #
 # - The release is pinned (the fleet's DANTESYNC_VERSION_PIN, read by hand
 #   from camera-box), never "latest" and never a source build: the dev box
-#   downloads <tag>/dantesync-linux-amd64 and its .sha256 from the release
+#   downloads <tag>/dsync-linux-amd64 and its .sha256 from the release
 #   ($DANTESYNC_RELEASE_BASE, a test seam), and both the release's .sha256 and
 #   the downloaded binary must equal --sha256 before anything reaches the box
 #   (camera-box's dantesync-fleet-upgrade.sh order).
@@ -54,8 +54,8 @@ set -euo pipefail
 # master, grandmaster) come only from the arguments and the private config;
 # none is printed or in this repository (P6).
 
-RELEASE_BASE="${DANTESYNC_RELEASE_BASE:-https://github.com/zbynekdrlik/dantesync/releases/download}"
-ASSET=dantesync-linux-amd64
+RELEASE_BASE="${DANTESYNC_RELEASE_BASE:-https://github.com/zbynekdrlik/dsync/releases/download}"
+ASSET=dsync-linux-amd64
 STAGE=.cache/dantesync-install
 BIN=/usr/local/bin/dantesync
 CONFIG=/etc/dantesync/config.json
