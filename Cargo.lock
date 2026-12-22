@@ -883,8 +883,8 @@ checksum = "669a445ee724c5c69b1b06fe0b63e70a1c84bc9bb7d9696cd4f4e3ec45050408"
 
 [[package]]
 name = "dstack"
-version = "0.6.298"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.298#169a9fb4dd63e0879e33559f1de0c16b5a7779eb"
+version = "0.6.322"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.322#dd502042984029cb0cab1602f4893bd3fe019e73"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -901,18 +901,19 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "windows-service",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "dstack-audio-io"
-version = "0.6.298"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.298#169a9fb4dd63e0879e33559f1de0c16b5a7779eb"
+version = "0.6.322"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.322#dd502042984029cb0cab1602f4893bd3fe019e73"
 
 [[package]]
 name = "dsync-ptp"
-version = "1.35.26"
-source = "git+https://github.com/zbynekdrlik/dsync?tag=v1.35.26#394567613b55eff1e7af00a136a9a4a9aba68dfd"
+version = "1.35.29"
+source = "git+https://github.com/zbynekdrlik/dsync?tag=v1.35.29#294087936cf07bedfb205ae9e20ff99f895d629c"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -2366,7 +2367,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.298#169a9fb4dd63e0879e33559f1de0c16b5a7779eb"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.322#dd502042984029cb0cab1602f4893bd3fe019e73"
 dependencies = [
  "fastrand",
  "flume",
@@ -4680,6 +4681,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
  "windows-link",
+]
+
+[[package]]
+name = "windows-service"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "857224b3b211c6f3616921f081ee54721ee3ad2ace2fac6a6337e032f7b4dcf2"
+dependencies = [
+ "bitflags 2.13.2",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
