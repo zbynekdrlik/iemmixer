@@ -42,9 +42,11 @@ set -euo pipefail
 #   dantesync_probe.py on the box (python3 -, within GEN3_DANTESYNC_WAIT_S,
 #   300): a DSYX reply on UDP 31900, locked, with the date-offset extension,
 #   and the HTTP status on 8898 a follower of an allowed grandmaster.
-# - Then, on a box with the read-only root (#155), the binary and the units
-#   copied into it (`iem-root persist`): a dantesync that did not lock is
-#   gone at the next boot. A refused copy fails the install.
+# - Then, on a box with the read-only root (#155), the binary, its unit
+#   and the unit's enable link copied into it (`iem-root persist`). Without
+#   that copy (no lock, a refused copy: the install fails) the next boot runs
+#   the binary and unit before; the config, on /data, stays the new one. A
+#   box whose iem-root does not take the binary is refused before any copy.
 #
 # dantesync keeps running through events (receive-only, as the fleet's other
 # followers); "ide event" stops only iem-dante. Any failure stops the script:
@@ -58,7 +60,9 @@ STAGE=.cache/dantesync-install
 BIN=/usr/local/bin/dantesync
 CONFIG=/etc/dantesync/config.json
 UNIT=/etc/systemd/system/dantesync.service
-PERSIST="/usr/local/sbin/iem-root persist $BIN /etc/systemd/system"
+# Its three files, never the folder: a stack unit of a deploy that did not get
+# healthy must not reach the read-only root with them.
+PERSIST="/usr/local/sbin/iem-root persist $BIN $UNIT /etc/systemd/system/multi-user.target.wants/dantesync.service"
 # The time services dantesync's install.sh stops and disables, besides ptp4l
 # and phc2sys (refused before: a second PTP daemon is never replaced here).
 TIME_UNITS="systemd-timesyncd chrony ntp time-sync-coordinator"
@@ -190,12 +194,29 @@ done
 for unit in $TIME_UNITS; do
   if [ \"\$(systemctl show --property=LoadState --value \"\$unit.service\")\" = loaded ]; then echo \"time \$unit\"; fi
 done
+if [ -x /usr/local/sbin/iem-root ]; then
+  echo \"root \$(/usr/local/sbin/iem-root status)\"
+  grep -qF $BIN /usr/local/sbin/iem-root || echo iem-root-old
+fi
 if command -v python3 > /dev/null; then echo python3; fi")" ||
   die "the survey of the box failed: nothing was copied"
 daemons="$(awk '$1 == "daemon" { printf "%s%s", sep, $2; sep = ", " }' <<< "$survey")"
 [ -z "$daemons" ] ||
   die "a PTP daemon is installed on the box ($daemons): dantesync must be its one PTP owner; remove it first: nothing was copied"
 grep -qx python3 <<< "$survey" || die "the box has no python3, which the read back runs: nothing was copied"
+# The read-only root (#155, #163): whether the install must be copied into it.
+root="$(awk '$1 == "root" { print $2 }' <<< "$survey")"
+copy=""
+case "$root" in
+  protected | lower-writable)
+    copy=1
+    ! grep -qx iem-root-old <<< "$survey" ||
+      die "the box's iem-root does not take $BIN, so the next boot would run the dantesync before: 'sudo iem-root maint' there, reboot, provision.sh, reboot, then install again: nothing was copied"
+    ;;
+  writable) ;;
+  "") ! grep -q '^root' <<< "$survey" || die "iem-root status on the box said nothing: nothing was copied" ;;
+  *) die "iem-root status on the box said '$root': nothing was copied" ;;
+esac
 present="$(awk '$1 == "time" { printf "%s%s", sep, $2; sep = " " }' <<< "$survey")"
 
 sockets="$(ssh "${SSH_OPTS[@]}" "$host" sudo -n ss -Hulnp)" ||
@@ -261,17 +282,10 @@ active="$(ssh "${SSH_OPTS[@]}" "$host" systemctl is-active dantesync)" || true
 wait_s="${GEN3_DANTESYNC_WAIT_S:-300}"
 [[ "$wait_s" =~ ^[0-9]+$ ]] || die "GEN3_DANTESYNC_WAIT_S is not a whole number of seconds"
 reading="$(ssh "${SSH_OPTS[@]}" "$host" python3 - --wait "$wait_s" < "$probe")" ||
-  die "dantesync is installed and active but not yet a locked follower of an allowed grandmaster within $wait_s s (${reading:-no reading}; the reasons above); read again: ssh <host> python3 - --wait 600 < scripts/gen3/dantesync_probe.py"
-# The read-only root (#155, #163), as deploy.sh does it for the stack.
-has_root="$(ssh "${SSH_OPTS[@]}" "$host" "test -x /usr/local/sbin/iem-root && echo yes || echo no")" ||
-  die "the look for iem-root on the box failed: dantesync runs, but the next boot may not run it"
-case "$has_root" in
-  yes)
-    persisted="$(ssh "${SSH_OPTS[@]}" "$host" "sudo -n $PERSIST")" ||
-      die "dantesync runs, but its copy into the read-only root failed (sudo $PERSIST on the box): the next boot runs the dantesync before"
-    echo "install-dantesync.sh: ${persisted##*$'\n'}"
-    ;;
-  no) echo "install-dantesync.sh: no iem-root on the box: its root is writable, nothing to copy" ;;
-  *) die "the look for iem-root on the box said neither yes nor no" ;;
-esac
+  die "dantesync is installed and active but not yet a locked follower of an allowed grandmaster within $wait_s s (${reading:-no reading}; the reasons above); read again: ssh <host> python3 - --wait 600 < scripts/gen3/dantesync_probe.py${copy:+; once it is locked, copy it into the read-only root, or the next boot runs the dantesync before: sudo $PERSIST}"
+if [ -n "$copy" ]; then
+  persisted="$(ssh "${SSH_OPTS[@]}" "$host" "sudo -n $PERSIST")" ||
+    die "dantesync runs, but its copy into the read-only root failed (sudo $PERSIST on the box): the next boot runs the dantesync before"
+  echo "install-dantesync.sh: ${persisted##*$'\n'}"
+fi
 echo "install-dantesync.sh: $said; sha256 $installed; dantesync active; $reading"

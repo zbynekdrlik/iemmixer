@@ -92,7 +92,7 @@ root | systemctl disable --now time-sync-coordinator
 root | timedatectl set-ntp false
 root | systemctl enable dantesync
 # the read-only root's copy of it (#163)
-root | /usr/local/sbin/iem-root persist /usr/local/bin/dantesync /etc/systemd/system
+root | /usr/local/sbin/iem-root persist /usr/local/bin/dantesync /etc/systemd/system/dantesync.service /etc/systemd/system/multi-user.target.wants/dantesync.service
 # also iempc gen3-gate soak --restart-clock's one restart (#130)
 root | systemctl restart dantesync
 
