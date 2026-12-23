@@ -757,7 +757,7 @@ step_realtime() {
 
   put_file 0644 root root "$WORKQUEUE_CONF" "$work/iemmixer-workqueue.conf"
   running="$(uname -r)"
-  if [ "$running" != "$version" ]; then
+  if [ "$running" != "$version" ] || ! grep -qF -- "$RT_CMDLINE" "$R/proc/cmdline"; then
     echo "realtime: the box runs it after its next reboot"
   fi
 }

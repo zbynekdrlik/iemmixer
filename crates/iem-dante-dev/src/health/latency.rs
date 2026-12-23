@@ -21,9 +21,9 @@
 //! flow's receiver within about a second, so one read alone is a flow just
 //! started), a guard file that does not read, or a status line that does
 //! not read as flows. [`Reason::RxBehind`] (#167) is the box's own lateness:
-//! a flow whose network latency and the box's largest write delay of the
-//! last minute together pass its playout, so samples it received were too
-//! late to play. Pure; [`read_guard`] reads the file.
+//! a flow whose least network latency and the box's largest write delay of
+//! the last minute together pass its playout and packet length, so samples
+//! it received in time were written too late to play. Pure; [`read_guard`] reads the file.
 
 use std::path::Path;
 
@@ -107,9 +107,10 @@ pub struct Engine {
 }
 
 /// An `rx[]` row: the RX channels it feeds (absent for a slot without a
-/// flow now), its delay and its playout in samples, and of the last minute
-/// the largest time from a packet's arrival to its write and its network
-/// latency, µs (dstack #234; absent without a packet).
+/// flow now), its delay, packet length and playout in samples, the largest
+/// time from a packet's arrival to its write in the last minute and the
+/// least network latency in the last second, µs (dstack #234; absent
+/// without a packet).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct RxFlow {
     #[serde(default)]
@@ -117,11 +118,13 @@ pub struct RxFlow {
     #[serde(default)]
     pub delay: Option<u64>,
     #[serde(default)]
+    pub fpp: Option<u64>,
+    #[serde(default)]
     pub playout: Option<u64>,
     #[serde(default)]
     pub write_delay_max_us: Option<u64>,
     #[serde(default)]
-    pub network_latency_p99_us: Option<u64>,
+    pub network_latency_min_us: Option<u64>,
 }
 
 /// A `tx[]` row: its slot count, the TX channel of each slot (`null` for
@@ -202,19 +205,26 @@ fn flow_delay(flows: &Flows, rx: u64) -> Option<u64> {
         .max()
 }
 
-/// Whether the box wrote a packet of this flow after its playout point at
-/// `rate`; a flow without the numbers says nothing.
+/// Whether the box wrote a packet of this flow after the pump had read its
+/// samples, at `rate`: the least network latency (a late sender or network
+/// is not the box) and the largest write delay together pass the playout and
+/// the packet's own length. An ended flow's slot (no channels, playout 0),
+/// a flow without the numbers and one the network alone brings too late say
+/// nothing.
 fn behind(flow: &RxFlow, rate: u64) -> bool {
-    match (
-        flow.playout,
+    let (Some(_), Some(playout), Some(write), Some(network)) = (
+        &flow.rx_channels,
+        flow.playout.filter(|&p| p > 0),
         flow.write_delay_max_us,
-        flow.network_latency_p99_us,
-    ) {
-        (Some(playout), Some(write), Some(network)) => {
-            write.saturating_add(network) > playout.saturating_mul(1_000_000) / rate
-        }
-        _ => false,
-    }
+        flow.network_latency_min_us,
+    ) else {
+        return false;
+    };
+    let until = playout
+        .saturating_add(flow.fpp.unwrap_or(0))
+        .saturating_mul(1_000_000)
+        / rate;
+    network <= until && network.saturating_add(write) > until
 }
 
 /// The guard against one status read's flows (`None`: the line did not
