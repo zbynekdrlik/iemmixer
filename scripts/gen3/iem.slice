@@ -1,5 +1,5 @@
 # The stack's share of the CPU it shares with the system (#171), installed by
-# scripts/gen3/deploy.sh; rules in .claude/rules/gen3.md.
+# scripts/gen3/deploy.sh; rules in .claude/rules/gen3-new-box.md.
 #
 # The pump, TX and RX have a CPU each and run SCHED_FIFO: a weight does not
 # touch them, nor the NIC's thread or dantesync. Everything else of the stack

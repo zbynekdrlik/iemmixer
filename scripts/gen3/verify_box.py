@@ -15,7 +15,7 @@ with a fixed reason
 - units: iem-engine, iem-server and iem-dante installed (loaded), each running
   as iemmixer, none with phase C's 10-user.conf drop-in; iem-alarm@.service
   and iem-restart-alarm@.service (#130) installed as iemmixer; iem.slice (#171)
-  installed with the stack's units in it. A box no phase D deploy has reached fails here.
+  installed with the stack's units in it, an installed iem-tunnel.service too. A box no phase D deploy has reached fails here.
 - boot: none of the three enabled.
 - sudoers: `sudo -n visudo -c` passes and /etc/sudoers.d/iemmixer-gen3 is
   there.
@@ -110,6 +110,7 @@ SUDOERS = "/etc/sudoers.d/iemmixer-gen3"
 ALARM = "/etc/systemd/system/iem-alarm@.service"
 RESTART_ALARM = "/etc/systemd/system/iem-restart-alarm@.service"
 SLICE = "/etc/systemd/system/iem.slice"
+TUNNEL_UNIT = "/etc/systemd/system/iem-tunnel.service"
 ENGINE_UNIT = "/etc/systemd/system/iem-engine.service"
 JOURNAL_CONF = "/etc/systemd/journald.conf.d/50-iemmixer.conf"
 JOURNAL = {"Storage": "persistent", "SystemMaxUse": "1G", "MaxRetentionSec": "30day"}
@@ -253,7 +254,9 @@ def check_units(box: Box) -> None:
         raise Failed(f"{slice_name} is not installed")
     if "CPUWeight=1000" not in (line.strip() for line in read(SLICE).splitlines()):
         raise Failed(f"{slice_name} does not weigh 1000")
-    for name in STACK:
+    # The tunnel comes from its own installer: judged where it is installed.
+    tunnel = os.path.basename(TUNNEL_UNIT)
+    for name in (*STACK, *([tunnel] if os.path.isfile(at(TUNNEL_UNIT)) else [])):
         if f"Slice={slice_name}" not in (line.strip() for line in read(f"/etc/systemd/system/{name}").splitlines()):
             raise Failed(f"{name} is not in {slice_name}")
 
