@@ -94,6 +94,7 @@ D = B + P + W = 16 + 24 + 16 = 56 samples; mic to ear with the rack's 24 is 80 s
 - `pump_cpu`, `io_cpu` and `rx_cpu` must be exactly the three isolated CPUs, one each, or the engine runs on housekeeping cores and the timing breaks.
 - The config refuses `tx_latency_ns` shorter than `tx_fpp_max` frames + `tx_margin_ns` + 50 µs.
 - `block` is 16 or 32 (left out: 32); 16 halves B (167 µs a block) and lets `work_margin` go down to 16, a W below the block is refused. Back to 32 is a config change and a restart, no build; a build before `block` refuses a config that has it.
+- `rx_fpp_override = { "<tx device>" = 8 }` (dstack 0.6.331, #175) asks one transmitter for its own frames per packet, 2 to 32, in place of `arc_rx_fpp`: for a card that drops single packets at 4 while its `playout_override` leaves room. A value above that playout is refused at the config check; a transmitter that refuses it gets its record's size (read `fpp` of its flow in `ctl status`). The key goes by the device name, so a rename needs the new one here too. A build before 3.3.11 refuses a config that has it: `--back` to such a build needs the key out first.
 - On different hardware, prove the timing again before the band hears it (section 7): the values are measured, not universal.
 
 ## 5. Deploy
