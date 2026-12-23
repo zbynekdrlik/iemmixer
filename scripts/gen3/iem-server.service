@@ -37,6 +37,8 @@ OnFailure=iem-alarm@%n.service
 Type=exec
 User=iemmixer
 Group=iemmixer
+# Ahead of a login on the shared CPU (#171).
+Slice=iem.slice
 ExecStart=/opt/iemmixer/bin/iem-server
 Environment=IEMMIXER_CONFIG=/var/lib/iemmixer/site/iemmixer.toml IEMMIXER_ENGINE_PIPE=/run/iemmixer/engine.sock PORT=80 RUST_LOG=info
 # The PIN pepper: $CREDENTIALS_DIRECTORY/pepper, exactly 32 bytes; a plain

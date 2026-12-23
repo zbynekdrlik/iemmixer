@@ -75,6 +75,7 @@ CHECKOUT_FILES = {
     "/etc/systemd/system/iem-dante.service": "iem-dante.service",
     "/etc/systemd/system/iem-alarm@.service": "iem-alarm@.service",
     "/etc/systemd/system/iem-restart-alarm@.service": "iem-restart-alarm@.service",
+    "/etc/systemd/system/iem.slice": "iem.slice",
     "/etc/systemd/system/iem-tunnel.service": "iem-tunnel.service",
     "/etc/systemd/system/iem-napi.service": "iem-napi.service",
     "/etc/systemd/system/iem-mdns-cap.service": "iem-mdns-cap.service",

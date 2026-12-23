@@ -36,6 +36,8 @@ StartLimitIntervalSec=0
 Type=notify
 TimeoutStartSec=15
 DynamicUser=yes
+# Ahead of a login on the shared CPU (#171).
+Slice=iem.slice
 LoadCredentialEncrypted=tunnel:/etc/credstore.encrypted/iemmixer-tunnel
 ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --protocol http2 --metrics 127.0.0.1:20241 run --token-file %d/tunnel
 # Restarted after 1 s growing to 10 s in four steps, as the stack's units.
