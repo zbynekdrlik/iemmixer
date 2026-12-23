@@ -1761,6 +1761,12 @@ class RealtimeTests(World):
         self.assertEqual(r.stdout.splitlines().count(AFTER_REBOOT), 1)
         # Once the box booted it, the line is gone.
         self.save_db({**self.db(), "uname": REALTIME})
+        # The same kernel, still booted with the two cores of before #167.
+        cmdline = self.root / "proc/cmdline"
+        write(cmdline, f"BOOT_IMAGE=/boot/vmlinuz-{REALTIME} ro {RT_CMDLINE}\n".replace("1-3", "2-3").replace(
+            "irqaffinity=0", "irqaffinity=0-1"))
+        self.assertEqual(self.provisioned().stdout.splitlines().count(AFTER_REBOOT), 1)
+        write(cmdline, f"BOOT_IMAGE=/boot/vmlinuz-{REALTIME} ro {RT_CMDLINE}\n")
         r = self.provisioned()
         self.assertEqual(self.steps(r)["realtime"], "unchanged")
         self.assertNotIn(AFTER_REBOOT, r.stdout)
