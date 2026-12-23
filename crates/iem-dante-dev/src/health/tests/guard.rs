@@ -267,3 +267,38 @@ fn the_status_line_is_read_whole_from_the_control_socket() {
     assert_eq!(served.join().unwrap(), "status\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// `STATUS` with the stage rack's flow (played at 40 samples, 416 µs) whose
+/// packets the box wrote up to `write` µs after they came in the last
+/// minute, the network 60 µs.
+fn written(write: u64) -> String {
+    STATUS.replace(
+        r#""rx_channels":[1],"delay":16"#,
+        &format!(
+            r#""rx_channels":[1],"delay":16,"playout":40,"write_delay_max_us":{write},"network_latency_p99_us":60"#
+        ),
+    )
+}
+
+/// #167: for six days the box wrote the stage rack's packets later than it
+/// played them, and health read healthy while samples were lost.
+#[test]
+fn a_box_that_writes_a_flow_later_than_it_plays_is_degraded() {
+    let judge_line = |line: &str| {
+        judge(&engine_up(), &engine_reads(), &same())
+            .with_latency(&GuardRead::Read(box_guard(128)), shown(line))
+    };
+    let v = judge_line(&written(502));
+    assert_eq!(v.state, State::Degraded);
+    assert!(
+        v.line().contains(r#""reasons":["rx_behind"]"#),
+        "{}",
+        v.line()
+    );
+    assert_eq!(v.state.exit_code(), 1);
+    // The last µs in time (60 + 356 = 416) and the first late.
+    assert_eq!(judged(&judge_line(&written(356))), (State::Healthy, vec![]));
+    assert_eq!(judge_line(&written(357)).state, State::Degraded);
+    // A flow without the numbers (just granted, another dstack) says nothing.
+    assert_eq!(judged(&judge_line(STATUS)), (State::Healthy, vec![]));
+}
