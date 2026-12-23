@@ -336,6 +336,10 @@ class TunnelUnitTests(unittest.TestCase):
     def exec_start(self) -> list[str]:
         return one(self.unit, "Service", "ExecStart").split()
 
+    def test_the_tunnel_runs_in_the_stack_s_slice(self) -> None:
+        # #171: a listen over the public page crosses the tunnel.
+        self.assertEqual(one(self.unit, "Service", "Slice"), "iem.slice")
+
     def test_the_token_is_a_credential_never_on_a_command_line_or_in_the_environment(self) -> None:
         self.assertEqual(self.unit["Service"].get("LoadCredentialEncrypted"),
                          ["tunnel:/etc/credstore.encrypted/iemmixer-tunnel"])

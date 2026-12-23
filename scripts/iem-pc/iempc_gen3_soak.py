@@ -41,7 +41,8 @@ are exact and the build is not, so systemd expands `$IEM_SOAK_BUILD` from
 the unit's EnvironmentFile into `--expect-build` (the word goes quoted to
 the box's shell). Any summary left is removed, then `systemd-run` starts the
 transient unit `iem-soak` as the service user (`--uid`/`--gid iemmixer`,
-`--remain-after-exit` so its result stays readable, RuntimeMaxSec the run
+`--remain-after-exit` so its result stays readable, in the stack's own slice
+(#171: this gate's logins would else starve its client), RuntimeMaxSec the run
 plus RUN_MARGIN_S, a STOP_S stop with SendSIGKILL=no: I8):
 `iem-soakclient --direct` at its default base `http://127.0.0.1` (the box's
 own server on port 80; the band site's lan_url is not the box), `--member`,
@@ -205,7 +206,8 @@ def client_words(minutes: int, member: str) -> list[str]:
     """The soak client's start after `sudo -n`, as the sudo rule names it
     (`{member}` and the run's length; the build is systemd's variable)."""
     seconds = minutes * 60
-    return ["systemd-run", "--quiet", f"--unit={UNIT}", "--remain-after-exit", "--uid=iemmixer", "--gid=iemmixer",
+    return ["systemd-run", "--quiet", f"--unit={UNIT}", "--remain-after-exit", "--slice=iem.slice",
+            "--uid=iemmixer", "--gid=iemmixer",
             f"--property=EnvironmentFile={ENV_FILE}", f"--property=RuntimeMaxSec={seconds + RUN_MARGIN_S}",
             f"--property=TimeoutStopSec={STOP_S}", "--property=SendSIGKILL=no", g3.SOAKCLIENT, "--direct",
             "--member", member, "--seconds", str(seconds), "--out", SUMMARY, "--expect-build", f"${ENV_KEY}",

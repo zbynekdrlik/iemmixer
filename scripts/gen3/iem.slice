@@ -1,0 +1,15 @@
+# The stack's share of the CPU it shares with the system (#171), installed by
+# scripts/gen3/deploy.sh; rules in .claude/rules/gen3-new-box.md.
+#
+# The pump, TX and RX have a CPU each and run SCHED_FIFO: a weight does not
+# touch them, nor the NIC's thread or dantesync. Everything else of the stack
+# (the server, the engine's listen and control threads, the tunnel, the soak's
+# client) runs on CPU 0 with every login, which can fill it for a second. Ten
+# to one against each other top-level group (weight 100) keeps the engineer's
+# listen and the meters going through a login.
+
+[Unit]
+Description=iemmixer Gen 3: the stack's share of the CPU it shares with the system
+
+[Slice]
+CPUWeight=1000

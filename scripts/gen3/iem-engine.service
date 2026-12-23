@@ -37,6 +37,8 @@ OnFailure=iem-alarm@%n.service
 Type=exec
 User=iemmixer
 Group=iemmixer
+# Ahead of a login on the shared CPU (#171).
+Slice=iem.slice
 EnvironmentFile=/etc/iemmixer/iem-dante.env
 ExecStart=/opt/iemmixer/bin/iem-engine run --backend dante --site /var/lib/iemmixer/site/iemmixer.toml --state-dir /var/lib/iemmixer/engine --pipe /run/iemmixer/engine.sock --dante-config /etc/iemmixer/dante-device.toml --dante-iface ${IEM_DANTE_IFACE}
 # Exit 1 (the device stopped serving, an I/O error) and 75 (the state folder

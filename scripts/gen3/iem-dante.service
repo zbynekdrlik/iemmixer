@@ -37,6 +37,8 @@ OnFailure=iem-alarm@%n.service
 Type=exec
 User=iemmixer
 Group=iemmixer
+# Ahead of a login on the shared CPU (#171).
+Slice=iem.slice
 EnvironmentFile=/etc/iemmixer/iem-dante.env
 ExecStart=/opt/iemmixer/bin/iem-dante-dev --config /etc/iemmixer/dante-device.toml --iface ${IEM_DANTE_IFACE} --control /run/iem-dante/control.sock
 # Exit 1 (the address not there yet, serving failed, goodbyes unconfirmed)

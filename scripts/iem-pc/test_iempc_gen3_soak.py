@@ -63,7 +63,7 @@ AFTER = [CAT_SUMMARY, STOP_UNIT, RM_ENV, RM_SUMMARY, *LATENCY]
 
 def client(seconds: int, member: str = MEMBER) -> str:
     """The soak client's start for a run of `seconds`, as ssh hands it to the box's shell."""
-    return ("sudo -n systemd-run --quiet --unit=iem-soak --remain-after-exit --uid=iemmixer --gid=iemmixer "
+    return ("sudo -n systemd-run --quiet --unit=iem-soak --remain-after-exit --slice=iem.slice --uid=iemmixer --gid=iemmixer "
             f"--property=EnvironmentFile={ENV_FILE} --property=RuntimeMaxSec={seconds + 300} "
             "--property=TimeoutStopSec=10 --property=SendSIGKILL=no /opt/iemmixer/bin/iem-soakclient --direct "
             f"--member {member} --seconds {seconds} --out {SUMMARY} --expect-build '$IEM_SOAK_BUILD' "
@@ -906,7 +906,7 @@ class SudoTests(SoakBase):
 class PureTests(unittest.TestCase):
     def test_the_client_s_start_is_fixed_words_for_each_length(self) -> None:
         self.assertEqual(soak.client_words(10, "member2"), [
-            "systemd-run", "--quiet", "--unit=iem-soak", "--remain-after-exit", "--uid=iemmixer", "--gid=iemmixer",
+            "systemd-run", "--quiet", "--unit=iem-soak", "--remain-after-exit", "--slice=iem.slice", "--uid=iemmixer", "--gid=iemmixer",
             "--property=EnvironmentFile=/run/iem-soak.env", "--property=RuntimeMaxSec=900",
             "--property=TimeoutStopSec=10", "--property=SendSIGKILL=no", "/opt/iemmixer/bin/iem-soakclient",
             "--direct", "--member", "member2", "--seconds", "600", "--out", SUMMARY, "--expect-build",
