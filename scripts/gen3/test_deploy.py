@@ -31,7 +31,8 @@ UNITS = {name: HERE / f"{name}.service" for name in ("iem-dante", "iem-engine", 
 ALARM = HERE / "iem-alarm@.service"
 RESTART_ALARM = HERE / "iem-restart-alarm@.service"
 UNIT_FILES = ("iem-dante.service", "iem-engine.service", "iem-server.service", "iem-alarm@.service",
-              "iem-restart-alarm@.service")
+              "iem-restart-alarm@.service", "iem.slice")
+SLICE = HERE / "iem.slice"
 TEMPLATE = HERE / "sudo-lines.txt"
 TEST_SITE = REPO / "config" / "test-site.toml"
 # The latency guard's builder deploy.sh runs (#122).
@@ -728,6 +729,7 @@ class DeployTests(unittest.TestCase):
         f"sudo -n install -D -m 0644 {STAGE}/iem-server.service /etc/systemd/system/iem-server.service",
         f"sudo -n install -D -m 0644 {STAGE}/iem-alarm@.service /etc/systemd/system/iem-alarm@.service",
         f"sudo -n install -D -m 0644 {STAGE}/iem-restart-alarm@.service /etc/systemd/system/iem-restart-alarm@.service",
+        f"sudo -n install -D -m 0644 {STAGE}/iem.slice /etc/systemd/system/iem.slice",
         f"sudo -n install -D -m 0644 {STAGE}/dante-device.toml /etc/iemmixer/dante-device.toml",
         f"sudo -n install -D -m 0644 {STAGE}/iem-dante.env /etc/iemmixer/iem-dante.env",
         f"sudo -n install -D -m 0644 {STAGE}/latency-guard.json /etc/iemmixer/latency-guard.json",
@@ -2224,6 +2226,14 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(one(alarm, "Service", "SendSIGKILL"), "no")
         for key, value in self.HARDENING:
             self.assertEqual(one(alarm, "Service", key), value, key)
+
+    def test_the_stack_outweighs_a_login_on_the_shared_cpu(self) -> None:
+        # #171: a login filled CPU 0 for a second and the server got no turn.
+        # The slice weighs ten times each other top-level group (100); in one
+        # slice, because system.slice as a whole weighs no more than a login's.
+        self.assertEqual(one(parse_unit(SLICE), "Slice", "CPUWeight"), "1000")
+        for name, unit in self.units.items():
+            self.assertEqual(one(unit, "Service", "Slice"), SLICE.name, name)
 
     def test_only_the_engine_hands_every_end_to_the_restart_notice(self) -> None:
         # #130: RestartMode=direct keeps a restart out of `failed`, so the

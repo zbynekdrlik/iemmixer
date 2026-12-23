@@ -1051,7 +1051,7 @@ class World(unittest.TestCase):
 
     def deploy_units(self) -> None:
         """What deploy.sh installs: phase D's units, then daemon-reload."""
-        for name in (*STACK, "iem-alarm@.service", "iem-restart-alarm@.service"):
+        for name in (*STACK, "iem-alarm@.service", "iem-restart-alarm@.service", "iem.slice"):
             shutil.copyfile(HERE / name, self.root / "etc/systemd/system" / name)
         self.run_fake("systemctl", "daemon-reload")
 
@@ -2318,6 +2318,11 @@ class VerifyTests(World):
             ("units", lambda: write(self.root / "etc/systemd/system/iem-restart-alarm@.service",
                                     "[Service]\nUser=root\n"),
              "iem-restart-alarm@.service does not run as iemmixer"),
+            ("units", lambda: (self.root / "etc/systemd/system/iem.slice").unlink(), "iem.slice is not installed"),
+            ("units", lambda: write(self.root / "etc/systemd/system/iem.slice", "[Slice]\nCPUWeight=100\n"),
+             "iem.slice does not weigh 1000"),
+            ("units", lambda: write(self.root / "etc/systemd/system/iem-server.service",
+                                    "[Service]\nUser=iemmixer\n"), "iem-server.service is not in iem.slice"),
             ("units", unit("iem-dante.service", LoadState="not-found"), "iem-dante.service is not installed"),
             ("units", lambda: write(self.root / "etc/systemd/system/iem-engine.service",
                                     "[Service]\nAmbientCapabilities=CAP_NET_RAW\n"),
