@@ -20,7 +20,10 @@
 //! is unknown (dstack's 0) in both reads a second apart (dstack reads a new
 //! flow's receiver within about a second, so one read alone is a flow just
 //! started), a guard file that does not read, or a status line that does
-//! not read as flows. Pure; [`read_guard`] reads the file.
+//! not read as flows. [`Reason::RxBehind`] (#167) is the box's own lateness:
+//! a flow whose network latency and the box's largest write delay of the
+//! last minute together pass its playout, so samples it received were too
+//! late to play. Pure; [`read_guard`] reads the file.
 
 use std::path::Path;
 
@@ -104,13 +107,21 @@ pub struct Engine {
 }
 
 /// An `rx[]` row: the RX channels it feeds (absent for a slot without a
-/// flow now) and its delay in samples.
+/// flow now), its delay and its playout in samples, and of the last minute
+/// the largest time from a packet's arrival to its write and its network
+/// latency, µs (dstack #234; absent without a packet).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct RxFlow {
     #[serde(default)]
     pub rx_channels: Option<Vec<u64>>,
     #[serde(default)]
     pub delay: Option<u64>,
+    #[serde(default)]
+    pub playout: Option<u64>,
+    #[serde(default)]
+    pub write_delay_max_us: Option<u64>,
+    #[serde(default)]
+    pub network_latency_p99_us: Option<u64>,
 }
 
 /// A `tx[]` row: its slot count, the TX channel of each slot (`null` for
@@ -191,6 +202,21 @@ fn flow_delay(flows: &Flows, rx: u64) -> Option<u64> {
         .max()
 }
 
+/// Whether the box wrote a packet of this flow after its playout point at
+/// `rate`; a flow without the numbers says nothing.
+fn behind(flow: &RxFlow, rate: u64) -> bool {
+    match (
+        flow.playout,
+        flow.write_delay_max_us,
+        flow.network_latency_p99_us,
+    ) {
+        (Some(playout), Some(write), Some(network)) => {
+            write.saturating_add(network) > playout.saturating_mul(1_000_000) / rate
+        }
+        _ => false,
+    }
+}
+
 /// The guard against one status read's flows (`None`: the line did not
 /// read as flows).
 pub fn judge(guard: &Guard, flows: Option<&Flows>) -> Judgment {
@@ -243,6 +269,9 @@ pub fn judge(guard: &Guard, flows: Option<&Flows>) -> Judgment {
     }
     if line.unread_tx > 0 {
         reasons.push(Reason::LatencyUnread);
+    }
+    if flows.rx.iter().any(|f| behind(f, guard.rate)) {
+        reasons.push(Reason::RxBehind);
     }
     Judgment { line, reasons }
 }

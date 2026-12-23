@@ -36,6 +36,7 @@ fn rx(channels: &[u64], delay: u64) -> RxFlow {
     RxFlow {
         rx_channels: Some(channels.to_vec()),
         delay: Some(delay),
+        ..RxFlow::default()
     }
 }
 
@@ -56,6 +57,7 @@ fn box_flows() -> Flows {
             RxFlow {
                 rx_channels: None,
                 delay: Some(900),
+                ..RxFlow::default()
             },
             rx(&[1, 3], 16),
             rx(&[2], 48),
@@ -238,6 +240,7 @@ fn two_flows_feeding_one_channel_take_the_worst() {
     flows.rx.push(RxFlow {
         rx_channels: Some(vec![3]),
         delay: None,
+        ..RxFlow::default()
     });
     let j = judge(&guard(&[(&[3], 200)]), Some(&flows));
     assert_eq!(j.line.worst_samples, Some(96));

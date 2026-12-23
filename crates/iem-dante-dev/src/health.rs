@@ -298,6 +298,9 @@ pub enum Reason {
     /// known, the guard's file does not read, or the status line does not
     /// read as flows (#122).
     LatencyUnread,
+    /// With the engine active, the box wrote a flow's packets later than it
+    /// plays them, within the last minute (#167, [`latency`]).
+    RxBehind,
 }
 
 impl From<DeviceReason> for Reason {
@@ -379,7 +382,8 @@ fn fails(reason: Reason, clock_grace: bool) -> bool {
         | Reason::PumpRebootstrap
         | Reason::BuildMismatch
         | Reason::LatencyOverBudget
-        | Reason::LatencyUnread => false,
+        | Reason::LatencyUnread
+        | Reason::RxBehind => false,
     }
 }
 

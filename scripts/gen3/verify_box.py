@@ -30,9 +30,9 @@ with a fixed reason
 - journal: journald persistent, 1 GiB, 30 days; /var/log/journal; no rsyslog.
 - realtime: linux-image-realtime installed (the apt check holds it);
   /etc/default/grub's GRUB_DEFAULT lines exactly `GRUB_DEFAULT=saved` and its
-  GRUB_CMDLINE_LINUX_DEFAULT lines exactly the box's `nproc --all` last two
+  GRUB_CMDLINE_LINUX_DEFAULT lines exactly the box's `nproc --all` last three
   CPUs isolated (`isolcpus=domain,managed_irq,a-b nohz_full=a-b rcu_nocbs=a-b
-  irqaffinity=0-h`); `grub-editenv list`'s saved_entry the newest
+  irqaffinity=0-h`, `0` alone on 4 CPUs); `grub-editenv list`'s saved_entry the newest
   /boot/vmlinuz-*-realtime's title; grub's menu (`sudo -n cat
   /boot/grub/grub.cfg`, root only) holding that command line and the entry
   `menuentry 'Ubuntu, with Linux <version>'` (update-grub made it from the
@@ -318,10 +318,12 @@ def cpus() -> int:
 
 
 def realtime_cmdline(n: int) -> str:
-    """The kernel command line of provision's realtime step: the last two of n
-    CPUs isolated for the engine, every interrupt on the others."""
-    isolated = f"{n - 2}-{n - 1}"
-    return f"isolcpus=domain,managed_irq,{isolated} nohz_full={isolated} rcu_nocbs={isolated} irqaffinity=0-{n - 3}"
+    """The kernel command line of provision's realtime step: the last three
+    of n CPUs isolated (the engine's pump, the Dante RX and TX threads, one
+    each: #167), every interrupt on the others."""
+    isolated = f"{n - 3}-{n - 1}"
+    others = "0" if n == 4 else f"0-{n - 4}"
+    return f"isolcpus=domain,managed_irq,{isolated} nohz_full={isolated} rcu_nocbs={isolated} irqaffinity={others}"
 
 
 def version_key(version: str) -> list[tuple[int, int, str]]:
@@ -377,7 +379,7 @@ def check_realtime(box: Box) -> None:
     except FileNotFoundError:
         lines = []
     if [line for line in lines if line and not line.startswith("#")] != [
-            f"w {WORKQUEUE_MASK} - - - - {(1 << (n - 2)) - 1:x}"]:
+            f"w {WORKQUEUE_MASK} - - - - {(1 << (n - 3)) - 1:x}"]:
         raise Failed(f"no {WORKQUEUE_CONF} keeping kernel work off the isolated CPUs")
 
 
