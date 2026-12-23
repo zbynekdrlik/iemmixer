@@ -2321,6 +2321,9 @@ class VerifyTests(World):
             ("units", lambda: (self.root / "etc/systemd/system/iem.slice").unlink(), "iem.slice is not installed"),
             ("units", lambda: write(self.root / "etc/systemd/system/iem.slice", "[Slice]\nCPUWeight=100\n"),
              "iem.slice does not weigh 1000"),
+            # The tunnel comes from its own installer: judged where it is installed.
+            ("units", lambda: write(self.root / "etc/systemd/system/iem-tunnel.service", "[Service]\nDynamicUser=yes\n"),
+             "iem-tunnel.service is not in iem.slice"),
             ("units", lambda: write(self.root / "etc/systemd/system/iem-server.service",
                                     "[Service]\nUser=iemmixer\n"), "iem-server.service is not in iem.slice"),
             ("units", unit("iem-dante.service", LoadState="not-found"), "iem-dante.service is not installed"),
