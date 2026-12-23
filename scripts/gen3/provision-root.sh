@@ -60,7 +60,7 @@ set -euo pipefail
 #             box's boot state (#72 phase F: measured on the box, it removed
 #             every engine overrun): linux-image-realtime installed;
 #             /etc/default/grub's GRUB_DEFAULT=saved and
-#             GRUB_CMDLINE_LINUX_DEFAULT with the last two CPUs isolated
+#             GRUB_CMDLINE_LINUX_DEFAULT with the last three CPUs isolated
 #             (isolcpus=domain,managed_irq, nohz_full, rcu_nocbs; every
 #             interrupt on the others), its other lines kept byte for byte,
 #             update-grub when it changed or grub's menu (grub.cfg) lacks
@@ -470,19 +470,24 @@ for unit in "${STACK_UNITS[@]}"; do
     die "$unit is $active_state: provision never touches a running stack; stop it first (sudo systemctl stop iem-server iem-engine iem-dante): nothing changed"
   fi
 done
-# The realtime step's CPUs: the last two isolated for the engine (its pump and
-# the Dante threads), the others (at least two) the kernel's; the workqueue
-# mask below is one hex word, so at most 32.
+# The realtime step's CPUs: the last three isolated, one each for the engine's
+# pump and the Dante RX and TX threads (#167: RX and TX on one CPU left it 13 %
+# idle and lost received samples; RX on a CPU that dantesync's threads, FIFO 50
+# above RX's 44, share waited up to 1.5 ms). The others (at least CPU 0, the
+# NIC's) are the kernel's and everything else's; the workqueue mask below is
+# one hex word, so at most 32.
 cpus="$(nproc --all)" || die "the box's CPUs could not be counted (nproc --all): nothing changed"
 [[ "$cpus" =~ ^[1-9][0-9]*$ ]] || die "the box's CPUs could not be counted (nproc --all): nothing changed"
 [ "$cpus" -ge 4 ] ||
-  die "the box has fewer than 4 CPUs: the realtime step isolates two for the engine and keeps two for the rest: nothing changed"
+  die "the box has fewer than 4 CPUs: the realtime step isolates three for the engine and keeps one for the rest: nothing changed"
 [ "$cpus" -le 32 ] ||
   die "the box has more than 32 CPUs: the realtime step's workqueue mask is written for at most 32: nothing changed"
-isolated="$((cpus - 2))-$((cpus - 1))"
-RT_CMDLINE="isolcpus=domain,managed_irq,$isolated nohz_full=$isolated rcu_nocbs=$isolated irqaffinity=0-$((cpus - 3))"
-# The CPUs unbound kernel work may run on: all but the isolated two.
-WORKQUEUE_MASK="$(printf '%x' $(((1 << (cpus - 2)) - 1)))"
+isolated="$((cpus - 3))-$((cpus - 1))"
+others="0-$((cpus - 4))"
+[ "$cpus" -gt 4 ] || others=0
+RT_CMDLINE="isolcpus=domain,managed_irq,$isolated nohz_full=$isolated rcu_nocbs=$isolated irqaffinity=$others"
+# The CPUs unbound kernel work may run on: all but the isolated three.
+WORKQUEUE_MASK="$(printf '%x' $(((1 << (cpus - 3)) - 1)))"
 
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
@@ -752,7 +757,7 @@ step_realtime() {
 
   put_file 0644 root root "$WORKQUEUE_CONF" "$work/iemmixer-workqueue.conf"
   running="$(uname -r)"
-  if [ "$running" != "$version" ]; then
+  if [ "$running" != "$version" ] || ! grep -qF -- "$RT_CMDLINE" "$R/proc/cmdline"; then
     echo "realtime: the box runs it after its next reboot"
   fi
 }

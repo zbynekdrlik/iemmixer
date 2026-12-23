@@ -267,3 +267,59 @@ fn the_status_line_is_read_whole_from_the_control_socket() {
     assert_eq!(served.join().unwrap(), "status\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// `STATUS` with the stage rack's flow of 4-sample packets played at
+/// `playout` samples, whose packets the box wrote up to `write` µs after
+/// they came in the last minute, the network at least `network` µs.
+fn written(playout: u64, write: u64, network: u64) -> String {
+    STATUS.replace(
+        r#""rx_channels":[1],"delay":16"#,
+        &format!(
+            r#""rx_channels":[1],"delay":16,"fpp":4,"playout":{playout},"write_delay_max_us":{write},"network_latency_min_us":{network},"network_latency_p99_us":2000"#
+        ),
+    )
+}
+
+fn judge_line(line: &str) -> Verdict {
+    judge(&engine_up(), &engine_reads(), &same())
+        .with_latency(&GuardRead::Read(box_guard(128)), shown(line))
+}
+
+/// #167: for six days the box wrote the stage rack's packets later than it
+/// played them, and health read healthy while samples were lost.
+#[test]
+fn a_box_that_writes_a_flow_later_than_it_plays_is_degraded() {
+    let v = judge_line(&written(40, 502, 60));
+    assert_eq!(v.state, State::Degraded);
+    assert!(
+        v.line().contains(r#""reasons":["rx_behind"]"#),
+        "{}",
+        v.line()
+    );
+    assert_eq!(v.state.exit_code(), 1);
+    // The last µs in time (44 samples: 458 µs) and the first late.
+    let healthy = (State::Healthy, vec![]);
+    assert_eq!(judged(&judge_line(&written(40, 398, 60))), healthy);
+    assert_eq!(judge_line(&written(40, 399, 60)).state, State::Degraded);
+    // A flow without the numbers (just granted, another dstack) says nothing.
+    assert_eq!(judged(&judge_line(STATUS)), healthy);
+}
+
+/// A network or sender later than the playout by itself is not the box: in
+/// `written` 1 % of the packets come 2 ms late throughout.
+#[test]
+fn a_late_network_alone_is_not_the_box_behind() {
+    let healthy = (State::Healthy, vec![]);
+    assert_eq!(judged(&judge_line(&written(40, 80, 60))), healthy);
+    assert_eq!(judged(&judge_line(&written(40, 1, 459))), healthy);
+}
+
+/// A slot whose flow ended keeps its last numbers, with a playout of 0 and
+/// no channels.
+#[test]
+fn an_ended_flow_is_not_behind() {
+    let healthy = (State::Healthy, vec![]);
+    assert_eq!(judged(&judge_line(&written(0, 502, 10))), healthy);
+    let unnamed = written(40, 502, 60).replace(r#""rx_channels":[1],"#, "");
+    assert_eq!(judged(&judge_line(&unnamed)), healthy);
+}

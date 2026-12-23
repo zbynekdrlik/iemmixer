@@ -27,7 +27,7 @@ Everything below was worked out on the first box (Intel N100, 4 cores, Realtek r
 
 ## 0. Hardware
 
-- x86-64 with **at least 4 and at most 32 CPUs** (`nproc --all`): provisioning isolates the last two for the engine and refuses anything else.
+- x86-64 with **at least 4 and at most 32 CPUs** (`nproc --all`): provisioning isolates the last three for the engine and refuses anything else.
 - A wired NIC on the band's Dante network, its link up at 1 Gbit/s. The r8169 holds phase F's timing on the realtime kernel; an Intel i210/i225/i226 is the upgrade path only if a measurement shows the NIC is the limit (owner: buy nothing unless a measurement says so).
 - No screen needed. The display GPU stays out of runtime suspend (provision's `display` step): the i915 driver polls a screenless box's outputs while its GPU is suspended, each poll wakes it, and that wake held the NIC's core for 0.4–2 ms (245–637 RX packets a flow late in 30 minutes, 2026-10-28). Kept awake, no poll runs (2026-11-10).
 
@@ -49,7 +49,7 @@ The program is dsync since v1.25.0 (releases `zbynekdrlik/dsync`, asset `dsync-l
 - service user `iemmixer`, folders, state ownership, the PIN pepper credential (`systemd-creds`, never in clear);
 - journald on disk; apt: kernel meta packages held, unattended upgrades masked; sleep masked; swap;
 - dantesync as the only clock;
-- **`realtime`:** `linux-image-realtime` (Ubuntu's PREEMPT_RT, in the normal archive) as grub's saved default, the generic kernel kept as a menu entry; the kernel command line isolates the last two CPUs (`isolcpus=domain,managed_irq`, `nohz_full`, `rcu_nocbs`, `irqaffinity` on the rest); unbound kernel work off them (tmpfiles); `update-grub` again whenever `grub.cfg` lacks the line or the entry. Check `/etc/default/grub.d/*.cfg` sets neither key (it would win);
+- **`realtime`:** `linux-image-realtime` (Ubuntu's PREEMPT_RT, in the normal archive) as grub's saved default, the generic kernel kept as a menu entry; the kernel command line isolates the last three CPUs, one each for the pump, RX and TX (`isolcpus=domain,managed_irq`, `nohz_full`, `rcu_nocbs`, `irqaffinity` on the rest); unbound kernel work off them (tmpfiles); `update-grub` again whenever `grub.cfg` lacks the line or the entry. Check `/etc/default/grub.d/*.cfg` sets neither key (it would win);
 - **`nic-standard`:** dstack's NIC standard (pinned by tag in `scripts/gen3/nic-standard.ref`, #148) on every wired NIC, up or down: **EEE off**, pause off, TSO/GSO off (the `low_latency` profile) and the chip's other values, each set only when it differs, at provision and at every boot (`iem-napi.service`); a new chip without an entry in the standard fails verify until dstack measures and adds it;
 - **`napi`:** the Dante NIC's packet priority at every boot (`iem-napi.service`): threaded NAPI at SCHED_FIFO 60 on core 0, its interrupt on core 0 (it waits up to 20 s for the interface to be opened);
 - **`napi` also shapes the Dante interface** (`iem-napi.service`): root `prio` with `tbf` 100 Mbit on the non-audio bands, PTP (UDP 319/320) in the unlimited band; audio goes past the qdisc through AF_PACKET (`CAP_NET_RAW` on the engine). Without it 300 kB of TCP from the box read 650 µs at a receiver and no counter of ours saw it. Read a receiver's Latency tab, not the box's counters;
@@ -57,7 +57,7 @@ The program is dsync since v1.25.0 (releases `zbynekdrlik/dsync`, asset `dsync-l
 - **`display`:** a udev rule keeping every PCI display device out of runtime suspend (`power/control` on), applied now and at every boot; the old poll-off tmpfiles file removed;
 - `iem-dante.service` disabled at boot (the engine and the server are the deploy's to enable); the sudoers rule.
 
-Then reboot once (`# airuleset:destructive-ok <reason>` on the command) and run verify again: every check 1, `realtime_running` 1 (`uname -r` ends `-realtime`, `/sys/devices/system/cpu/isolated` the last two CPUs).
+Then reboot once (`# airuleset:destructive-ok <reason>` on the command) and run verify again: every check 1, `realtime_running` 1 (`uname -r` ends `-realtime`, `/sys/devices/system/cpu/isolated` the last three CPUs).
 
 ## 3b. Hard power cuts (#155): read-only root, data partition
 
@@ -82,14 +82,15 @@ tx_latency_ns = 250000   # what our TX advertises: receivers play us at it (the 
 tx_margin_ns = 30000     # a packet leaves 30 us after its last sample
 tx_fpp_max = 8           # the most frames a receiver may ask per packet
 arc_rx_fpp = 4           # frames per packet asked of the stage devices (ARC-resolved): 16 left P at 36
-pump_cpu = <N-1>         # N = nproc --all: the two CPUs provisioning isolated
-io_cpu = <N-2>
+pump_cpu = <N-1>         # N = nproc --all: the three CPUs provisioning isolated
+io_cpu = <N-2>           # TX
+rx_cpu = <N-3>           # RX, never with TX or on a housekeeping CPU (#167)
 ```
 
 D = B + P + W = 16 + 24 + 16 = 56 samples; mic to ear with the rack's 24 is 80 samples, 0.83 ms at 96 kHz (phase F's 32 + 36 + 48 was 140, 1.46 ms).
 
 - `sample_rate` must be there (96000): the latency guard's budget is 1 ms at it, and deploy.sh refuses a config without it (#122).
-- `pump_cpu`/`io_cpu` must be exactly the isolated pair, or the engine runs on housekeeping cores and the timing breaks.
+- `pump_cpu`, `io_cpu` and `rx_cpu` must be exactly the three isolated CPUs, one each, or the engine runs on housekeeping cores and the timing breaks.
 - The config refuses `tx_latency_ns` shorter than `tx_fpp_max` frames + `tx_margin_ns` + 50 µs.
 - `block` is 16 or 32 (left out: 32); 16 halves B (167 µs a block) and lets `work_margin` go down to 16, a W below the block is refused. Back to 32 is a config change and a restart, no build; a build before `block` refuses a config that has it.
 - On different hardware, prove the timing again before the band hears it (section 7): the values are measured, not universal.

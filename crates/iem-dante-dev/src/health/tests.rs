@@ -530,6 +530,7 @@ const WORDS: &[&str] = &[
     "build_mismatch",
     "latency_over_budget",
     "latency_unread",
+    "rx_behind",
     "latency",
     "inputs",
     "known",

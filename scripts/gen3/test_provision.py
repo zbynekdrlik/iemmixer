@@ -105,11 +105,11 @@ CHECKS = ("user", "units", "boot", "sudoers", "pepper", "no_test_pepper", "state
 # verify's information beside the checks, never part of pass.
 INFO = ("tpm2", "realtime_running", "root_protected")
 # The realtime step on a 4-CPU box (#72 phase F): the kernel the stand-in
-# apt-get installs, grub's entry for it, the command line isolating CPUs 2-3,
-# the workqueue mask of CPUs 0-1.
+# apt-get installs, grub's entry for it, the command line isolating CPUs 1-3
+# (#167), the workqueue mask of CPU 0.
 REALTIME = "7.0.0-38-realtime"
 RT_ENTRY = f"Advanced options for Ubuntu>Ubuntu, with Linux {REALTIME}"
-RT_CMDLINE = "isolcpus=domain,managed_irq,2-3 nohz_full=2-3 rcu_nocbs=2-3 irqaffinity=0-1"
+RT_CMDLINE = "isolcpus=domain,managed_irq,1-3 nohz_full=1-3 rcu_nocbs=1-3 irqaffinity=0"
 GRUB = "/etc/default/grub"
 GRUB_BEFORE = """# If you change this file, run 'update-grub' afterwards to update
 # /boot/grub/grub.cfg.
@@ -126,7 +126,7 @@ GRUB_CMDLINE_LINUX=""
 GRUB_AFTER = GRUB_BEFORE.replace("GRUB_DEFAULT=0\n", "GRUB_DEFAULT=saved\n").replace(
     'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"', f'GRUB_CMDLINE_LINUX_DEFAULT="{RT_CMDLINE}"')
 WORKQUEUE_CONF = "/etc/tmpfiles.d/iemmixer-workqueue.conf"
-WORKQUEUE_LINE = "w /sys/devices/virtual/workqueue/cpumask - - - - 3\n"
+WORKQUEUE_LINE = "w /sys/devices/virtual/workqueue/cpumask - - - - 1\n"
 # grub's menu, which update-grub makes from grub's settings (root only), and
 # the title of the realtime kernel's entry in it.
 MENU = "/boot/grub/grub.cfg"
@@ -1716,8 +1716,9 @@ class MdnsCapTests(World):
 
 class RealtimeTests(World):
     """The realtime step (#72 phase F): measured on the box, the PREEMPT_RT
-    kernel with CPUs 2-3 isolated removed every engine overrun; provision
-    makes it the boot state a reboot keeps."""
+    kernel with isolated CPUs removed every engine overrun; provision makes
+    it the boot state a reboot keeps. Three CPUs (#167): RX, TX and the pump
+    each have their own."""
 
     def grub(self) -> str:
         return (self.root / GRUB.lstrip("/")).read_text(encoding="utf-8")
@@ -1760,16 +1761,22 @@ class RealtimeTests(World):
         self.assertEqual(r.stdout.splitlines().count(AFTER_REBOOT), 1)
         # Once the box booted it, the line is gone.
         self.save_db({**self.db(), "uname": REALTIME})
+        # The same kernel, still booted with the two cores of before #167.
+        cmdline = self.root / "proc/cmdline"
+        write(cmdline, f"BOOT_IMAGE=/boot/vmlinuz-{REALTIME} ro {RT_CMDLINE}\n".replace("1-3", "2-3").replace(
+            "irqaffinity=0", "irqaffinity=0-1"))
+        self.assertEqual(self.provisioned().stdout.splitlines().count(AFTER_REBOOT), 1)
+        write(cmdline, f"BOOT_IMAGE=/boot/vmlinuz-{REALTIME} ro {RT_CMDLINE}\n")
         r = self.provisioned()
         self.assertEqual(self.steps(r)["realtime"], "unchanged")
         self.assertNotIn(AFTER_REBOOT, r.stdout)
 
-    def test_the_isolated_cores_are_the_box_s_last_two(self) -> None:
+    def test_the_isolated_cores_are_the_box_s_last_three(self) -> None:
         self.save_db({**self.db(), "nproc": 8})
         self.provisioned()
-        self.assertIn('\nGRUB_CMDLINE_LINUX_DEFAULT="isolcpus=domain,managed_irq,6-7 nohz_full=6-7 rcu_nocbs=6-7 '
-                      'irqaffinity=0-5"\n', self.grub())
-        self.assertTrue(self.workqueue().endswith("\nw /sys/devices/virtual/workqueue/cpumask - - - - 3f\n"))
+        self.assertIn('\nGRUB_CMDLINE_LINUX_DEFAULT="isolcpus=domain,managed_irq,5-7 nohz_full=5-7 rcu_nocbs=5-7 '
+                      'irqaffinity=0-4"\n', self.grub())
+        self.assertTrue(self.workqueue().endswith("\nw /sys/devices/virtual/workqueue/cpumask - - - - 1f\n"))
         # verify reads the same count and agrees.
         self.deploy_units()
         r = self.verify()
@@ -2303,7 +2310,7 @@ class VerifyTests(World):
             ("realtime", lambda: write(self.root / "boot/vmlinuz-7.0.0-40-realtime", "synthetic\n", 0o600),
              saved_reason),
             ("realtime", lambda: workqueue.unlink(), workqueue_reason),
-            ("realtime", lambda: write(workqueue, WORKQUEUE_LINE.replace(" 3\n", " f\n")), workqueue_reason),
+            ("realtime", lambda: write(workqueue, WORKQUEUE_LINE.replace(" 1\n", " f\n")), workqueue_reason),
             ("units", lambda: (self.root / "etc/systemd/system/iem-alarm@.service").unlink(),
              "iem-alarm@.service is not installed"),
             ("units", lambda: (self.root / "etc/systemd/system/iem-restart-alarm@.service").unlink(),
@@ -2409,8 +2416,8 @@ class VerifyTests(World):
             ("1\n", booted, 1),
             ("0\n", booted, 0),
             ("1\n", "BOOT_IMAGE=/boot/vmlinuz-7.0.0-1-generic root=UUID=0000 ro quiet splash\n", 0),
-            ("1\n", booted.replace("nohz_full=2-3", "nohz_full=3"), 0),
-            ("1\n", booted.replace("irqaffinity=0-1", "irqaffinity=0-11"), 0),
+            ("1\n", booted.replace("nohz_full=1-3", "nohz_full=2-3"), 0),
+            ("1\n", booted.replace("irqaffinity=0\n", "irqaffinity=0-1\n"), 0),
         ]
         for realtime, text, want in cases:
             with self.subTest(realtime=realtime, cmdline=text):

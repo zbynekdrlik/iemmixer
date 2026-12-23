@@ -509,10 +509,10 @@ class CriteriaTests(SoakBase):
 
     def test_a_health_degraded_by_the_latency_guard_names_its_reasons(self) -> None:
         # iem-dante-dev health's own latency guard (#122): its two words are known reasons.
-        code, docs, err = self.gate_run(FAKE_SOAK_DEGRADED="latency_unread,latency_over_budget")
+        code, docs, err = self.gate_run(FAKE_SOAK_DEGRADED="latency_unread,rx_behind,latency_over_budget")
         self.assertEqual(code, 1, err)
         doc = self.line(docs)
-        self.assertEqual(doc["health_reasons"], ["latency_over_budget", "latency_unread"])
+        self.assertEqual(doc["health_reasons"], ["latency_over_budget", "latency_unread", "rx_behind"])
         self.assertIn("health", doc["failed"])
 
     def test_an_engine_restart_by_itself_counts_in_the_hil_gate_s_budget(self) -> None:
