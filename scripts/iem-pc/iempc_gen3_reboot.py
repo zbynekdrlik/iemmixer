@@ -42,8 +42,10 @@ engine's rev; the sums of the files the band depends on (FILES).
   second, a u64 saturated at 0 (dstack media/rx.rs; a negative counts as 0);
   the senders follow the grandmaster, so our clock behind the band's by d
   lowers every flow by d, clamped at 0: our TX stamped early, late at every
-  receiver. A row carries no sender identity and flow numbers change across
-  a boot, so the judge compares the flows' values sorted high to low, k-th
+  receiver. The same channels can come back in another number of flows
+  (#177), so each sender (the address in `source`) counts once, by its least
+  flow; "flow" below is a sender's value. The judge compares the values
+  sorted high to low, k-th
   against the baseline's k-th, wherever the baseline's is above 0: a clock
   behind by d moves the highest by -min(d, highest), and a k-th value drops
   at most as far as one flow drops (a low flow reaching 0 drops its own
@@ -140,16 +142,25 @@ def first_lock(log: str) -> tuple[float | None, int]:
 
 
 def lateness(status) -> list[int] | None:
-    """Every RX flow's `lateness_min_ns` of a status whose clock is ready
-    (pure), a negative as 0 (the device's own clamp: it never sends one);
-    None when the clock is not ready or no flow has one."""
+    """One value for each sender of a status whose clock is ready (pure):
+    the least `lateness_min_ns` over its RX flows, a negative as 0 (the
+    device's own clamp: it never sends one). The sender is the address of
+    the row's `source`; a row without one stands for itself. None when the
+    clock is not ready or no flow has a value."""
     if not clock_ready(status if isinstance(status, dict) else None):
         return None
     rx = status.get("rx")
     if not isinstance(rx, list):
         return None
-    values = [f.get("lateness_min_ns") for f in rx if isinstance(f, dict)]
-    return [max(0, v) for v in values if type(v) is int] or None
+    least: dict[object, int] = {}
+    for i, f in enumerate(rx):
+        ns = f.get("lateness_min_ns") if isinstance(f, dict) else None
+        if type(ns) is not int:
+            continue
+        source = f.get("source")
+        sender = source.rsplit(":", 1)[0] if isinstance(source, str) else i
+        least[sender] = min(least.get(sender, max(0, ns)), max(0, ns))
+    return list(least.values()) or None
 
 
 class Baseline(NamedTuple):

@@ -132,6 +132,7 @@ fn device(dir: &Path) -> Device {
         tx_fpp_max: FPP_MAX,
         playout_override: Default::default(),
         rx_fpp_override: Default::default(),
+        tx_priority: Default::default(),
         subscribe: Default::default(),
         timing: Default::default(),
         arc_port: iem_dante::arc::PORT,

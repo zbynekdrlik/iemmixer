@@ -352,6 +352,26 @@ class PureTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertIsNone(rb.lateness(bad))
 
+    def test_the_same_senders_in_fewer_flows_are_judged(self):
+        # #177: after a restart one sender's channels came back in one flow
+        # instead of two, and no read was judged. The judge compares senders
+        # (the address in `source`), each by its least flow.
+        def row(flow, source, ns):
+            return {"flow": flow, "source": source, "lateness_min_ns": ns}
+        before = [row(1, "192.0.2.1:5001", 210_000), row(2, "192.0.2.2:5001", 160_000),
+                  row(3, "192.0.2.2:5002", 150_000), row(4, "192.0.2.3:5001", 40_000)]
+        base = base_of(before)
+        self.assertEqual(base, rb.Baseline((210_000, 150_000, 40_000)))
+        after = [row(1, "192.0.2.2:5009", 151_000), row(2, "192.0.2.1:5009", 210_000),
+                 row(5, "192.0.2.3:5009", 40_000)]
+        s = proved_seen(rx=after, base=base)
+        self.assertEqual((s.tx_late_us, s.tx_partial), (0.0, 0))
+        self.assertNotIn("tx_late", rb.failed(s, 9))
+        # The clock 200 us behind still fails, and a sender missing is not judged.
+        late = [{**f, "lateness_min_ns": max(0, f["lateness_min_ns"] - 200_000)} for f in after]
+        self.assertIn("tx_late", proved(rx=late, base=base))
+        self.assertGreater(proved_seen(rx=after[:2], base=base).tx_partial, 0)
+
     def test_the_baseline_needs_a_flow_above_phase_us_and_takes_flows_at_0(self):
         # #72, 2.0.0-dev.68: the gate refused the healthy box because two
         # low-latency flows read 0. With no flow above PHASE_US the judge
