@@ -85,6 +85,7 @@ tx_fpp_max = 8           # the most frames a receiver may ask per packet
 arc_rx_fpp = 4           # frames per packet asked of the stage devices (ARC-resolved): 16 left P at 36
 pump_cpu = <N-1>         # N = nproc --all: the three CPUs provisioning isolated
 io_cpu = <N-2>           # TX
+tx_priority = 61         # above the NAPI thread's 60 (#177)
 rx_cpu = <N-3>           # RX, never with TX or on a housekeeping CPU (#167)
 ```
 
@@ -95,6 +96,7 @@ D = B + P + W = 16 + 24 + 16 = 56 samples; mic to ear with the rack's 24 is 80 s
 - The config refuses `tx_latency_ns` shorter than `tx_fpp_max` frames + `tx_margin_ns` + 50 µs.
 - `block` is 16 or 32 (left out: 32); 16 halves B (167 µs a block) and lets `work_margin` go down to 16, a W below the block is refused. Back to 32 is a config change and a restart, no build; a build before `block` refuses a config that has it.
 - `rx_fpp_override = { "<tx device>" = 8 }` (dstack 0.6.331, #175) asks one transmitter for its own frames per packet, 2 to 32, in place of `arc_rx_fpp`: for a card that drops single packets at 4 while its `playout_override` leaves room. A value above that playout is refused at the config check; a transmitter that refuses it gets its record's size (read `fpp` of its flow in `ctl status`). The key goes by the device name, so a rename needs the new one here too. A build before 3.3.11 refuses a config that has it: `--back` to such a build needs the key out first.
+- `tx_priority = 61` (dstack 0.6.333, #177): the TX thread takes the NIC's transmit lock itself, and a holder on CPU 0 is lifted only to the TX thread's priority; below the NAPI thread's 60 (`napi-priority`) a send waited up to 4.3 ms whenever ssh or the page sent, above it 26 µs. Keep it above that 60 when either changes, and at most the units' `LimitRTPRIO`. Read the engine's start line `runs SCHED_FIFO thread="TX thread" priority=61`. A build before 3.3.12 refuses a config that has the key: `--back` to such a build needs it out first.
 - On different hardware, prove the timing again before the band hears it (section 7): the values are measured, not universal.
 
 ## 5. Deploy

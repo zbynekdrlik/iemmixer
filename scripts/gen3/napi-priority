@@ -13,7 +13,8 @@ set -euo pipefail
 # - /sys/class/net/<interface>/threaded 1: the interface's NAPI processing in
 #   kernel threads of their own (napi/<interface>-<id>, one a queue);
 # - each such thread SCHED_FIFO 60 (above dantesync's 50 and every audio
-#   thread) and pinned to core 0 (chrt, taskset);
+#   thread but the TX thread, which must stay above it: `tx_priority` 61 in
+#   the device config, #177) and pinned to core 0 (chrt, taskset);
 # - each interrupt a line of /proc/interrupts names the interface (<interface>
 #   or <interface>-<queue>) on core 0 (/proc/irq/<n>/smp_affinity_list).
 #
