@@ -338,17 +338,18 @@ class NewBoxTests(Base):
 
     def test_a_fresh_provision_s_expected_verify_failures_pass(self) -> None:
         self.ip.fail["provision.sh"] = "provision.sh failed (exit 1): provision.sh: verify_box.py found the box not"
-        self.box.verify.update({"pass": 0, "units": 0, "napi": 0, "mdns_hub": 0})
+        self.box.verify.update({"pass": 0, "units": 0, "napi": 0})
         with mock.patch.object(nb, "reboot_once", lambda *_: False), \
                 mock.patch.object(nb, "deploy_new", lambda *_: self.box.verify.update(GOOD)):
             self.assertEqual(self.new_box(), 0)
 
     def test_any_other_provision_failure_stops(self) -> None:
         self.ip.fail["provision.sh"] = "provision.sh failed (exit 1): verify_box.py found the box not"
-        self.box.verify.update({"pass": 0, "state": 0})
-        with self.assertRaises(Ip.StepError) as e:
-            self.new_box()
-        self.assertIn("state", str(e.exception))
+        for check in ("state", "mdns_hub"):
+            self.box.verify.update({**GOOD, "pass": 0, check: 0})
+            with self.assertRaises(Ip.StepError) as e:
+                self.new_box()
+            self.assertIn(check, str(e.exception))
         self.ip.fail["provision.sh"] = "provision.sh failed (exit 1): provision-root.sh failed"
         with self.assertRaises(Ip.StepError):
             self.new_box()

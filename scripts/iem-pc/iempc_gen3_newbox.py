@@ -25,8 +25,8 @@ the serving box, the same name would be a second device the band's receivers
 can resolve. Taking the band over is a separate step
 (the cookbook, section 6).
 
-A fresh box's provision exits 1 by design: verify_box.py names `units`,
-`napi` and `mdns_hub` until the first deploy. Only those are let through.
+A fresh box's provision exits 1 by design: verify_box.py names `units` and
+`napi` until the first deploy. Only those two are let through.
 
 **`iempc gen3-drift`** (dev time, locked; reads only): the box against this
 checkout. Files by sha256, the build (a commit after it that changes no crate
@@ -101,7 +101,7 @@ HEALTHY_S = 60
 PROBE_S = 3
 SSH_LOST = 255
 # verify_box.py's checks a box no deploy has reached fails, by design.
-BEFORE_DEPLOY = {"units", "napi", "mdns_hub"}
+BEFORE_DEPLOY = {"units", "napi"}
 STAMP = re.compile(r"[0-9]{8}T[0-9]{6}")
 # The nightly backups kept (#72): about 0.8 MB of the band's secrets each; older stamps are deleted.
 KEEP_BACKUPS = 30

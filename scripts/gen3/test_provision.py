@@ -888,6 +888,8 @@ class World(unittest.TestCase):
         write(r / "usr/local/bin/dantesync", "#!/bin/sh\n", 0o755)
         write(r / "etc/systemd/system/dantesync.service", "[Service]\nUser=root\nExecStart=/usr/local/bin/dantesync\n")
         write(r / "etc/dantesync/config.json", json.dumps({"ntp_server": NTP, "ntp_server_mode": {"enabled": False}}))
+        # What install-dmdns.sh leaves; the stack is stopped, so nothing is linked (#179).
+        write(r / "fake-hub.json", json.dumps({"health": "ok", "apps": []}))
         write(r / "etc/iemmixer/iem-dante.env", f"IEM_DANTE_IFACE={IFACE}\n")
         (r / "etc/iemmixer").chmod(0o755)
         for unit in STACK:
@@ -935,6 +937,7 @@ class World(unittest.TestCase):
                    "DropInPaths": f"/etc/systemd/system/{u}.d/10-user.conf"} for u in STACK},
             "dantesync.service": {"LoadState": "loaded", "UnitFileState": "disabled", "ActiveState": "inactive",
                                   "User": "root"},
+            "dmdns.service": {"LoadState": "loaded", "UnitFileState": "enabled", "ActiveState": "active"},
             "systemd-journald.service": {"LoadState": "loaded", "UnitFileState": "static", "ActiveState": "active"},
             "systemd-timesyncd.service": {"LoadState": "loaded", "UnitFileState": "enabled", "ActiveState": "active"},
             "irqbalance.service": {"LoadState": "loaded", "UnitFileState": "enabled", "ActiveState": "active"},
@@ -1061,9 +1064,6 @@ class World(unittest.TestCase):
         for name in (*STACK, "iem-alarm@.service", "iem-restart-alarm@.service", "iem.slice"):
             shutil.copyfile(HERE / name, self.root / "etc/systemd/system" / name)
         self.run_fake("systemctl", "daemon-reload")
-        # What install-dmdns.sh leaves, the engine linked (#179).
-        self.set_unit("dmdns.service", LoadState="loaded", UnitFileState="enabled", ActiveState="active")
-        write(self.root / "fake-hub.json", json.dumps({"health": "ok", "apps": ["iem-engine"]}))
 
     def run_fake(self, name: str, *args: str) -> None:
         subprocess.run([str(self.bin / name), *args], env=self.env, check=True, capture_output=True)
@@ -2239,7 +2239,7 @@ class VerifyTests(World):
                      "a CPU may enter deep idle"),
             "mdns_cap": (db_change(lambda db: db["nft"].pop(MDNS_TABLE)),
                          "the mDNS cap's table is not loaded (sudo -n /usr/sbin/nft list table)"),
-            "mdns_hub": (lambda: write(self.root / "fake-hub.json", json.dumps({"health": "ok", "apps": ["dtray"]})),
+            "mdns_hub": (unit("iem-engine.service", ActiveState="active"),
                          "the engine's device does not use dmdns (it looks only at its start: restart iem-engine)"),
             "nic_standard": (lambda: write(self.root / "fake-nic-check.json", json.dumps({"rc": 1, "out": (
                 "PASS  ethz9  ring:rx  expected=256  actual=256\n"
@@ -2399,8 +2399,6 @@ class VerifyTests(World):
             ("mdns_hub", lambda: write(self.root / "fake-hub.json", "[]"), "dmdns's health is not ok"),
             ("mdns_hub", lambda: write(self.root / "fake-hub.json", '{"health":"warn","apps":["iem-engine"]}'),
              "dmdns's health is not ok"),
-            ("mdns_hub", lambda: write(self.root / "fake-hub.json", '{"health":"ok"}'),
-             "the engine's device does not use dmdns (it looks only at its start: restart iem-engine)"),
             ("mdns_cap", drop_rule("10/second"),
              "the mDNS cap's table has no 'limit rate over 10/second' rule"),
             ("mdns_cap", drop_rule("50/second"),
@@ -2513,15 +2511,22 @@ class VerifyTests(World):
         self.assertEqual({k for k, v in line.items() if v == 0 and k not in INFO}, {"pass", "realtime"})
         self.assertEqual(r.stderr.splitlines(), [f"verify_box: realtime: {MENU_CORES_REASON}"])
 
+    def test_a_running_engine_linked_to_the_mdns_hub_passes(self) -> None:
+        self.good_box()
+        self.set_unit("iem-engine.service", ActiveState="active")
+        for apps, passes in ((["iem-engine", "dtray"], 1), (["dtray"], 0), ("iem-engine", 0), (None, 0)):
+            with self.subTest(apps=apps):
+                write(self.root / "fake-hub.json", json.dumps({"health": "ok", "apps": apps}))
+                self.assertEqual(self.verify_line(self.verify())["mdns_hub"], passes)
+
     def test_before_the_first_phase_d_deploy_units_fails(self) -> None:
         # Phase C's units without their drop-ins name no user: verify says so
-        # until deploy.sh installs the service user's units. The mDNS hub has
-        # no engine linked before that deploy either (#179).
+        # until deploy.sh installs the service user's units.
         self.provisioned()
         r = self.verify()
         self.assertEqual(r.returncode, 1)
         line = self.verify_line(r)
-        self.assertEqual({k for k, v in line.items() if v == 0 and k not in INFO}, {"pass", "units", "mdns_hub"})
+        self.assertEqual({k for k, v in line.items() if v == 0 and k not in INFO}, {"pass", "units"})
         self.assertIn("verify_box: units: iem-engine.service does not run as iemmixer", r.stderr)
 
     def test_every_sudo_line_verify_sends_is_in_the_template(self) -> None:

@@ -27,8 +27,9 @@ Slice=iem.slice
 EnvironmentFile=/etc/iemmixer/dmdns.env
 Environment=RUST_LOG=info
 ExecStart=/usr/local/bin/dmdns --api 0.0.0.0:8712 --machine ${IEM_MACHINE}
-# A look at the socket table, never a connect: the hub counts one as a refused link.
-ExecStartPost=-/bin/sh -c 'for n in $$(seq 50); do ss -Hltn "sport = :18699" | grep -q . && exit 0; sleep 0.1; done; exit 1'
+# A look at the socket table, never a connect: the hub counts one as a refused link. A hub that
+# ended is not waited for: the engine's own restart would wait with it.
+ExecStartPost=-/bin/sh -c 'for n in $$(seq 50); do kill -0 $$MAINPID || exit 1; ss -Hltn "sport = :18699" | grep -q . && exit 0; sleep 0.1; done; exit 1'
 Restart=always
 RestartSec=1
 DynamicUser=yes

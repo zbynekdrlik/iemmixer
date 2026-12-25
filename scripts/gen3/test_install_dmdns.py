@@ -224,7 +224,10 @@ class InstallTests(unittest.TestCase):
                 r = self.install(FAKE_ROOT="protected", FAKE_STATUS=json.dumps({**GOOD, **change}))
                 self.assertEqual(r.returncode, 1)
                 self.assertIn(reason, r.stderr)
+                self.assertIn(f"copy it into the read-only root, or the next boot runs what was there before: "
+                              f"{PERSIST.replace('sudo -n', 'sudo')}", r.stderr)
                 self.assertNotIn(PERSIST, self.remote())
+        self.assertNotIn("read-only root", self.install(FAKE_STATUS="[]").stderr)
         for text, reason in (("[]", "its answer is no status"), ("<html>", "its answer is no status")):
             self.assertIn(reason, self.install(FAKE_STATUS=text).stderr)
         self.assertIn("no answer", self.install(FAKE_DEAF="99").stderr)
@@ -274,13 +277,21 @@ class UnitTests(unittest.TestCase):
         (tmp / "sleep").write_text("#!/bin/sh\n")
         for name in ("ss", "sleep"):
             (tmp / name).chmod(0o755)
-        env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"}
+        env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "MAINPID": str(os.getpid())}
         self.assertEqual(subprocess.run(["/bin/sh", "-c", script], env=env, timeout=30).returncode, 0)
         self.assertEqual(asked.read_text().splitlines(), ["-Hltn sport = :18699"] * 3)
         (tmp / "ss").write_text(f'#!/bin/sh\necho x >> {asked}\n')
         asked.unlink()
         self.assertEqual(subprocess.run(["/bin/sh", "-c", script], env=env, timeout=30).returncode, 1)
         self.assertEqual(len(asked.read_text().splitlines()), 50)
+        # A hub that already ended is not waited for: its engine would wait too.
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        asked.unlink()
+        env["MAINPID"] = str(ended.pid)
+        r = subprocess.run(["/bin/sh", "-c", script], env=env, timeout=30, capture_output=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertFalse(asked.exists())
 
     def test_it_always_comes_back_without_privilege_or_realtime(self) -> None:
         for key, value in (("Restart", "always"), ("RestartSec", "1"), ("Slice", "iem.slice"), ("DynamicUser", "yes"),

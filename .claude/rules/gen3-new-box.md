@@ -19,7 +19,7 @@ paths:
 
 **Off-box copy:** `iempc gen3-backup` (the stack keeps running) writes `~/.config/iemmixer/box-backup/<stamp>/` (0700; band.zip, manifest.json, pepper, 0600). It keeps the newest 30 stamps (`KEEP_BACKUPS`) and deletes older ones; anything else in that folder stays. It holds the band's secrets and stays there: never in this repo, never in the ops repo. The box needs a deploy that carries `band_send.py`, and a provision for the rule of `systemd-creds decrypt`.
 
-**Drift:** `iempc gen3-drift` compares the box with this checkout: the units, the helpers, the sudo template provision left in its stage, the device config, the build (a commit after it that changes no crate is no drift), `verify_box.py`, the units that start at boot, the pinned dantesync and cloudflared. Exit 1 names each difference.
+**Drift:** `iempc gen3-drift` compares the box with this checkout: the units, the helpers, the sudo template provision left in its stage, the device config, the build (a commit after it that changes no crate is no drift), `verify_box.py`, the units that start at boot, the pinned dantesync, dmdns and cloudflared. Exit 1 names each difference.
 
 **What it does not carry:** the Dante state file (`state.toml`, our RX subscriptions) stays behind on purpose: to keep them, copy it from the old box with the stack stopped, before the first start under the band's name.
 

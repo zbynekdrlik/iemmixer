@@ -23,8 +23,8 @@ set -euo pipefail
 #   step `sudo -n` (sudo-lines.txt): the binary, dmdns.service of this
 #   checkout, /etc/iemmixer/dmdns.env, daemon-reload, enable, restart.
 # - Read back: the binary's and the unit's sha256, then the hub's status on
-#   the box (127.0.0.1:8712, within GEN3_DMDNS_WAIT_S, 10): this version,
-#   this machine, health ok.
+#   the box (127.0.0.1:8712, within GEN3_DMDNS_WAIT_S, 75; its health keeps a
+#   passing problem for 60 s): this version, this machine, health ok.
 # - Then, on a box with the read-only root (#155), its four files copied into
 #   it (`iem-root persist`); without that copy the install fails.
 #
@@ -88,7 +88,7 @@ refuse_event "nothing was downloaded or changed"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ -f "$here/$UNIT_NAME" ] || die "$here/$UNIT_NAME is missing"
-wait_s="${GEN3_DMDNS_WAIT_S:-10}"
+wait_s="${GEN3_DMDNS_WAIT_S:-75}"
 [[ "$wait_s" =~ ^[0-9]+$ ]] || die "GEN3_DMDNS_WAIT_S is not a whole number of seconds"
 
 work="$(mktemp -d)"
@@ -168,7 +168,7 @@ elif s.get("health") != "ok":
 ' "$semver" "$machine" <<< "$status")"
     [ -n "$why" ] || break
   fi
-  [ "$left" -gt 0 ] || die "dmdns is installed but not well within $wait_s s: $why (journalctl -u dmdns on the box)"
+  [ "$left" -gt 0 ] || die "dmdns is installed but not well within $wait_s s: $why (journalctl -u dmdns on the box)${copy:+; once it is well, copy it into the read-only root, or the next boot runs what was there before: sudo $PERSIST}"
   sleep 1
 done
 if [ -n "$copy" ]; then

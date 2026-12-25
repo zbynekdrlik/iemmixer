@@ -69,8 +69,8 @@ with a fixed reason
   the box's own mDNS to the group is capped, so it never floods the Dante
   network.
 - mdns_hub: dmdns (dstack's one Dante mDNS process, #179) enabled and active,
-  its status on 127.0.0.1:8712 with health ok, and `iem-engine` among the apps
-  linked to it.
+  its status on 127.0.0.1:8712 with health ok, and, while the engine runs, `iem-engine`
+  among the apps linked to it.
 
 `tpm2` is 1 when `systemd-creds has-tpm2` says the box has a usable TPM2: the
 key `--with-key=auto` sealed the pepper with besides the host key.
@@ -589,9 +589,10 @@ def check_mdns_cap(box: Box) -> None:
 
 
 def check_mdns_hub(box: Box) -> None:
-    """The box's one Dante mDNS process (#179): up, well, and the engine's
-    device announced through it. A device that started without the hub keeps
-    its own mDNS until its next start."""
+    """The box's one Dante mDNS process (#179): up, well, and a running
+    engine's device announced through it (a provision runs with the stack
+    stopped). A device that started without the hub keeps its own mDNS until
+    its next start."""
     unit = box.unit("dmdns.service")
     if unit.get("UnitFileState") != "enabled" or unit.get("ActiveState") != "active":
         raise Failed("dmdns is not enabled and active (install-dmdns.sh)")
@@ -602,6 +603,8 @@ def check_mdns_hub(box: Box) -> None:
     if not isinstance(status, dict) or status.get("health") != "ok":
         raise Failed("dmdns's health is not ok")
     apps = status.get("apps")
+    if box.unit("iem-engine.service").get("ActiveState") != "active":
+        return
     if not isinstance(apps, list) or "iem-engine" not in apps:
         raise Failed("the engine's device does not use dmdns (it looks only at its start: restart iem-engine)")
 
