@@ -17,7 +17,9 @@
 [Unit]
 Description=iemmixer Gen 3: the box's one Dante mDNS process (dstack dmdns)
 Documentation=https://github.com/zbynekdrlik/iemmixer/blob/main/.claude/rules/gen3-new-box.md
-After=network.target
+# It reads the box's addresses for its status only at its start (the engine waits for them too).
+Wants=network-online.target
+After=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
