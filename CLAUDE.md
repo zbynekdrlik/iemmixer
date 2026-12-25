@@ -20,7 +20,7 @@ An in-ear-monitor mixer for a band: a native Rust audio engine with its own Dant
 - Server ↔ engine: ids, pan/dB domains, echoes, solo, talk lock → `.claude/rules/server-engine.md`
 - Cloudflare tunnel watchdog, LAN URL / public host → `.claude/rules/tunnel-watchdog.md`
 - HTTPS certificate keeper (ACME DNS-01 via Cloudflare, `[acme]`, `cloudflare set-token`, sealed store) → `.claude/rules/https-acme.md`
-- DSP kernels, EQ/pan/limiter parity, the frozen goldens and `iem-golden` → `.claude/rules/dsp-parity.md`
+- DSP parts from astack, limiter parity, the frozen goldens and `iem-golden` → `.claude/rules/dsp-parity.md`
 - Soak harness, verdict → `.claude/rules/soak.md`
 - Live E2E on the band's public URL, live verdict → `.claude/rules/live.md`
 - A box from zero (new hardware, OS, provisioning with the realtime kernel and isolated cores, the hard-cut layout (read-only root, /data, `iem-root`), the device config's timing, deploy, proving it) → `.claude/rules/gen3-new-box.md`

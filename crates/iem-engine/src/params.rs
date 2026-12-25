@@ -2,7 +2,7 @@
 //! field from any sender (§2.3: no pipe tokens, so the engine trusts nothing).
 //! Shared by the control core (commands) and the processor (initial state).
 
-use iem_dsp::eq::{Band, BandKind as DspKind, EqParams};
+use astack_eq::{Band, BandKind as DspKind, EqParams};
 use iem_engine_proto::{BandKind, Eq, InputState, db_to_lin};
 
 /// The caps live with the protocol, so the server shapes a state as the
@@ -77,7 +77,7 @@ mod tests {
         assert_eq!(p.bands[2].gain_lin, 10f64.powf(0.3));
         assert!(p.bands[2].enabled);
         assert_eq!(p.bands[3].gain_lin, 0.0);
-        let flat = iem_dsp::eq::EqParams::standard_flat();
+        let flat = astack_eq::EqParams::standard_flat();
         assert_eq!(eq_params(&Eq::default()), flat);
         let kinds = [
             BandKind::HighPass,

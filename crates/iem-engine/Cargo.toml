@@ -10,7 +10,10 @@ description = "iemmixer audio engine: site graph, real-time mixer, state, persis
 
 [dependencies]
 iem-audio-io = { path = "../iem-audio-io" }
-iem-dsp = { path = "../iem-dsp" }
+# The processing parts shared with the owner's other mixers (#186).
+astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.2.0" }
+astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.2.0" }
+astack-pan = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.2.0" }
 iem-engine-proto = { path = "../iem-engine-proto" }
 iem-limiter-mga = { path = "../iem-limiter-mga" }
 interprocess = "2.4"
@@ -31,9 +34,10 @@ triple_buffer = "9"
 # clock. GPL-3.0-or-later, as the engine already is (the limiter); never
 # linked by iem-server outside its tests.
 # The Dante device lives in dstack (all Dante code, #72 2026-10-30).
-iem-dante = { package = "dstack", git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
+iem-dante = { package = "dstack", git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.7" }
 
 [dev-dependencies]
+iem-golden = { path = "../iem-golden" }
 assert_no_alloc = { version = "1.1.2", default-features = false, features = ["warn_debug", "warn_release"] }
 tempfile = "3"
 

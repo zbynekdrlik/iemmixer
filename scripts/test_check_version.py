@@ -13,7 +13,7 @@ import check_version as cv  # noqa: E402
 
 CRATE = '[package]\nname = "{name}"\nversion.workspace = true\n'
 # The fuzz workspace records the engine crates it builds, plus a crate of its own.
-FUZZ_CRATES = ["iem-engine", "iem-engine-proto", "iem-dsp", "iem-fuzz"]
+FUZZ_CRATES = ["iem-engine", "iem-engine-proto", "iem-fuzz"]
 
 
 def write_tree(root: Path, version: str, lock_versions: dict[str, str] | None = None,
@@ -72,7 +72,7 @@ class ConsistencyTests(unittest.TestCase):
         write_tree(self.root, "2.0.0-dev.2", fuzz_lock_versions=stale)
         errors = cv.consistency_errors(self.root)
         # Only the workspace crates are checked; the fuzz crate has its own version.
-        self.assertEqual(sorted(e.split()[2] for e in errors), ["iem-dsp", "iem-engine", "iem-engine-proto"])
+        self.assertEqual(sorted(e.split()[2] for e in errors), ["iem-engine", "iem-engine-proto"])
         self.assertTrue(all(e.startswith("fuzz/Cargo.lock has ") for e in errors))
 
 

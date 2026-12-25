@@ -28,10 +28,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use astack_eq::{BandKind, EqParams};
 use iem_audio_io::hist::{PeriodHist, quantile_us};
 use iem_audio_io::telemetry::period_ns;
 use iem_audio_io::{Block, Process};
-use iem_dsp::eq::{BandKind, EqParams};
 use iem_engine::cmd::{MAX_HIL, RtOp, push_group};
 use iem_engine::params::InputParams;
 use iem_engine::rt::{Options, Processor};

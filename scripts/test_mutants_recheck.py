@@ -112,7 +112,7 @@ class RegexTests(unittest.TestCase):
         "crates/iem-server/src/mixer_ws.rs:525:9: delete match arm ClientMsg::ListenStart{..} | ClientMsg::ListenStop in handle",
         "crates/iem-engine/src/engine.rs:88:9: replace <impl Driver for NullRtDriver>::stop with ()",
         "crates/iem-server/src/lib.rs:607:5: replace detect_public_ip -> Option<String> with Some(\"xyzzy\".into())",
-        "crates/iem-dsp/src/meter.rs:40:17: replace > with >= in to_db",
+        "crates/iem-limiter-mga/src/lib.rs:40:17: replace > with >= in to_db",
         "crates/a.rs:1:1: replace * with / in f; replace + with - ^$#&~[x]",
     ]
 

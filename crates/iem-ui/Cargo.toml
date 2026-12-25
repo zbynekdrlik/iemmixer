@@ -14,7 +14,7 @@ crate-type = ["cdylib", "rlib"]
 # Core library (WASM-safe: no config/toml)
 iem-core = { path = "../iem-core", default-features = false }
 # The engine's EQ response (the curve shows exactly what the engine does, F11)
-iem-dsp = { path = "../iem-dsp" }
+astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.2.0" }
 
 # Leptos with CSR (client-side rendering)
 leptos = { version = "0.7", features = ["csr"] }

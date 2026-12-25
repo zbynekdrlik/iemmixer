@@ -5,8 +5,8 @@ use crate::cmd::push_group;
 use crate::core::{Core, Flags};
 use crate::site::parse;
 use crate::topology::compile;
+use astack_pan::reaper::gains;
 use iem_audio_io::{Offline, Planar};
-use iem_dsp::pan::gains;
 use iem_engine_proto::{Cmd, EqTarget, GroupId, InputId, MixId, Source};
 use std::time::Duration;
 

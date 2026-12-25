@@ -24,6 +24,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
 
 [[package]]
+name = "astack-core"
+version = "0.2.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.2.0#4455285a00253cbc02d3425e9cd383cc93122909"
+
+[[package]]
+name = "astack-eq"
+version = "0.2.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.2.0#4455285a00253cbc02d3425e9cd383cc93122909"
+dependencies = [
+ "astack-core",
+]
+
+[[package]]
+name = "astack-pan"
+version = "0.2.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.2.0#4455285a00253cbc02d3425e9cd383cc93122909"
+dependencies = [
+ "astack-core",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -111,8 +132,8 @@ checksum = "c2db04e74f0a9a93103b50e90b96024c9b2bdca8bce6a632ec71b88736d3d359"
 
 [[package]]
 name = "dstack"
-version = "1.0.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
+version = "1.0.7"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.7#58308775f99e5718e3fd04c44fe434831de6fd33"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -135,8 +156,8 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "1.0.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
+version = "1.0.7"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.7#58308775f99e5718e3fd04c44fe434831de6fd33"
 
 [[package]]
 name = "dsync-ptp"
@@ -220,22 +241,20 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
 name = "iem-audio-io"
-version = "3.3.17"
+version = "3.3.18"
 dependencies = [
  "dstack-audio-io",
 ]
 
 [[package]]
-name = "iem-dsp"
-version = "3.3.17"
-
-[[package]]
 name = "iem-engine"
-version = "3.3.17"
+version = "3.3.18"
 dependencies = [
+ "astack-core",
+ "astack-eq",
+ "astack-pan",
  "dstack",
  "iem-audio-io",
- "iem-dsp",
  "iem-engine-proto",
  "iem-limiter-mga",
  "interprocess",
@@ -252,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "iem-engine-proto"
-version = "3.3.17"
+version = "3.3.18"
 dependencies = [
  "serde",
  "serde_json",
@@ -269,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "iem-limiter-mga"
-version = "3.3.17"
+version = "3.3.18"
 
 [[package]]
 name = "if-addrs"
@@ -379,7 +398,7 @@ dependencies = [
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.7#58308775f99e5718e3fd04c44fe434831de6fd33"
 dependencies = [
  "fastrand",
  "flume",

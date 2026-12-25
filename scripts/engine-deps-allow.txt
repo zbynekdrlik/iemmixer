@@ -4,6 +4,10 @@
 aho-corasick
 # Gen 3 (#72), Linux only: dsync-ptp's errors (MIT OR Apache-2.0), through dstack's dsync-ptp (since dstack v0.5.4).
 anyhow
+# The sound processing shared with the other mixers (#186; MIT OR Apache-2.0), no dependency of its own.
+astack-core
+astack-eq
+astack-pan
 # Gen 3 (#72), Linux only: memoffset's build script (Apache-2.0 OR MIT), through dstack's dsync-ptp (since dstack v0.5.4).
 autocfg
 bitflags
@@ -34,7 +38,6 @@ flume
 generic-array
 hashbrown
 iem-audio-io
-iem-dsp
 iem-engine-proto
 iem-limiter-mga
 # Gen 3 phase C (#72), Linux only: the box's interface addresses for --dante-iface (MIT OR BSD-3-Clause), iem-dante and mdns-sd.

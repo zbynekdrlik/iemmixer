@@ -1,7 +1,8 @@
 //! Reader for the committed S1b goldens (`goldens/s1b`):
 //! `index.json` maps file → case → `{offset, shape, …metadata}`, where the
-//! offset counts f64 values inside `<file>.f64` (float64 little-endian), and
-//! `laws.json` holds the measured laws. The S2 DSP and limiter tests read it.
+//! offset counts f64 values inside `<file>.f64` (float64 little-endian). The
+//! limiter's and the site EQs' tests read it; the equaliser's own vectors and
+//! the pan laws are in astack (#186).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,7 +39,6 @@ pub struct Case {
 pub struct Goldens {
     dir: PathBuf,
     index: Value,
-    laws: Value,
 }
 
 /// `goldens/s1b` of this checkout.
@@ -69,7 +69,6 @@ impl Goldens {
         Ok(Self {
             dir: dir.to_owned(),
             index: json(&dir.join("index.json"))?,
-            laws: json(&dir.join("laws.json"))?,
         })
     }
 
@@ -132,11 +131,6 @@ impl Goldens {
             })
             .collect()
     }
-
-    /// A measured law (`laws.<name>` in `laws.json`).
-    pub fn law(&self, name: &str) -> Option<&Value> {
-        self.laws.get("laws")?.get(name)
-    }
 }
 
 #[cfg(test)]
@@ -146,11 +140,6 @@ mod tests {
     fn tree(index: &str, values: &[f64]) -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
         fs::write(d.path().join("index.json"), index).unwrap();
-        fs::write(
-            d.path().join("laws.json"),
-            r#"{"laws": {"x": {"verdict": "ok"}}}"#,
-        )
-        .unwrap();
         let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
         fs::write(d.path().join("v.f64"), bytes).unwrap();
         d
@@ -172,8 +161,6 @@ mod tests {
         assert_eq!(cases[0].meta["params"]["k"], 3);
         assert_eq!(cases[1].data, vec![4.0, 0.25]);
         assert_eq!(cases[1].shape, vec![1, 2]);
-        assert_eq!(g.law("x").unwrap()["verdict"], "ok");
-        assert!(g.law("y").is_none());
     }
 
     #[test]
@@ -211,15 +198,7 @@ mod tests {
         let files = g.files();
         assert_eq!(
             files,
-            [
-                "eq-44100",
-                "eq-48000",
-                "eq-96000",
-                "lim-44100",
-                "lim-48000",
-                "lim-96000",
-                "site-eq-96000"
-            ]
+            ["lim-44100", "lim-48000", "lim-96000", "site-eq-96000"]
         );
         let mut total = 0;
         for f in &files {
@@ -229,19 +208,8 @@ mod tests {
                 total += 1;
             }
         }
-        assert_eq!(total, 426 + 426 + 427 + 1 + 1 + 3 + 15);
-        let eq = g.cases("eq-96000").unwrap();
-        let peak = eq.iter().find(|c| c.name == "cal64-peak").unwrap();
-        assert_eq!(peak.data.len(), 256);
-        assert_eq!(peak.data[0], 1.016041922628664);
+        assert_eq!(total, 1 + 1 + 3 + 15);
         let lim = g.cases("lim-96000").unwrap();
         assert!(lim.iter().all(|c| c.shape == [96_000, 2]));
-        assert_eq!(
-            g.law("pan_law").unwrap()["detail"]
-                .as_array()
-                .unwrap()
-                .len(),
-            43
-        );
     }
 }

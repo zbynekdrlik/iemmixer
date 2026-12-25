@@ -4,7 +4,7 @@
 //! the page's mix or its stems group), displays draggable band points on a
 //! log-frequency curve, and sends `SetEqBand{target, band, param, value}` in
 //! the engine's units (freq_hz, gain_db, bw_oct, enabled) on slider changes.
-//! The curve is the engine's own response (`iem_dsp::eq::response_db`).
+//! The curve is the engine's own response (`astack_eq::response_db`).
 //!
 //! EqSlider keeps local reactive state so parent re-renders don't destroy
 //! active drag gestures; each band card owns its own signals and on_change
@@ -13,7 +13,7 @@
 //! sends the final value past the 50 ms throttle, so sent = displayed =
 //! stored = reopened.
 
-use iem_dsp::eq::{Band, BandKind, EqParams, response_db};
+use astack_eq::{Band, BandKind, EqParams, response_db};
 use leptos::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

@@ -7,9 +7,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use astack_core::ramp::Ramp;
+use astack_pan::reaper::StereoGain;
 use iem_audio_io::Block;
-use iem_dsp::pan::StereoGain;
-use iem_dsp::ramp::Ramp;
 use rtrb::Producer;
 
 use super::{InputRt, MixRt, Processor, ShadowRt, Stereo};

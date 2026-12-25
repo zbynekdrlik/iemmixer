@@ -3,7 +3,7 @@
 //! possible). A group of commands is written as one ring chunk and the RT
 //! thread applies it whole (a batch lands at one sample).
 
-use iem_dsp::eq::EqParams;
+use astack_eq::EqParams;
 
 use crate::params::InputParams;
 
