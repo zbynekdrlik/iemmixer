@@ -28,9 +28,9 @@ set -euo pipefail
 # - Then, on a box with the read-only root (#155), its four files copied into
 #   it (`iem-root persist`); without that copy the install fails.
 #
-# The engine is not restarted here: its device looks for the hub only at its
-# start, so the last line says to restart it (verify_box.py's mdns_hub names a
-# box whose engine is not linked). Any failure: exit 1, 2 for the command line.
+# The engine is not restarted here: from 3.3.16 its device moves to the hub
+# within 10 s by itself, an older one at its next start (verify_box.py's
+# mdns_hub names a box whose engine is not linked). Any failure: exit 1, 2 for the command line.
 
 RELEASE_BASE="${DMDNS_RELEASE_BASE:-https://github.com/zbynekdrlik/dstack/releases/download}"
 STAGE=.cache/dmdns-install
@@ -176,4 +176,4 @@ if [ -n "$copy" ]; then
     die "dmdns runs, but its copy into the read-only root failed (sudo $PERSIST on the box): the next boot runs without it"
   echo "install-dmdns.sh: ${persisted##*$'\n'}"
 fi
-echo "install-dmdns.sh: dmdns $semver runs, health ok; a running device moves to it within 10 s"
+echo "install-dmdns.sh: dmdns $semver runs, health ok; a running engine (3.3.16 or later) moves to it within 10 s"

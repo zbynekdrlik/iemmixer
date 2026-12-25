@@ -69,8 +69,9 @@ with a fixed reason
   the box's own mDNS to the group is capped, so it never floods the Dante
   network.
 - mdns_hub: dmdns (dstack's one Dante mDNS process, #179) enabled and active,
-  its status on 127.0.0.1:8712 with health ok or warn, and, while the engine runs, `iem-engine`
-  among the apps linked to it.
+  its status on 127.0.0.1:8712 with health ok (or the warning that passes a minute after an
+  engine start), no record renamed, and, while the engine runs, `iem-engine` among the apps
+  linked to it.
 
 `tpm2` is 1 when `systemd-creds has-tpm2` says the box has a usable TPM2: the
 key `--with-key=auto` sealed the pepper with besides the host key.
@@ -591,8 +592,8 @@ def check_mdns_cap(box: Box) -> None:
 def check_mdns_hub(box: Box) -> None:
     """The box's one Dante mDNS process (#179): up, well, and a running
     engine's device announced through it (a provision runs with the stack
-    stopped). A device that started without the hub keeps its own mDNS until
-    its next start."""
+    stopped). A device that started without the hub moves to it within 10 s
+    (from 3.3.16, dstack 1.0.5; an older engine at its next start)."""
     unit = box.unit("dmdns.service")
     if unit.get("UnitFileState") != "enabled" or unit.get("ActiveState") != "active":
         raise Failed("dmdns is not enabled and active (install-dmdns.sh)")
@@ -600,15 +601,21 @@ def check_mdns_hub(box: Box) -> None:
     if r.returncode != 0:
         raise Failed("dmdns does not answer its status")
     status = json.loads(r.stdout)
-    # `warn` passes by itself: for a minute after each engine start the hub names the lookups the
-    # box's own mDNS cap dropped (50 at once, then 10/s; the device asks again). `bad` does not.
-    if not isinstance(status, dict) or status.get("health") not in ("ok", "warn"):
+    if not isinstance(status, dict):
+        raise Failed("dmdns's health is not ok")
+    if status.get("renamed"):
+        raise Failed("another device on the network holds a name of the box's device (dmdns's `renamed`)")
+    # For a minute after each engine start the hub warns of the lookups the box's own mDNS cap
+    # dropped (50 at once, then 10/s; the device asks again). One that sends none at all is not well.
+    counts = status.get("counts")
+    passing = status.get("health") == "warn" and isinstance(counts, dict) and counts.get("relayed", 0) > 0
+    if status.get("health") != "ok" and not passing:
         raise Failed("dmdns's health is not ok")
     apps = status.get("apps")
     if box.unit("iem-engine.service").get("ActiveState") != "active":
         return
     if not isinstance(apps, list) or "iem-engine" not in apps:
-        raise Failed("the engine's device does not use dmdns (it looks only at its start: restart iem-engine)")
+        raise Failed("the engine's device does not use dmdns (it moves to it within 10 s: read again)")
 
 
 def tpm2() -> int:
