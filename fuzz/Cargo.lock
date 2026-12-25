@@ -111,8 +111,8 @@ checksum = "c2db04e74f0a9a93103b50e90b96024c9b2bdca8bce6a632ec71b88736d3d359"
 
 [[package]]
 name = "dstack"
-version = "1.0.5"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.5#6762aede142d510aa27c63679fc9b48b2c465379"
+version = "1.0.6"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -135,8 +135,8 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "1.0.5"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.5#6762aede142d510aa27c63679fc9b48b2c465379"
+version = "1.0.6"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
 
 [[package]]
 name = "dsync-ptp"
@@ -220,18 +220,18 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
 name = "iem-audio-io"
-version = "3.3.16"
+version = "3.3.17"
 dependencies = [
  "dstack-audio-io",
 ]
 
 [[package]]
 name = "iem-dsp"
-version = "3.3.16"
+version = "3.3.17"
 
 [[package]]
 name = "iem-engine"
-version = "3.3.16"
+version = "3.3.17"
 dependencies = [
  "dstack",
  "iem-audio-io",
@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "iem-engine-proto"
-version = "3.3.16"
+version = "3.3.17"
 dependencies = [
  "serde",
  "serde_json",
@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "iem-limiter-mga"
-version = "3.3.16"
+version = "3.3.17"
 
 [[package]]
 name = "if-addrs"
@@ -379,7 +379,7 @@ dependencies = [
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.5#6762aede142d510aa27c63679fc9b48b2c465379"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
 dependencies = [
  "fastrand",
  "flume",
