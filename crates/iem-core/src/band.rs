@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use iem_engine_proto::pan_law::{Law, Named};
 use iem_engine_proto::{Eq as EqSettings, GroupId, InputId, Source};
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +17,13 @@ pub const CUSTOMIZATION_FORMAT: &str = "iemmixer-customization";
 pub const MAX_PRESETS: usize = 20;
 /// History entries per member; the oldest unpinned ones are pruned (F14).
 pub const MAX_SNAPSHOTS: usize = 50;
+
+/// The volumes of `sends`, written for `law`, for constant power.
+fn move_over(law: Named, sends: &mut [MixSend]) {
+    for send in sends {
+        send.gain_db = law.gain_db(send.gain_db, send.pan);
+    }
+}
 
 /// One source's level in a member's mix: an input (grouped or not) or a mix
 /// it hears, in dB (≤ −150 = off) and pan −1…1.
@@ -62,21 +70,81 @@ pub struct Snapshot {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "StoredPresets")]
 pub struct PresetFile {
     pub format: String,
     pub schema: u32,
     pub member: String,
+    /// What the volumes are for; those of a file without it are moved over
+    /// as it is read (#186).
+    pub pan_law: Law,
     pub presets: Vec<Preset>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// A [`PresetFile`] as it is on the disk.
+#[derive(Default, Deserialize)]
 #[serde(default)]
+struct StoredPresets {
+    format: String,
+    schema: u32,
+    member: String,
+    pan_law: Named,
+    presets: Vec<Preset>,
+}
+
+impl From<StoredPresets> for PresetFile {
+    fn from(stored: StoredPresets) -> Self {
+        let mut presets = stored.presets;
+        presets
+            .iter_mut()
+            .for_each(|p| move_over(stored.pan_law, &mut p.sends));
+        Self {
+            format: stored.format,
+            schema: stored.schema,
+            member: stored.member,
+            pan_law: Law::ConstantPower,
+            presets,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "StoredSnapshots")]
 pub struct SnapshotFile {
     pub format: String,
     pub schema: u32,
     pub member: String,
+    /// What the volumes are for; those of a file without it are moved over
+    /// as it is read (#186).
+    pub pan_law: Law,
     pub snapshots: Vec<Snapshot>,
+}
+
+/// A [`SnapshotFile`] as it is on the disk.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StoredSnapshots {
+    format: String,
+    schema: u32,
+    member: String,
+    pan_law: Named,
+    snapshots: Vec<Snapshot>,
+}
+
+impl From<StoredSnapshots> for SnapshotFile {
+    fn from(stored: StoredSnapshots) -> Self {
+        let mut snapshots = stored.snapshots;
+        snapshots
+            .iter_mut()
+            .for_each(|p| move_over(stored.pan_law, &mut p.sends));
+        Self {
+            format: stored.format,
+            schema: stored.schema,
+            member: stored.member,
+            pan_law: Law::ConstantPower,
+            snapshots,
+        }
+    }
 }
 
 /// Per-member channel pins and hides (the predecessor's customizations).
@@ -96,6 +164,7 @@ impl PresetFile {
             format: PRESETS_FORMAT.into(),
             schema: SCHEMA,
             member: member.into(),
+            pan_law: Law::ConstantPower,
             presets,
         }
     }
@@ -107,6 +176,7 @@ impl SnapshotFile {
             format: SNAPSHOTS_FORMAT.into(),
             schema: SCHEMA,
             member: member.into(),
+            pan_law: Law::ConstantPower,
             snapshots,
         }
     }
@@ -226,6 +296,29 @@ mod tests {
         let json = serde_json::to_string(&c).unwrap();
         assert!(json.contains(r#""pinned":[{"mix":"member2"}]"#), "{json}");
         assert_eq!(serde_json::from_str::<CustomizationFile>(&json).unwrap(), c);
+    }
+
+    #[test]
+    fn a_file_from_before_is_moved_over_once() {
+        let send = r#"{"src":{"input":"mic1"},"gain_db":0.0,"pan":1.0,"muted":false}"#;
+        let side = -10.0 * 2f64.log10();
+        let old = format!(
+            r#"{{"format":"iemmixer-presets","schema":3,"member":"a","presets":[{{"name":"p","sends":[{send}]}}]}}"#
+        );
+        let file: PresetFile = serde_json::from_str(&old).unwrap();
+        assert!((file.presets[0].sends[0].gain_db - side).abs() < 1e-12);
+        let json = serde_json::to_string(&file).unwrap();
+        assert!(json.contains(r#""pan_law":"constant_power""#), "{json}");
+        assert_eq!(serde_json::from_str::<PresetFile>(&json).unwrap(), file);
+
+        let old = format!(
+            r#"{{"format":"iemmixer-snapshots","schema":3,"member":"a","snapshots":[{{"sends":[{send}]}}]}}"#
+        );
+        let file: SnapshotFile = serde_json::from_str(&old).unwrap();
+        assert!((file.snapshots[0].sends[0].gain_db - side).abs() < 1e-12);
+        let json = serde_json::to_string(&file).unwrap();
+        assert!(json.contains(r#""pan_law":"constant_power""#), "{json}");
+        assert_eq!(serde_json::from_str::<SnapshotFile>(&json).unwrap(), file);
     }
 
     #[test]

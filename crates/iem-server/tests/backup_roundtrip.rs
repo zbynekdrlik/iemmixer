@@ -108,7 +108,11 @@ fn backup() -> impl Strategy<Value = MixerBackup> {
         btree_map(id().prop_map(InputId), input(), 0..8),
         btree_map(id().prop_map(MixId), mix(), 1..6),
     )
-        .prop_map(|(inputs, mixes)| MixState { inputs, mixes });
+        .prop_map(|(inputs, mixes)| MixState {
+            inputs,
+            mixes,
+            ..MixState::default()
+        });
     let customizations = btree_map(id(), (vec(source(), 0..4), vec(source(), 0..4)), 0..4)
         .prop_map(|m| {
             m.into_iter()

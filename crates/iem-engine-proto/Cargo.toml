@@ -10,6 +10,8 @@ description = "iemmixer engine protocol: stable ids, mix state, commands, replie
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# The pan law volumes were stored for before 3.4.0 (`pan_law`)
+astack-pan = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.3.0" }
 
 [dev-dependencies]
-astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.2.0" }
+astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.3.0" }

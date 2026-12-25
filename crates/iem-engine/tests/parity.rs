@@ -17,7 +17,7 @@ mod common;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use astack_pan::reaper::{gains, send_gains};
+use astack_pan::constant_power::gains;
 use iem_audio_io::{Offline, Planar};
 use iem_engine::cmd::{RtOp, push_group};
 use iem_engine::core::{Core, Flags};
@@ -56,6 +56,13 @@ impl Rng {
 
 // ---------------------------------------------------------------------------
 // The reference model, independent of the engine's code.
+
+/// The gains of a volume at a pan, on the engine's law (constant power).
+fn pair(vol: f64, muted: bool, pan: f64) -> (f64, f64) {
+    let vol = if muted { 0.0 } else { vol };
+    let (l, r) = gains(pan);
+    (vol * l, vol * r)
+}
 
 /// A stereo signal as gains from each RX channel: rows L and R.
 #[derive(Clone)]
@@ -150,7 +157,7 @@ impl<'a> Model<'a> {
 
     /// A5: a level's gain pair.
     fn law(l: &Level) -> (f64, f64) {
-        send_gains(db_to_lin(l.gain_db), l.muted, l.pan)
+        pair(db_to_lin(l.gain_db), l.muted, l.pan)
     }
 
     /// A6, A7: a mix's own sum: every ungrouped input at its level, read at
@@ -186,7 +193,7 @@ impl<'a> Model<'a> {
                 .get(&GroupId::new(group.id.clone()))
                 .copied()
                 .unwrap_or_default();
-            sum.add(&g.scaled(send_gains(db_to_lin(strip.gain_db), strip.muted, 0.0)));
+            sum.add(&g.scaled(pair(db_to_lin(strip.gain_db), strip.muted, 0.0)));
         }
         sum
     }
@@ -194,7 +201,7 @@ impl<'a> Model<'a> {
     /// A8: volume and mute (the EQ is flat, the limiter below its threshold).
     fn out_law(&self, id: &str) -> (f64, f64) {
         let out = self.mix_state(id).out;
-        send_gains(db_to_lin(out.volume_db), out.muted, 0.0)
+        pair(db_to_lin(out.volume_db), out.muted, 0.0)
     }
 
     /// The level mix `id` hears mix `heard` at, whole or as a peer.

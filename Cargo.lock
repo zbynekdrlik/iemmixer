@@ -131,21 +131,21 @@ checksum = "55ca83137a482d61d916ceb1eba52a684f98004f18e0cafea230fe5579c178a3"
 
 [[package]]
 name = "astack-core"
-version = "0.2.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.2.0#4455285a00253cbc02d3425e9cd383cc93122909"
+version = "0.3.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.3.0#2b24db6a1f135ea2215340de8f66947e4526d874"
 
 [[package]]
 name = "astack-eq"
-version = "0.2.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.2.0#4455285a00253cbc02d3425e9cd383cc93122909"
+version = "0.3.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.3.0#2b24db6a1f135ea2215340de8f66947e4526d874"
 dependencies = [
  "astack-core",
 ]
 
 [[package]]
 name = "astack-pan"
-version = "0.2.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.2.0#4455285a00253cbc02d3425e9cd383cc93122909"
+version = "0.3.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.3.0#2b24db6a1f135ea2215340de8f66947e4526d874"
 dependencies = [
  "astack-core",
 ]
@@ -1758,6 +1758,7 @@ name = "iem-engine-proto"
 version = "3.3.18"
 dependencies = [
  "astack-eq",
+ "astack-pan",
  "serde",
  "serde_json",
 ]

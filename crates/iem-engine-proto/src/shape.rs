@@ -175,7 +175,14 @@ pub fn reconcile(topo: &TopologyInfo, state: &MixState) -> (MixState, Vec<String
             .filter(|id| !known_mix(id))
             .map(|id| format!("mix {}", clip(&id.0))),
     );
-    (MixState { inputs, mixes }, dropped)
+    (
+        MixState {
+            inputs,
+            mixes,
+            ..MixState::default()
+        },
+        dropped,
+    )
 }
 
 #[cfg(test)]

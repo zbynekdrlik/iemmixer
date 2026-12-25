@@ -11,9 +11,9 @@ description = "iemmixer audio engine: site graph, real-time mixer, state, persis
 [dependencies]
 iem-audio-io = { path = "../iem-audio-io" }
 # The processing parts shared with the owner's other mixers (#186).
-astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.2.0" }
-astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.2.0" }
-astack-pan = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.2.0" }
+astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.3.0" }
+astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.3.0" }
+astack-pan = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.3.0" }
 iem-engine-proto = { path = "../iem-engine-proto" }
 iem-limiter-mga = { path = "../iem-limiter-mga" }
 interprocess = "2.4"

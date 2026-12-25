@@ -5,6 +5,7 @@
 //! - [`msg`]: commands, replies and events, protocol N/N−1 negotiation;
 //! - [`frame`]: the control pipe's length-prefixed JSON frames;
 //! - [`media`]: the media pipe's binary 48 kHz frames;
+//! - [`pan_law`]: the law the volumes are for, and moving older ones over;
 //! - [`shape`]: the caps and a state shaped by a topology, as the engine
 //!   holds it.
 //!
@@ -26,6 +27,7 @@ pub mod frame;
 pub mod ids;
 pub mod media;
 pub mod msg;
+pub mod pan_law;
 pub mod shape;
 pub mod state;
 
