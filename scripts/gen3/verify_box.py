@@ -69,7 +69,7 @@ with a fixed reason
   the box's own mDNS to the group is capped, so it never floods the Dante
   network.
 - mdns_hub: dmdns (dstack's one Dante mDNS process, #179) enabled and active,
-  its status on 127.0.0.1:8712 with health ok, and, while the engine runs, `iem-engine`
+  its status on 127.0.0.1:8712 with health ok or warn, and, while the engine runs, `iem-engine`
   among the apps linked to it.
 
 `tpm2` is 1 when `systemd-creds has-tpm2` says the box has a usable TPM2: the
@@ -600,7 +600,9 @@ def check_mdns_hub(box: Box) -> None:
     if r.returncode != 0:
         raise Failed("dmdns does not answer its status")
     status = json.loads(r.stdout)
-    if not isinstance(status, dict) or status.get("health") != "ok":
+    # `warn` passes by itself: for a minute after each engine start the hub names the lookups the
+    # box's own mDNS cap dropped (50 at once, then 10/s; the device asks again). `bad` does not.
+    if not isinstance(status, dict) or status.get("health") not in ("ok", "warn"):
         raise Failed("dmdns's health is not ok")
     apps = status.get("apps")
     if box.unit("iem-engine.service").get("ActiveState") != "active":
