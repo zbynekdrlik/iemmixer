@@ -3,11 +3,12 @@
 # scripts/gen3/install-dmdns.sh with dstack's released binary. The sandbox
 # lines are dstack's own unit's (v1.0.2, tools/linux/dmdns.service).
 #
-# The device looks for the hub once, at its start (127.0.0.1:18699), and runs
-# its own mDNS without one. So this unit counts as started only once that port
-# listens (at most 5 s, then started all the same: ExecStartPost's `-`), and
-# iem-engine.service starts after it, by order only: a hub that is missing or
-# down never holds the band's audio back. It restarts 1 s after any exit, and
+# The device runs its own mDNS until it finds the hub (127.0.0.1:18699), and
+# moves to it within 10 s (dstack 1.0.5). To spare that at a boot, this unit
+# counts as started only once the port listens (at most 5 s, then started all
+# the same: ExecStartPost's `-`), and iem-engine.service starts after it, by
+# order only: a missing or failed hub never holds the band's audio back, one
+# that runs and never listens holds it those 5 s. It restarts 1 s after any exit, and
 # the device registers again within a second; no audio goes through it.
 #
 # Public repository (P6): the machine's name for the rig's status page comes

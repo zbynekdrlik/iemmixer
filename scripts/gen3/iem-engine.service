@@ -22,7 +22,7 @@ Description=iemmixer Gen 3 engine with its Dante device (phase D: the service us
 Documentation=https://github.com/zbynekdrlik/iemmixer/blob/main/.claude/rules/gen3.md
 Wants=network-online.target
 After=network-online.target
-# The device looks for the mDNS hub only at its start; order only (#179).
+# With the mDNS hub up first the device need not move to it later; order only (#179).
 After=dmdns.service
 # The standalone device (iem-dante-dev) is the same device: never both.
 Conflicts=iem-dante.service

@@ -2240,7 +2240,7 @@ class VerifyTests(World):
             "mdns_cap": (db_change(lambda db: db["nft"].pop(MDNS_TABLE)),
                          "the mDNS cap's table is not loaded (sudo -n /usr/sbin/nft list table)"),
             "mdns_hub": (unit("iem-engine.service", ActiveState="active"),
-                         "the engine's device does not use dmdns (it looks only at its start: restart iem-engine)"),
+                         "the engine's device does not use dmdns (it moves to it within 10 s: read again)"),
             "nic_standard": (lambda: write(self.root / "fake-nic-check.json", json.dumps({"rc": 1, "out": (
                 "PASS  ethz9  ring:rx  expected=256  actual=256\n"
                 "FAIL  ethz90  feature:tcp-segmentation-offload  expected=off  actual=on  (x)\n"
@@ -2520,8 +2520,15 @@ class VerifyTests(World):
                 self.assertEqual(self.verify_line(self.verify())["mdns_hub"], passes)
         # The minute after an engine's start: its first lookups pass the box's
         # own mDNS cap, and the hub warns of the ones the cap dropped.
-        write(self.root / "fake-hub.json", json.dumps({"health": "warn", "apps": ["iem-engine"]}))
-        self.assertEqual(self.verify_line(self.verify())["mdns_hub"], 1)
+        # A lasting fault is a `warn` too: a hub that sends no lookup at all, a
+        # record another device holds the name of (nobody finds ours by it).
+        renamed = [{"record": "a", "now": "a (2)", "by": "b"}]
+        for relayed, names, passes in ((40, [], 1), (0, [], 0), (40, renamed, 0)):
+            write(self.root / "fake-hub.json", json.dumps({
+                "health": "warn", "apps": ["iem-engine"], "renamed": names,
+                "counts": {"queries_refused": 53, "relayed": relayed}}))
+            with self.subTest(relayed=relayed, renamed=bool(names)):
+                self.assertEqual(self.verify_line(self.verify())["mdns_hub"], passes)
 
     def test_before_the_first_phase_d_deploy_units_fails(self) -> None:
         # Phase C's units without their drop-ins name no user: verify says so

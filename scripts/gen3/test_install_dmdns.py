@@ -158,7 +158,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((root / UNIT_PATH.lstrip("/")).read_bytes(), UNIT.read_bytes())
         self.assertEqual((root / ENVFILE.lstrip("/")).read_text(encoding="utf-8"), f"IEM_MACHINE={MACHINE}\n")
         self.assertIn("persist: 4 entries written into the root", r.stdout)
-        self.assertIn("sudo systemctl restart iem-engine", r.stdout)
+        self.assertIn("a running engine (3.3.16 or later) moves to it within 10 s", r.stdout)
         # Neither the box nor its name is printed (P6), and the engine is left alone.
         self.assertNotIn(MACHINE, r.stdout + r.stderr)
         self.assertNotIn("iem-engine", "\n".join(self.remote()))
