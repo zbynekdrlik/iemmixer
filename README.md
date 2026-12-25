@@ -9,7 +9,6 @@ A personal in-ear-monitor (IEM) mixer for a church band: every musician mixes th
 | `crates/iem-engine` | The audio engine: real-time mixing, its Dante backend, persistence, the control and media sockets |
 | `crates/iem-engine-proto` | The protocol between the engine and the server (also WASM) |
 | `crates/iem-audio-io` | The engine's audio types and its null backend |
-| `crates/iem-dsp` | EQ, pan law, smoothers, meters and the sanitiser |
 | `crates/iem-limiter-mga` | Port of the MGA JS limiter (GPL-3.0-or-later) |
 | `crates/iem-server` | HTTP(S)/WebSocket server, login protection, push, backups, the band's lineups, the certificate keeper, the tunnel watchdog |
 | `crates/iem-core` | Shared types, site config, the UI protocol (WASM-safe) |
@@ -17,13 +16,15 @@ A personal in-ear-monitor (IEM) mixer for a church band: every musician mixes th
 | `crates/iem-dante-dev` | The standalone Dante device binary and its health check |
 | `crates/iem-soakclient` | Read-only load client for the soak runs, and its token mint |
 | `crates/iem-golden` | Dev-only: the reader of `goldens/s1b` and the limiter's stimulus |
-| `goldens/s1b` | The frozen DSP baseline |
+| `goldens/s1b` | The frozen baseline of the limiter and the site EQs |
 | `e2e` | Playwright browser tests against a synthetic site, and the live specs |
 | `fuzz` | Coverage-guided fuzzing of the engine's request parser and control core |
 | `config` | `iemmixer.example.toml` (every key documented), `test-site.toml` and `test-roster.toml` (synthetic, for CI) |
 | `scripts/gen3` | The box: provision, deploy into two slots, systemd units, installers |
 | `scripts/iem-pc` | `iempc`, the dev box's commands: the event flag, deploy, new box, the gates and their verdicts |
 | `scripts` | CI and repository-security tooling |
+
+The equaliser, pan law, smoothers, meters and sanitiser come from [astack](https://github.com/zbynekdrlik/astack) by git tag.
 
 The site's real values live in a private repository.
 

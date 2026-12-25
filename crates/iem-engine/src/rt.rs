@@ -18,12 +18,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use astack_core::meter::PeakMeter;
+use astack_core::ramp::{EQ_MS, GAIN_MS, MUTE_MS, Ramp, samples};
+use astack_core::sanitize::Trips;
+use astack_eq::Equalizer;
+use astack_pan::reaper::StereoGain;
 use iem_audio_io::{Block, Process};
-use iem_dsp::eq::Equalizer;
-use iem_dsp::meter::PeakMeter;
-use iem_dsp::pan::StereoGain;
-use iem_dsp::ramp::{EQ_MS, GAIN_MS, MUTE_MS, Ramp, samples};
-use iem_dsp::sanitize::Trips;
 use iem_engine_proto::{MixState, db_to_lin};
 use iem_limiter_mga::{DISABLE_MS, Limiter, Mga, Sliders};
 use rtrb::{Consumer, Producer, RingBuffer};

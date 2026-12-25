@@ -78,7 +78,7 @@ jobs:
       - name: Clippy (native, all features)
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Clippy (UI, DSP and engine protocol for wasm32; the EQ response function and the protocol are shared with the UI)
-        run: cargo clippy --locked -p iem-ui -p iem-dsp -p iem-engine-proto --target wasm32-unknown-unknown -- -D warnings
+        run: cargo clippy --locked -p iem-ui -p iem-engine-proto --target wasm32-unknown-unknown -- -D warnings
 
   test:
     name: test
@@ -98,14 +98,14 @@ jobs:
           tool: cargo-llvm-cov@0.9.1
       - name: UI unit tests (native)
         run: cargo test --locked -p iem-ui --lib
-      - name: Tests with line coverage (iem-core, iem-server, iem-golden, iem-dsp, iem-limiter-mga, engine crates, iem-soakclient, iem-dante-dev) against the floor
+      - name: Tests with line coverage (iem-core, iem-server, iem-golden, iem-limiter-mga, engine crates, iem-soakclient, iem-dante-dev) against the floor
         # Runs after a failed UI test step too (the job still fails): one CI
         # cycle reports every failing test.
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           cargo llvm-cov --locked --no-fail-fast --package iem-core --package iem-server --package iem-golden \
-            --package iem-dsp --package iem-limiter-mga --package iem-engine-proto --package iem-audio-io --package iem-engine --package iem-soakclient --package iem-dante-dev --all-features \
+            --package iem-limiter-mga --package iem-engine-proto --package iem-audio-io --package iem-engine --package iem-soakclient --package iem-dante-dev --all-features \
             --json --summary-only --output-path "$RUNNER_TEMP/coverage.json"
           pct="$(jq '.data[0].totals.lines.percent' "$RUNNER_TEMP/coverage.json")"
           floor="$(tr -d '[:space:]' < .github/coverage-floor)"
@@ -128,7 +128,7 @@ jobs:
         env:
           IEM_FUZZ_ITERS: "20000"
           IEM_FUZZ_SEED: ${{ github.run_id }}
-        run: cargo test --locked --release -p iem-dsp -p iem-limiter-mga --test props -- --nocapture
+        run: cargo test --locked --release -p iem-limiter-mga --test props -- --nocapture
       - name: Randomised engine requests and command groups (seed = run id)
         env:
           IEM_FUZZ_ITERS: "20000"
@@ -146,7 +146,7 @@ jobs:
       - name: Golden parity report (maximum error per category)
         run: |
           set -euo pipefail
-          cargo test --locked --release -p iem-dsp -p iem-limiter-mga --test golden -- --nocapture --test-threads 1 | tee "$RUNNER_TEMP/golden.log"
+          cargo test --locked --release -p iem-limiter-mga -p iem-engine --test golden --test site_eq -- --nocapture --test-threads 1 | tee "$RUNNER_TEMP/golden.log"
           grep -o 'golden [a-z].*' "$RUNNER_TEMP/golden.log"
 
   engine:
@@ -712,7 +712,7 @@ jobs:
           if [ -s "$RUNNER_TEMP/pr.diff" ]; then
             cargo mutants --list --in-diff "$RUNNER_TEMP/pr.diff" \
               --package iem-core --package iem-server --package iem-ui --package iem-golden \
-              --package iem-dsp --package iem-limiter-mga --package iem-engine-proto --package iem-audio-io --package iem-engine --package iem-soakclient --package iem-dante-dev > "$RUNNER_TEMP/mutants.txt"
+              --package iem-limiter-mga --package iem-engine-proto --package iem-audio-io --package iem-engine --package iem-soakclient --package iem-dante-dev > "$RUNNER_TEMP/mutants.txt"
             count="$(wc -l < "$RUNNER_TEMP/mutants.txt")"
           fi
           [ "$(grep -cE '^ +shard: \[' .github/workflows/ci.yml)" -eq 1 ] \
@@ -745,7 +745,7 @@ jobs:
         with:
           tool: cargo-nextest@0.9.146
       - name: Build the mutants profile once (the shards restore this cache)
-        run: cargo nextest run --locked --cargo-profile mutants --no-run -p iem-core -p iem-server -p iem-ui -p iem-golden -p iem-dsp -p iem-limiter-mga -p iem-engine-proto -p iem-audio-io -p iem-engine -p iem-soakclient -p iem-dante-dev --all-features --all-targets
+        run: cargo nextest run --locked --cargo-profile mutants --no-run -p iem-core -p iem-server -p iem-ui -p iem-golden -p iem-limiter-mga -p iem-engine-proto -p iem-audio-io -p iem-engine -p iem-soakclient -p iem-dante-dev --all-features --all-targets
       - name: Unmutated tests under the mutants profile (every test's duration; the shards skip the baseline)
         env:
           # A test that fails or times out here unmutated would make every
@@ -756,7 +756,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=()
-          for p in iem-core iem-server iem-ui iem-golden iem-dsp iem-limiter-mga iem-engine-proto iem-audio-io iem-engine iem-soakclient iem-dante-dev; do
+          for p in iem-core iem-server iem-ui iem-golden iem-limiter-mga iem-engine-proto iem-audio-io iem-engine iem-soakclient iem-dante-dev; do
             echo "::group::$p"
             cargo nextest run --locked --cargo-profile mutants --no-fail-fast -p "$p" --all-features --all-targets || failed+=("$p")
             echo "::endgroup::"
@@ -794,7 +794,7 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.146
       - name: Warm target (dependencies restored; workspace crates build once, then are copied per job)
-        run: cargo nextest run --locked --cargo-profile mutants --no-run -p iem-core -p iem-server -p iem-ui -p iem-golden -p iem-dsp -p iem-limiter-mga -p iem-engine-proto -p iem-audio-io -p iem-engine -p iem-soakclient -p iem-dante-dev --all-features --all-targets
+        run: cargo nextest run --locked --cargo-profile mutants --no-run -p iem-core -p iem-server -p iem-ui -p iem-golden -p iem-limiter-mga -p iem-engine-proto -p iem-audio-io -p iem-engine -p iem-soakclient -p iem-dante-dev --all-features --all-targets
       - name: Diff-scoped mutants
         env:
           # .config/nextest.toml: stop at the first failing test (fail fast on hangs).
@@ -809,7 +809,7 @@ jobs:
             exit 0
           fi
           packages=(--package iem-core --package iem-server --package iem-ui --package iem-golden
-            --package iem-dsp --package iem-limiter-mga --package iem-engine-proto --package iem-audio-io --package iem-engine --package iem-soakclient --package iem-dante-dev)
+            --package iem-limiter-mga --package iem-engine-proto --package iem-audio-io --package iem-engine --package iem-soakclient --package iem-dante-dev)
           # --timeout: with --baseline=skip cargo-mutants has no measured test time
           # and would allow 300 s per mutant; the tests take ~6 s.
           status=0

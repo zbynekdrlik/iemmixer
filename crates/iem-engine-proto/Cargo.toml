@@ -12,4 +12,4 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
 [dev-dependencies]
-iem-dsp = { path = "../iem-dsp" }
+astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.2.0" }

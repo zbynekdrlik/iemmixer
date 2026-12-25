@@ -79,7 +79,7 @@ const fn off(kind: BandKind, freq_hz: f64, bw_oct: f64) -> EqBand {
 }
 
 impl Default for Eq {
-    /// ReaEQ's standard flat layout (`iem_dsp::eq::EqParams::standard_flat`).
+    /// ReaEQ's standard flat layout (`astack_eq::EqParams::standard_flat`).
     fn default() -> Self {
         Self {
             gain_db: 0.0,
@@ -264,16 +264,16 @@ mod tests {
 
     #[test]
     fn eq_default_is_the_reaeq_standard_flat() {
-        let dsp = iem_dsp::eq::EqParams::standard_flat();
+        let dsp = astack_eq::EqParams::standard_flat();
         let ours = Eq::default();
         assert_eq!(ours.gain_db, 0.0);
         assert_eq!(dsp.global_gain, 1.0);
         for (a, b) in ours.bands.iter().zip(dsp.bands.iter()) {
             let kind = match b.kind {
-                iem_dsp::eq::BandKind::HighPass => BandKind::HighPass,
-                iem_dsp::eq::BandKind::LowShelf => BandKind::LowShelf,
-                iem_dsp::eq::BandKind::Peak => BandKind::Peak,
-                iem_dsp::eq::BandKind::HighShelf => BandKind::HighShelf,
+                astack_eq::BandKind::HighPass => BandKind::HighPass,
+                astack_eq::BandKind::LowShelf => BandKind::LowShelf,
+                astack_eq::BandKind::Peak => BandKind::Peak,
+                astack_eq::BandKind::HighShelf => BandKind::HighShelf,
             };
             assert_eq!(a.kind, kind);
             assert_eq!(a.freq_hz, b.freq_hz);

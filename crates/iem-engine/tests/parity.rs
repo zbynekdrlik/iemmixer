@@ -17,8 +17,8 @@ mod common;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use astack_pan::reaper::{gains, send_gains};
 use iem_audio_io::{Offline, Planar};
-use iem_dsp::pan::{gains, send_gains};
 use iem_engine::cmd::{RtOp, push_group};
 use iem_engine::core::{Core, Flags};
 use iem_engine::rt::{Options, Processor};
