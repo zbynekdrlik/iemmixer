@@ -118,12 +118,14 @@ class IemRootTests(unittest.TestCase):
             self.assertIn("iem-root:", r.stderr)
         self.assertFalse(self.log.exists(), "nothing was remounted")
 
-    def test_persist_takes_the_dantesync_binary_and_nothing_beside_it(self) -> None:
+    def test_persist_takes_the_two_binaries_and_nothing_beside_them(self) -> None:
         # dstack#602: dsync's binary is outside the stack's folders; without
         # it here the next boot brings the old version back.
-        path = "/usr/local/bin/dantesync"
-        self.assertEqual(self.mod.check_path(path), Path(path))
+        # The mDNS hub's too (#179).
+        for path in ("/usr/local/bin/dantesync", "/usr/local/bin/dmdns"):
+            self.assertEqual(self.mod.check_path(path), Path(path))
         for other in ("/usr/local/bin", "/usr/local/bin/dantesync-1.18.0", "/usr/local/bin/dantesync/x",
+                      "/usr/local/bin/dmdns/x", "/usr/local/bin/dmdns-1.0.2",
                       "/usr/local/sbin/iem-root"):
             with self.assertRaises(self.mod.Refused, msg=other):
                 self.mod.check_path(other)

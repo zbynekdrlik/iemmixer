@@ -143,6 +143,8 @@ class Box:
             return 0, b"enabled\n" * len(nb.ENABLED), b""
         if command == "dantesync --version":
             return 0, b"dantesync 1.2.3\n", b""
+        if command == "dmdns --version":
+            return 0, b"dmdns 7.8.9\n", b""
         if command == "cloudflared --version":
             return 0, b"cloudflared version 2026.1.0\n", b""
         self.test.fail(f"an unexpected box command: {command}")
@@ -166,7 +168,8 @@ class Base(unittest.TestCase):
             path = root / key
             path.write_text("name = 'synthetic'\nstate_file = '/x'\n")
             files[key] = str(path)
-        self.env = {"GEN3_HOST": OLD, "GEN3_DANTESYNC_VERSION": "v1.2.3", "GEN3_DANTESYNC_SHA256": "b" * 64,
+        (root / "GEN3_DANTESYNC_CONFIG").write_text('{"machine": {"name": "box-test"}}')
+        self.env = {"GEN3_HOST": OLD, "GEN3_DMDNS_VERSION": "v7.8.9", "GEN3_DMDNS_SHA256": "d" * 64, "GEN3_DANTESYNC_VERSION": "v1.2.3", "GEN3_DANTESYNC_SHA256": "b" * 64,
                     "GEN3_CLOUDFLARED_VERSION": "2026.1.0", "GEN3_CLOUDFLARED_SHA256": "c" * 64, **files}
         self.bundle = root / "bundle"
         self.bundle.mkdir()
@@ -267,13 +270,28 @@ class NewBoxTests(Base):
     def test_the_steps_run_in_the_cookbook_s_order_and_the_box_ends_verified(self) -> None:
         self.fresh()
         self.assertEqual(self.new_box(), 0)
-        self.assertEqual(self.scripts(), ["install-dantesync.sh", "provision.sh", "deploy.sh", "install-cloudflared.sh"])
+        self.assertEqual(self.scripts(), ["install-dantesync.sh", "install-dmdns.sh", "provision.sh", "deploy.sh",
+                                          "install-cloudflared.sh"])
         cmds = self.box.commands(NEW)
         self.assertLess(cmds.index(nb.REBOOT), cmds.index(nb.data.RECEIVE))
         self.assertLess(cmds.index(nb.data.RECEIVE), cmds.index(nb.START))
         self.assertEqual(self.box.credential, PEPPER)
         self.assertEqual(self.ip.emitted[-1]["gen3_new_box"]["pass"], 1)
         self.assertTrue((self.box.new_engine / "current.json").is_file())
+
+    def test_the_mdns_hub_gets_dantesync_s_machine_name(self) -> None:
+        self.new_box()
+        words = next(c for c in self.ip.calls if any(w.endswith("install-dmdns.sh") for w in c))
+        self.assertEqual(words[2:], ["--host", NEW, "--version", "v7.8.9", "--sha256", "d" * 64, "--machine",
+                                     "box-test"])
+
+    def test_a_dantesync_config_without_a_machine_name_changes_nothing(self) -> None:
+        for text in ("{}", '{"machine": {"name": ""}}', '{"machine": 1}', "no json"):
+            Path(self.env["GEN3_DANTESYNC_CONFIG"]).write_text(text)
+            with self.subTest(text=text), self.assertRaisesRegex(Ip.StepError, "no machine.name"):
+                self.new_box()
+        self.assertEqual(self.box.sent, [])
+        self.assertEqual(self.scripts(), [])
 
     def test_the_running_box_is_only_read(self) -> None:
         self.assertEqual(self.new_box(), 0)
@@ -327,10 +345,11 @@ class NewBoxTests(Base):
 
     def test_any_other_provision_failure_stops(self) -> None:
         self.ip.fail["provision.sh"] = "provision.sh failed (exit 1): verify_box.py found the box not"
-        self.box.verify.update({"pass": 0, "state": 0})
-        with self.assertRaises(Ip.StepError) as e:
-            self.new_box()
-        self.assertIn("state", str(e.exception))
+        for check in ("state", "mdns_hub"):
+            self.box.verify.update({**GOOD, "pass": 0, check: 0})
+            with self.assertRaises(Ip.StepError) as e:
+                self.new_box()
+            self.assertIn(check, str(e.exception))
         self.ip.fail["provision.sh"] = "provision.sh failed (exit 1): provision-root.sh failed"
         with self.assertRaises(Ip.StepError):
             self.new_box()
@@ -397,8 +416,9 @@ class DriftTests(Base):
                 ("verify:journal", lambda: self.box.verify.update(journal=0)),
                 ("realtime_running", lambda: self.box.verify.update(realtime_running=0)),
                 ("boot:iem-engine", lambda: self.box.overrides.update(
-                    {"systemctl is-enabled " + " ".join(nb.ENABLED): (1, b"disabled\nenabled\nenabled\nenabled\n", b"")})),
+                    {"systemctl is-enabled " + " ".join(nb.ENABLED): (1, b"disabled\n" + b"enabled\n" * 4, b"")})),
                 ("version:dantesync", lambda: self.box.overrides.update({"dantesync --version": (0, b"0.0.1\n", b"")})),
+                ("version:dmdns", lambda: self.box.overrides.update({"dmdns --version": (0, b"dmdns 7.8.8\n", b"")})),
                 ("version:cloudflared", lambda: self.box.overrides.update({"cloudflared --version": (127, b"", b"")}))):
             with self.subTest(word=word):
                 saved = (dict(self.box.sums), dict(self.ip.fail), dict(self.box.verify), dict(self.box.overrides))

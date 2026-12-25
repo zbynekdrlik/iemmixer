@@ -68,6 +68,9 @@ with a fixed reason
   both its rules, `limit rate over 10/second` and `limit rate over 50/second`:
   the box's own mDNS to the group is capped, so it never floods the Dante
   network.
+- mdns_hub: dmdns (dstack's one Dante mDNS process, #179) enabled and active,
+  its status on 127.0.0.1:8712 with health ok, and, while the engine runs, `iem-engine`
+  among the apps linked to it.
 
 `tpm2` is 1 when `systemd-creds has-tpm2` says the box has a usable TPM2: the
 key `--with-key=auto` sealed the pepper with besides the host key.
@@ -97,7 +100,7 @@ TIME_UNITS = ("systemd-timesyncd.service", "chrony.service", "ntp.service", "tim
               "ptp4l.service", "phc2sys.service", "statime.service")
 APT_UNITS = ("unattended-upgrades.service", "apt-daily.timer", "apt-daily-upgrade.timer")
 SLEEP_UNITS = ("sleep.target", "suspend.target", "hibernate.target", "hybrid-sleep.target")
-OTHER_UNITS = ("dantesync.service", "iem-napi.service", "irqbalance.service", "iem-mdns-cap.service")
+OTHER_UNITS = ("dantesync.service", "iem-napi.service", "irqbalance.service", "iem-mdns-cap.service", "dmdns.service")
 UNITS = (*STACK, *TIME_UNITS, *APT_UNITS, *SLEEP_UNITS, *OTHER_UNITS)
 KERNEL_PACKAGES = ("linux-generic*", "linux-image-generic*", "linux-headers-generic*", "linux-image-realtime*")
 REALTIME_PACKAGE = "linux-image-realtime"
@@ -138,10 +141,11 @@ IDLE_STATES = (2, 3, 4)   # C6, C8, C10 on the N100
 WAKE_DEVICE = "/dev/cpu_dma_latency"
 WAKE_GRANT = f"z {WAKE_DEVICE} 0660 root iemmixer - -"
 MDNS_TABLE = ("inet", "dstack_mdns_cap")
+MDNS_HUB = "http://127.0.0.1:8712/api/status"
 MDNS_RATES = ("limit rate over 10/second", "limit rate over 50/second")
 IDLE_OFF = (*(f"w /sys/devices/system/cpu/cpu*/cpuidle/state{n}/disable - - - - 1" for n in IDLE_STATES), WAKE_GRANT)
 CHECKS = ("user", "units", "boot", "sudoers", "pepper", "no_test_pepper", "state", "journal", "realtime", "apt",
-          "sleep", "swap", "clock", "napi", "nic_standard", "display", "idle", "mdns_cap")
+          "sleep", "swap", "clock", "napi", "nic_standard", "display", "idle", "mdns_cap", "mdns_hub")
 
 
 class Failed(Exception):
@@ -582,6 +586,27 @@ def check_mdns_cap(box: Box) -> None:
     for rate in MDNS_RATES:
         if rate not in r.stdout:
             raise Failed(f"the mDNS cap's table has no '{rate}' rule")
+
+
+def check_mdns_hub(box: Box) -> None:
+    """The box's one Dante mDNS process (#179): up, well, and a running
+    engine's device announced through it (a provision runs with the stack
+    stopped). A device that started without the hub keeps its own mDNS until
+    its next start."""
+    unit = box.unit("dmdns.service")
+    if unit.get("UnitFileState") != "enabled" or unit.get("ActiveState") != "active":
+        raise Failed("dmdns is not enabled and active (install-dmdns.sh)")
+    r = run("curl", "-fsS", "--max-time", "3", MDNS_HUB)
+    if r.returncode != 0:
+        raise Failed("dmdns does not answer its status")
+    status = json.loads(r.stdout)
+    if not isinstance(status, dict) or status.get("health") != "ok":
+        raise Failed("dmdns's health is not ok")
+    apps = status.get("apps")
+    if box.unit("iem-engine.service").get("ActiveState") != "active":
+        return
+    if not isinstance(apps, list) or "iem-engine" not in apps:
+        raise Failed("the engine's device does not use dmdns (it looks only at its start: restart iem-engine)")
 
 
 def tpm2() -> int:

@@ -9,9 +9,10 @@ the lower on purpose:
   iem-root persist <path>...  copy what a deploy installed (live, in the
                               overlay) into the lower, so the next boot runs
                               it: only under /opt/iemmixer, /etc/iemmixer and
-                              /etc/systemd/system, and the one file
+                              /etc/systemd/system, and the two files
                               /usr/local/bin/dantesync (dsync's own roll,
-                              dstack#602). Each file and link is
+                              dstack#602) and /usr/local/bin/dmdns
+                              (install-dmdns.sh, #179). Each file and link is
                               written beside its target, synced and renamed
                               over it, so a power cut leaves the old or the
                               new, never a half. Nothing is deleted.
@@ -41,9 +42,9 @@ from pathlib import Path
 
 LOWER = Path(os.environ.get("IEM_ROOT_LOWER", "/media/root-ro"))
 MOUNTS = Path(os.environ.get("IEM_ROOT_MOUNTS", "/proc/self/mountinfo"))
-DANTESYNC = Path("/usr/local/bin/dantesync")   # a file: nothing is under it
+BINARIES = (Path("/usr/local/bin/dantesync"), Path("/usr/local/bin/dmdns"))   # files: nothing is under them
 ALLOWED = (Path("/opt/iemmixer"), Path("/etc/iemmixer"), Path("/etc/systemd/system"),
-           DANTESYNC)
+           *BINARIES)
 ONCE_KEY = "iem_once"
 MAINT = "overlayroot=disabled"
 SUFFIX = ".iem-root-new"
@@ -85,7 +86,8 @@ def check_path(raw: str) -> Path:
     if not raw.startswith("/") or any(part in ("..", ".") for part in raw.split("/")):
         raise Refused(f"{raw}: not an absolute path without . or ..")
     path = Path(raw)
-    if not any(path == top or top in path.parents for top in ALLOWED) or DANTESYNC in path.parents:
+    if not any(path == top or top in path.parents for top in ALLOWED) or any(
+            binary in path.parents for binary in BINARIES):
         raise Refused(f"{raw}: outside {', '.join(map(str, ALLOWED))}")
     return path
 

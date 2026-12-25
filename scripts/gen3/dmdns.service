@@ -1,0 +1,51 @@
+# dstack's mDNS hub on the Gen 3 box (#179, dstack#612): the one process that
+# announces and answers for the box's Dante device; installed by
+# scripts/gen3/install-dmdns.sh with dstack's released binary. The sandbox
+# lines are dstack's own unit's (v1.0.2, tools/linux/dmdns.service).
+#
+# The device looks for the hub once, at its start (127.0.0.1:18699), and runs
+# its own mDNS without one. So this unit counts as started only once that port
+# listens (at most 5 s, then started all the same: ExecStartPost's `-`), and
+# iem-engine.service starts after it, by order only: a hub that is missing or
+# down never holds the band's audio back. It restarts 1 s after any exit, and
+# the device registers again within a second; no audio goes through it.
+#
+# Public repository (P6): the machine's name for the rig's status page comes
+# from /etc/iemmixer/dmdns.env (IEM_MACHINE=), written by the installer.
+# Never PrivateNetwork= or IPAddressDeny=: its sockets are the Dante leg's.
+
+[Unit]
+Description=iemmixer Gen 3: the box's one Dante mDNS process (dstack dmdns)
+Documentation=https://github.com/zbynekdrlik/iemmixer/blob/main/.claude/rules/gen3-new-box.md
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+# Ahead of a login on the shared CPU, as the device's own mDNS was (#171).
+Slice=iem.slice
+EnvironmentFile=/etc/iemmixer/dmdns.env
+Environment=RUST_LOG=info
+ExecStart=/usr/local/bin/dmdns --api 0.0.0.0:8712 --machine ${IEM_MACHINE}
+# A look at the socket table, never a connect: the hub counts one as a refused link. A hub that
+# ended is not waited for: the engine's own restart would wait with it.
+ExecStartPost=-/bin/sh -c 'for n in $$(seq 50); do kill -0 $$MAINPID || exit 1; ss -Hltn "sport = :18699" | grep -q . && exit 0; sleep 0.1; done; exit 1'
+Restart=always
+RestartSec=1
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=yes
+RestrictRealtime=yes
+
+[Install]
+WantedBy=multi-user.target
