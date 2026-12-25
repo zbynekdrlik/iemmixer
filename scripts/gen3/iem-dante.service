@@ -23,6 +23,8 @@ Description=iemmixer Gen 3 Dante device (phase D: the service user, flows on PTP
 Documentation=https://github.com/zbynekdrlik/iemmixer/blob/main/.claude/rules/gen3.md
 Wants=network-online.target
 After=network-online.target
+# The device looks for the mDNS hub only at its start; order only (#179).
+After=dmdns.service
 # The engine (iem-engine.service) hosts the same device: never both.
 Conflicts=iem-engine.service
 # A crash loop stays down: a fourth start within ten minutes is refused

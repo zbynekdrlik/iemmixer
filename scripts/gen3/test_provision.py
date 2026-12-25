@@ -101,7 +101,7 @@ SWAPS_HEADER = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"
 STEPS = ("user", "folders", "state", "pepper", "phase-c", "journal", "realtime", "apt", "sleep", "swap", "clock",
          "nic-standard", "napi", "display", "idle", "mdns_cap", "stack", "sudoers")
 CHECKS = ("user", "units", "boot", "sudoers", "pepper", "no_test_pepper", "state", "journal", "realtime", "apt",
-          "sleep", "swap", "clock", "napi", "nic_standard", "display", "idle", "mdns_cap")
+          "sleep", "swap", "clock", "napi", "nic_standard", "display", "idle", "mdns_cap", "mdns_hub")
 # verify's information beside the checks, never part of pass.
 INFO = ("tpm2", "realtime_running", "root_protected")
 # The realtime step on a 4-CPU box (#72 phase F): the kernel the stand-in
@@ -787,6 +787,13 @@ elif name == "sudo":
                     print(os.path.join(folder, leaf)[len(ROOT):])
         sys.exit(0)
     fail("a password is required")
+elif name == "curl":
+    if args != ["-fsS", "--max-time", "3", "http://127.0.0.1:8712/api/status"]:
+        fail("no stand-in for this curl", 97)
+    hub = os.path.join(ROOT, "fake-hub.json")
+    if not os.path.exists(hub):
+        sys.exit(7)
+    print(open(hub, encoding="utf-8").read())
 else:
     fail("no stand-in for this name", 97)
 '''
@@ -794,7 +801,7 @@ else:
 FAKE_NAMES = ("id", "getent", "groupadd", "useradd", "usermod", "install", "stat", "systemctl", "timedatectl",
               "dpkg-query", "apt-mark", "apt-get", "systemd-creds", "visudo", "fallocate", "mkswap", "swapon",
               "chrt", "taskset", "sudo", "find", "chown", "systemd-tmpfiles", "nproc", "uname", "update-grub",
-              "grub-editenv", "grub-set-default", "ethtool", "udevadm", "nft")
+              "grub-editenv", "grub-set-default", "ethtool", "udevadm", "nft", "curl")
 
 
 def stat_line(pid: str, comm: str, policy: int, priority: int) -> str:
@@ -1054,6 +1061,9 @@ class World(unittest.TestCase):
         for name in (*STACK, "iem-alarm@.service", "iem-restart-alarm@.service", "iem.slice"):
             shutil.copyfile(HERE / name, self.root / "etc/systemd/system" / name)
         self.run_fake("systemctl", "daemon-reload")
+        # What install-dmdns.sh leaves, the engine linked (#179).
+        self.set_unit("dmdns.service", LoadState="loaded", UnitFileState="enabled", ActiveState="active")
+        write(self.root / "fake-hub.json", json.dumps({"health": "ok", "apps": ["iem-engine"]}))
 
     def run_fake(self, name: str, *args: str) -> None:
         subprocess.run([str(self.bin / name), *args], env=self.env, check=True, capture_output=True)
@@ -2229,6 +2239,8 @@ class VerifyTests(World):
                      "a CPU may enter deep idle"),
             "mdns_cap": (db_change(lambda db: db["nft"].pop(MDNS_TABLE)),
                          "the mDNS cap's table is not loaded (sudo -n /usr/sbin/nft list table)"),
+            "mdns_hub": (lambda: write(self.root / "fake-hub.json", json.dumps({"health": "ok", "apps": ["dtray"]})),
+                         "the engine's device does not use dmdns (it looks only at its start: restart iem-engine)"),
             "nic_standard": (lambda: write(self.root / "fake-nic-check.json", json.dumps({"rc": 1, "out": (
                 "PASS  ethz9  ring:rx  expected=256  actual=256\n"
                 "FAIL  ethz90  feature:tcp-segmentation-offload  expected=off  actual=on  (x)\n"
@@ -2377,6 +2389,18 @@ class VerifyTests(World):
              "iem-mdns-cap is not enabled and active"),
             ("mdns_cap", unit("iem-mdns-cap.service", ActiveState="failed"),
              "iem-mdns-cap is not enabled and active"),
+            ("mdns_hub", unit("dmdns.service", UnitFileState="disabled"),
+             "dmdns is not enabled and active (install-dmdns.sh)"),
+            ("mdns_hub", unit("dmdns.service", ActiveState="activating"),
+             "dmdns is not enabled and active (install-dmdns.sh)"),
+            ("mdns_hub", lambda: (self.root / "fake-hub.json").unlink(), "dmdns does not answer its status"),
+            ("mdns_hub", lambda: write(self.root / "fake-hub.json", "<html>"),
+             "could not be read (JSONDecodeError)"),
+            ("mdns_hub", lambda: write(self.root / "fake-hub.json", "[]"), "dmdns's health is not ok"),
+            ("mdns_hub", lambda: write(self.root / "fake-hub.json", '{"health":"warn","apps":["iem-engine"]}'),
+             "dmdns's health is not ok"),
+            ("mdns_hub", lambda: write(self.root / "fake-hub.json", '{"health":"ok"}'),
+             "the engine's device does not use dmdns (it looks only at its start: restart iem-engine)"),
             ("mdns_cap", drop_rule("10/second"),
              "the mDNS cap's table has no 'limit rate over 10/second' rule"),
             ("mdns_cap", drop_rule("50/second"),

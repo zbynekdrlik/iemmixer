@@ -13,7 +13,7 @@ secrets, so it stays there: never in this repo, never in the ops repo.
 
 **`iempc gen3-new-box --host <admin@fresh> --bundle <dir> --sha <40 hex>
 [--iface <name>] [--from-backup <stamp>]`** (dev time, locked): a fresh OS to
-the band's state, in this order: install-dantesync.sh; the stack stopped;
+the band's state, in this order: install-dantesync.sh; install-dmdns.sh; the stack stopped;
 provision.sh; one reboot when the realtime kernel does not run yet; deploy.sh
 --new-box with the spare's device config and the band's site; the stack stopped;
 band_receive.py and the pepper, from the running box or from a backup; the
@@ -25,13 +25,13 @@ the serving box, the same name would be a second device the band's receivers
 can resolve. Taking the band over is a separate step
 (the cookbook, section 6).
 
-A fresh box's provision exits 1 by design: verify_box.py names `units` and
-`napi` until the first deploy. Only those two are let through.
+A fresh box's provision exits 1 by design: verify_box.py names `units`,
+`napi` and `mdns_hub` until the first deploy. Only those are let through.
 
 **`iempc gen3-drift`** (dev time, locked; reads only): the box against this
 checkout. Files by sha256, the build (a commit after it that changes no crate
 is no drift), verify_box.py, the units that start at boot, the device config,
-the pinned dantesync and cloudflared. Exit 1 on any difference, each named.
+the pinned dantesync, dmdns and cloudflared. Exit 1 on any difference, each named.
 
 stdout: one JSON object of counts and fixed words; no host, no value (P6)."""
 from __future__ import annotations
@@ -65,8 +65,9 @@ REBOOT = "sudo -n systemctl reboot"
 HEALTH = "/opt/iemmixer/bin/iem-dante-dev health"
 BOOT_ID = "cat /proc/sys/kernel/random/boot_id"
 ROUTE = "ip -o -4 route show default"
-ENABLED = ("iem-engine", "iem-server", "iem-napi", "dantesync")
+ENABLED = ("iem-engine", "iem-server", "iem-napi", "dantesync", "dmdns")
 VERSIONS = (("dantesync", "dantesync --version", "GEN3_DANTESYNC_VERSION"),
+            ("dmdns", "dmdns --version", "GEN3_DMDNS_VERSION"),
             ("cloudflared", "cloudflared --version", "GEN3_CLOUDFLARED_VERSION"))
 # What a box holds of this checkout: the path there, the file in scripts/gen3.
 CHECKOUT_FILES = {
@@ -80,6 +81,7 @@ CHECKOUT_FILES = {
     "/etc/systemd/system/iem-napi.service": "iem-napi.service",
     "/etc/systemd/system/iem-mdns-cap.service": "iem-mdns-cap.service",
     "/etc/iemmixer/dante-mdns-cap.nft": "dante-mdns-cap.nft",
+    "/etc/systemd/system/dmdns.service": "dmdns.service",
     "/usr/local/lib/iemmixer/napi-priority": "napi-priority",
     "/usr/local/lib/iemmixer/nic-standard-apply": "nic-standard-apply",
     "/opt/iemmixer/lib/band_receive.py": "band_receive.py",
@@ -99,13 +101,13 @@ HEALTHY_S = 60
 PROBE_S = 3
 SSH_LOST = 255
 # verify_box.py's checks a box no deploy has reached fails, by design.
-BEFORE_DEPLOY = {"units", "napi"}
+BEFORE_DEPLOY = {"units", "napi", "mdns_hub"}
 STAMP = re.compile(r"[0-9]{8}T[0-9]{6}")
 # The nightly backups kept (#72): about 0.8 MB of the band's secrets each; older stamps are deleted.
 KEEP_BACKUPS = 30
 HOST = re.compile(r"[A-Za-z0-9_.@-]{1,128}")
 NEW_BOX_KEYS = ("GEN3_HOST", "GEN3_DEVICE_CONFIG", "GEN3_SITE_FILE", "GEN3_ROSTER_FILE", "GEN3_DANTESYNC_CONFIG",
-                "GEN3_DANTESYNC_VERSION", "GEN3_DANTESYNC_SHA256", "GEN3_CLOUDFLARED_VERSION",
+                "GEN3_DANTESYNC_VERSION", "GEN3_DANTESYNC_SHA256", "GEN3_DMDNS_VERSION", "GEN3_DMDNS_SHA256", "GEN3_CLOUDFLARED_VERSION",
                 "GEN3_CLOUDFLARED_SHA256")
 FILE_KEYS = ("GEN3_DEVICE_CONFIG", "GEN3_SITE_FILE", "GEN3_ROSTER_FILE", "GEN3_DANTESYNC_CONFIG")
 
@@ -384,6 +386,17 @@ def band_onto(ctx, ip, host: str, raw: bytes, manifest: dict[str, str], value: b
         ip.pause(ctx, PROBE_S)
 
 
+def machine_name(ip, config: str) -> str:
+    """The rig's name of this machine, from dantesync's config: the mDNS hub reports the same (#179)."""
+    try:
+        name = json.loads(Path(config).read_text(encoding="utf-8"))["machine"]["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        name = None
+    if not isinstance(name, str) or not name:
+        raise ip.StepError("GEN3_DANTESYNC_CONFIG has no machine.name")
+    return name
+
+
 def install(ctx, ip, script: str, words: list[str]) -> None:
     ip.guarded(["bash", str(GEN3 / script), *words], "", INSTALL_S, ctx.watch(abandon=False),
                env=deploy.deploy_env(ip))
@@ -395,10 +408,14 @@ def run_new_box(ctx, ip) -> int:
     s = settings(ip, ctx.env)
     host, sha, bundle = arguments(ip, args, s)
     clean_checkout(ip, sha)
+    machine = machine_name(ip, s["GEN3_DANTESYNC_CONFIG"])
     stored = load_backup(ip, backups(ip), args.from_backup) if args.from_backup else None
     say("gen3-new-box: dantesync")
     install(ctx, ip, "install-dantesync.sh", ["--host", host, "--version", s["GEN3_DANTESYNC_VERSION"], "--sha256",
                                               s["GEN3_DANTESYNC_SHA256"], "--config", s["GEN3_DANTESYNC_CONFIG"]])
+    say("gen3-new-box: dmdns")
+    install(ctx, ip, "install-dmdns.sh", ["--host", host, "--version", s["GEN3_DMDNS_VERSION"], "--sha256",
+                                          s["GEN3_DMDNS_SHA256"], "--machine", machine])
     say("gen3-new-box: provision")
     stop_stack(ip, host)
     provision(ctx, ip, s, host)
