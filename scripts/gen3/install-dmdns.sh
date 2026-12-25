@@ -176,4 +176,4 @@ if [ -n "$copy" ]; then
     die "dmdns runs, but its copy into the read-only root failed (sudo $PERSIST on the box): the next boot runs without it"
   echo "install-dmdns.sh: ${persisted##*$'\n'}"
 fi
-echo "install-dmdns.sh: dmdns $semver runs, health ok; the device takes it at the engine's next start: sudo systemctl restart iem-engine"
+echo "install-dmdns.sh: dmdns $semver runs, health ok; a running device moves to it within 10 s"
