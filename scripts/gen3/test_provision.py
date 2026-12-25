@@ -2397,7 +2397,7 @@ class VerifyTests(World):
             ("mdns_hub", lambda: write(self.root / "fake-hub.json", "<html>"),
              "could not be read (JSONDecodeError)"),
             ("mdns_hub", lambda: write(self.root / "fake-hub.json", "[]"), "dmdns's health is not ok"),
-            ("mdns_hub", lambda: write(self.root / "fake-hub.json", '{"health":"warn","apps":["iem-engine"]}'),
+            ("mdns_hub", lambda: write(self.root / "fake-hub.json", '{"health":"bad","apps":["iem-engine"]}'),
              "dmdns's health is not ok"),
             ("mdns_cap", drop_rule("10/second"),
              "the mDNS cap's table has no 'limit rate over 10/second' rule"),
@@ -2518,6 +2518,10 @@ class VerifyTests(World):
             with self.subTest(apps=apps):
                 write(self.root / "fake-hub.json", json.dumps({"health": "ok", "apps": apps}))
                 self.assertEqual(self.verify_line(self.verify())["mdns_hub"], passes)
+        # The minute after an engine's start: its first lookups pass the box's
+        # own mDNS cap, and the hub warns of the ones the cap dropped.
+        write(self.root / "fake-hub.json", json.dumps({"health": "warn", "apps": ["iem-engine"]}))
+        self.assertEqual(self.verify_line(self.verify())["mdns_hub"], 1)
 
     def test_before_the_first_phase_d_deploy_units_fails(self) -> None:
         # Phase C's units without their drop-ins name no user: verify says so
