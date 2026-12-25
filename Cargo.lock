@@ -904,8 +904,8 @@ checksum = "669a445ee724c5c69b1b06fe0b63e70a1c84bc9bb7d9696cd4f4e3ec45050408"
 
 [[package]]
 name = "dstack"
-version = "1.0.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
+version = "1.0.7"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.7#58308775f99e5718e3fd04c44fe434831de6fd33"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -928,8 +928,8 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "1.0.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
+version = "1.0.7"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.7#58308775f99e5718e3fd04c44fe434831de6fd33"
 
 [[package]]
 name = "dsync-ptp"
@@ -2382,7 +2382,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.7#58308775f99e5718e3fd04c44fe434831de6fd33"
 dependencies = [
  "fastrand",
  "flume",

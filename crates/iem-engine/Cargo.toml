@@ -34,7 +34,7 @@ triple_buffer = "9"
 # clock. GPL-3.0-or-later, as the engine already is (the limiter); never
 # linked by iem-server outside its tests.
 # The Dante device lives in dstack (all Dante code, #72 2026-10-30).
-iem-dante = { package = "dstack", git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
+iem-dante = { package = "dstack", git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.7" }
 
 [dev-dependencies]
 iem-golden = { path = "../iem-golden" }

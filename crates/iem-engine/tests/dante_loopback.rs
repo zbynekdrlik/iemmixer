@@ -127,6 +127,7 @@ fn device(dir: &Path) -> Device {
         latency_ns: 1_000_000,
         block: BLOCK,
         work_margin: WORK_MARGIN,
+        rx_work_margin: None,
         tx_latency_ns: None,
         tx_margin_ns: TX_MARGIN_NS,
         tx_fpp_max: FPP_MAX,
