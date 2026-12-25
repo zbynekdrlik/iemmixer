@@ -266,6 +266,12 @@ class UnitTests(unittest.TestCase):
             for key in ("Requires", "Wants", "BindsTo", "PartOf", "Requisite", "Upholds"):
                 self.assertNotIn("dmdns", " ".join(unit.get(key, [])), (name, key))
 
+    def test_the_hub_starts_once_the_box_has_its_address(self) -> None:
+        # It reads the machine's addresses for its status only at its start:
+        # after a boot before the network it named none.
+        for key in ("Wants", "After"):
+            self.assertEqual(self.unit["Unit"].get(key), ["network-online.target"], key)
+
     def test_the_hub_counts_as_started_once_its_port_listens_within_a_bound(self) -> None:
         line = one(self.unit, "Service", "ExecStartPost")
         self.assertTrue(line.startswith("-/bin/sh -c '"), "a hub that never listens must not fail the unit")
