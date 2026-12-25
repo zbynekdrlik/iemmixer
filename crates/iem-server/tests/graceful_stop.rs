@@ -61,13 +61,21 @@ fn bound_port(server: &mut Server, what: &str) -> u16 {
 
 /// One `GET /api/version` on its own connection; the status line.
 fn version_status(port: u16) -> Option<String> {
+    get(port, "/api/version")?
+        .lines()
+        .next()
+        .map(str::to_string)
+}
+
+/// One `GET` on its own connection; the whole answer.
+fn get(port: u16, path: &str) -> Option<String> {
     let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-    s.write_all(b"GET /api/version HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-        .ok()?;
+    let ask = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    s.write_all(ask.as_bytes()).ok()?;
     let mut text = String::new();
     s.read_to_string(&mut text).ok()?;
-    text.lines().next().map(str::to_string)
+    Some(text)
 }
 
 /// The server on a free port with an empty site in a temp directory, once
@@ -287,10 +295,39 @@ fn the_certificate_next_to_the_site_serves_https() {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(
-        !server.log().contains("cert files not found"),
+        !server.log().contains("no usable certificate"),
         "{}",
         server.log()
     );
+}
+
+/// With `[acme]` the keeper runs: what it says is what `/api/site` gives, and
+/// it looks for the token among systemd's credentials. This one is no token,
+/// so nobody outside is asked.
+#[cfg(feature = "tls")]
+#[test]
+fn the_site_tells_how_it_stands_with_the_kept_certificate() {
+    let credentials = tempfile::tempdir().unwrap();
+    std::fs::write(credentials.path().join("pepper"), [7; 32]).unwrap();
+    std::fs::write(credentials.path().join("iemmixer-cloudflare"), "no\n").unwrap();
+    let server = launch(
+        tempfile::tempdir().unwrap(),
+        "tls = true\nhttps_port = 0\nhttps_domain = \"mixer.example.org\"\n[acme]\n",
+        &[("CREDENTIALS_DIRECTORY", credentials.path().into())],
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let site = get(server.port, "/api/site").unwrap_or_default();
+        if site.contains("iemmixer-cloudflare: a token is") {
+            assert!(
+                site.contains("\"certificate\":{\"expires\":null,"),
+                "{site}"
+            );
+            return;
+        }
+        assert!(Instant::now() < deadline, "{site}\n{}", server.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// The HTTPS port (the band's 443) closes with the HTTP one, while an

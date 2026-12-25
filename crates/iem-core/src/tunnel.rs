@@ -16,25 +16,22 @@ pub struct SiteLinks {
     pub lan_url: Option<String>,
     #[serde(default)]
     pub public_host: Option<String>,
-    /// The ACME keeper's status of `public_host`'s certificate (#91);
+    /// How it stands with `public_host`'s certificate that the server keeps;
     /// absent without `[acme]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certificate: Option<CertStatus>,
 }
 
-/// What the ACME keeper (#91) knows of the certificate it keeps.
+/// What the keeper of the certificate (`iem_server::https`) knows of it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CertStatus {
     /// The served certificate's end of validity (Unix seconds); `None`
-    /// while no certificate of the name is stored.
+    /// while the keeper has none.
     #[serde(default)]
     pub expires: Option<i64>,
-    /// Why the last attempt failed; `None` after a success or before any.
+    /// Why there is no certificate, or no newer one; `None` while all is well.
     #[serde(default)]
     pub last_error: Option<String>,
-    /// Failed attempts in a row.
-    #[serde(default)]
-    pub failures: u32,
 }
 
 const MEMBER_BANNER_PREFIX: &str = "Internetový prístup nefunguje";
@@ -162,19 +159,18 @@ mod tests {
         );
         let empty: SiteLinks = serde_json::from_str("{}").unwrap();
         assert_eq!(empty, SiteLinks::default());
-        // With the ACME keeper (#91): its status, read back the same.
+        // With a kept certificate: its status, read back the same.
         let kept = SiteLinks {
             certificate: Some(CertStatus {
                 expires: Some(1_900_000_000),
                 last_error: Some("HTTP 500".to_string()),
-                failures: 2,
             }),
             ..links
         };
         let json = serde_json::to_value(&kept).unwrap();
         assert_eq!(
             json["certificate"],
-            serde_json::json!({"expires": 1_900_000_000, "last_error": "HTTP 500", "failures": 2})
+            serde_json::json!({"expires": 1_900_000_000, "last_error": "HTTP 500"})
         );
         assert_eq!(serde_json::from_value::<SiteLinks>(json).unwrap(), kept);
     }

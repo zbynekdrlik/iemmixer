@@ -130,8 +130,7 @@ pub(crate) fn create_private(path: &Path, data: &[u8]) -> io::Result<()> {
 
 /// Replace `path` whole with `data`: a new owner-only (Unix) temporary file
 /// next to it, then a rename, so a crash never leaves half a secret. For the
-/// secrets that are meant to change (a rotated Cloudflare token, a renewed
-/// certificate key; #91, ported from fohmixer 9f3d440 `secrets.rs`). A
+/// secrets that are meant to change (the PIN hashes, the tokens' floor). A
 /// temporary file a crashed write left is removed first; one that cannot be
 /// removed fails the exclusive create below.
 pub(crate) fn replace_private(path: &Path, data: &[u8]) -> io::Result<()> {

@@ -35,27 +35,26 @@ fn valid_frame_origin(origin: &str) -> bool {
 
 /// Let's Encrypt's production directory: `[acme] directory`'s default.
 pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
-/// `[acme] propagation_s`'s default: the wait between writing the DNS-01
-/// record and asking the CA to check it (seconds).
+/// `[acme] propagation_s`'s default (seconds).
 pub const DEFAULT_PROPAGATION_S: u64 = 20;
 /// The longest allowed propagation wait (seconds).
 pub const MAX_PROPAGATION_S: u64 = 600;
 
-/// `[acme]` (#91): keep a certificate for `https_domain` from an ACME CA by
-/// DNS-01 through the Cloudflare DNS API (`iem_server::acme`). The
-/// Cloudflare token and the ACME account key are never in this file: they
-/// are sealed under the config dir (`iem-server cloudflare set-token`).
+/// `[acme]`: keep a certificate for `https_domain` from Let's Encrypt by
+/// DNS-01 through the Cloudflare DNS API (`iem_server::https`). The
+/// Cloudflare token is never in this file. The keys are those of the versions
+/// that asked the CA themselves: `deploy.sh --back` needs a file both take.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AcmeConfig {
-    /// The CA's directory URL (default [`LETS_ENCRYPT`]); https, or http
-    /// to a loopback address only (a test double).
+    /// The CA's directory URL: with any other than [`LETS_ENCRYPT`] no
+    /// certificate is kept, and the status says so.
     #[serde(default = "default_acme_directory")]
     pub directory: String,
-    /// The account's contact address (`owner@example.org`), optional.
+    /// No effect any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact: Option<String>,
-    /// Seconds between writing the challenge record and the CA's check.
+    /// No effect any more.
     #[serde(default = "default_propagation_s")]
     pub propagation_s: u64,
 }
@@ -78,9 +77,8 @@ fn default_propagation_s() -> u64 {
     DEFAULT_PROPAGATION_S
 }
 
-/// Whether a URL may be fetched by the server's ACME client: `https://…`,
-/// or `http://` to a loopback address (a test double), never plain http
-/// across a network.
+/// Whether `[acme] directory` can be one: `https://…`, or `http://` to a
+/// loopback address, never plain http across a network.
 pub fn acme_url_allowed(url: &str) -> bool {
     if let Some(rest) = url.strip_prefix("https://") {
         return !rest.is_empty() && !rest.starts_with('/');

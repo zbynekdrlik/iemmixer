@@ -19,11 +19,6 @@ allow = [
 confidence-threshold = 0.9
 unused-allowed-license = "allow"
 
-# aws-lc-sys (rustls' default aws-lc-rs crypto provider) is ISC AND (Apache-2.0 OR ISC) AND OpenSSL
-[[licenses.exceptions]]
-crate = "aws-lc-sys"
-allow = ["OpenSSL"]
-
 # D1(a): the MGA JS Limiter port is GPL-3.0-or-later; only the engine links it
 [[licenses.exceptions]]
 crate = "iem-limiter-mga"
@@ -65,4 +60,5 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # The shared sound processing is astack (#186), consumed by git tag.
 # All Dante code lives in dstack (#72, owner 2026-10-30), consumed by git tag;
 # dstack's dsync-ptp comes from dsync by git tag too (since dstack v0.5.4).
-allow-git = ["https://github.com/zbynekdrlik/astack", "https://github.com/zbynekdrlik/dstack", "https://github.com/zbynekdrlik/dsync"]
+# HTTPS under the public name is wstack's (#189), consumed by git tag.
+allow-git = ["https://github.com/zbynekdrlik/astack", "https://github.com/zbynekdrlik/dstack", "https://github.com/zbynekdrlik/dsync", "https://github.com/zbynekdrlik/wstack"]

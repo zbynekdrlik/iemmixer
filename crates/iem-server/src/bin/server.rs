@@ -18,7 +18,7 @@
 //!                                   stderr when not (a deploy runs it before it
 //!                                   stops anything)
 //!   iem-server cloudflare set-token refuses and names the systemd credential
-//!                                   that holds the ACME keeper's token (#91)
+//!                                   that holds the token of the certificate's keeper
 //!
 //! The site config is `$IEMMIXER_CONFIG` (default `iemmixer.toml`); runtime
 //! data and secrets live next to it. `IEMMIXER_ENGINE_PIPE` overrides the
@@ -174,7 +174,8 @@ fn run_server() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::from_default_env()
-                .add_directive("iem_server=info".parse()?),
+                .add_directive("iem_server=info".parse()?)
+                .add_directive("wstack_https=info".parse()?),
         )
         .init();
     tracing::info!("Starting the iemmixer server v{}", iem_core::VERSION);
