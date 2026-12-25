@@ -172,7 +172,7 @@ ROOT = os.environ["FAKE_ROOT"]
 name = os.path.basename(sys.argv[0])
 args = sys.argv[1:]
 DB = os.path.join(WORLD, "db.json")
-READS = {"id", "getent", "stat", "dpkg-query", "visudo", "sudo", "find", "nproc", "uname"}
+READS = {"id", "getent", "stat", "dpkg-query", "visudo", "sudo", "find", "nproc", "uname", "curl"}
 ETHTOOL_SETS = ("-K", "-A", "-C", "-G", "-s", "--set-eee")
 UNIT_DEFAULT = {"LoadState": "not-found", "UnitFileState": "", "ActiveState": "inactive", "User": "",
                 "DropInPaths": ""}
@@ -2515,12 +2515,13 @@ class VerifyTests(World):
 
     def test_before_the_first_phase_d_deploy_units_fails(self) -> None:
         # Phase C's units without their drop-ins name no user: verify says so
-        # until deploy.sh installs the service user's units.
+        # until deploy.sh installs the service user's units. The mDNS hub has
+        # no engine linked before that deploy either (#179).
         self.provisioned()
         r = self.verify()
         self.assertEqual(r.returncode, 1)
         line = self.verify_line(r)
-        self.assertEqual({k for k, v in line.items() if v == 0 and k not in INFO}, {"pass", "units"})
+        self.assertEqual({k for k, v in line.items() if v == 0 and k not in INFO}, {"pass", "units", "mdns_hub"})
         self.assertIn("verify_box: units: iem-engine.service does not run as iemmixer", r.stderr)
 
     def test_every_sudo_line_verify_sends_is_in_the_template(self) -> None:
