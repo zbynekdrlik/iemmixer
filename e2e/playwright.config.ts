@@ -17,15 +17,15 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: ["**/live/**", "**/mobile.spec.ts"],
+      testIgnore: ["**/live/**", "**/mobile.spec.ts", "**/touch.spec.ts"],
       use: { ...devices["Desktop Chrome"] },
     },
     {
       // The band's phones: 375 × 667 with touch (isMobile + hasTouch, so
       // `pointer: coarse` matches), in Chromium, the only browser the e2e job
-      // installs. Runs mobile.spec.ts only.
+      // installs. Runs mobile.spec.ts and touch.spec.ts only.
       name: "phone",
-      testMatch: "**/mobile.spec.ts",
+      testMatch: ["**/mobile.spec.ts", "**/touch.spec.ts"],
       testIgnore: ["**/live/**"],
       use: { ...devices["iPhone SE (3rd gen)"], browserName: "chromium" },
     },

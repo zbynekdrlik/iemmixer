@@ -482,6 +482,28 @@ test.describe("EQ sliders, values and reset (F11)", () => {
     await closeEq(page);
   });
 
+  // The slider ends at -12 dB, the engine goes on to a notch: the end is not
+  // the value (#190).
+  test("a drag against the end leaves a gain that lies below the slider", async ({ page, baseURL }) => {
+    const set = (gain_db: number, enabled: boolean) =>
+      withSocket(baseURL, "member4", cookie, async (s) => {
+        s.setEq(EQ_TARGET, 1, "gain_db", gain_db);
+        s.setEq(EQ_TARGET, 1, "enabled", enabled ? 1 : 0);
+        await s.applied();
+      });
+    await set(-40, false);
+    const modal = await openEq(page);
+    const gain = row(card(modal, 1), "Gain");
+    await expect(gain.locator(".eq-param-value")).toHaveText("-12.0 dB");
+    await dragSlider(page, gain.locator(".eq-slider-track"), -60);
+    // A hold alone sets nothing either, so the band stays off (FG-2).
+    await dragSlider(page, gain.locator(".eq-slider-track"), 0);
+    await page.waitForTimeout(200);
+    const band = (await serverEq(baseURL))[1];
+    expect({ gain_db: band.gain_db, enabled: band.enabled }).toEqual({ gain_db: -40, enabled: false });
+    await closeEq(page);
+  });
+
   test("the parameter labels are readable (#bbb or brighter, never #555)", async ({ page }) => {
     const modal = await openEq(page);
     const color = await modal.locator(".eq-param-label").first().evaluate((el) => getComputedStyle(el).color);
