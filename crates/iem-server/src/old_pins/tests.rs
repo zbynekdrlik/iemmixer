@@ -240,6 +240,17 @@ fn an_old_file_that_holds_no_hashes_is_an_error() {
     }
 }
 
+/// Only a file that is not there means nobody: one that cannot be read would
+/// otherwise cost everybody their PIN.
+#[test]
+fn an_old_file_that_cannot_be_read_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(PIN_HASHES_FILE)).unwrap();
+    assert!(PinStore::load(dir.path(), PEPPER_1).is_err());
+    assert!(any_pin(dir.path()).is_err());
+    assert!(!dir.path().join(PINS_FILE).exists());
+}
+
 /// The band is served although the way back cannot be written.
 #[tracing_test::traced_test]
 #[test]
