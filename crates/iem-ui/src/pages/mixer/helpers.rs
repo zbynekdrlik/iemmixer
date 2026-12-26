@@ -133,8 +133,8 @@ pub(super) type WsClosureStore = std::rc::Rc<std::cell::RefCell<Option<WsClosure
 /// opens. Shared across connect_websocket calls via Rc<Cell<>>.
 pub(super) type WsFailCounter = std::rc::Rc<std::cell::Cell<u32>>;
 
-/// Failed sockets in a row after which the page asks the server whether its
-/// token still holds (an invalid one goes to the login).
+/// Failed sockets in a row after which the page asks the server who is in
+/// (whoever may not open it goes to the login).
 pub(super) const MAX_WS_FAILURES: u32 = 3;
 
 /// What the page's reconnect tick does with a closed socket.
@@ -144,15 +144,15 @@ pub(super) enum ReconnectStep {
     Wait,
     /// Open a new socket.
     Connect,
-    /// Open a new socket and ask the server whether the token still holds:
-    /// an invalid one goes to the login, a valid one keeps retrying.
-    ConnectAndCheckToken,
+    /// Open a new socket and ask the server who is in: whoever may not open
+    /// the page goes to the login, else it keeps retrying.
+    ConnectAndAsk,
 }
 
 /// The reconnect tick's step at `now_ms` for a closed socket, given the
 /// last attempt (`0.0`: none yet), the backoff attempt and the failed
-/// sockets in a row. The page never stops retrying while its token holds:
-/// the failure count only decides whether the token is checked.
+/// sockets in a row. The page never stops retrying while its login holds:
+/// the failure count only decides whether it asks who is in.
 pub(super) fn reconnect_step(
     now_ms: f64,
     last_attempt_ms: f64,
@@ -163,7 +163,7 @@ pub(super) fn reconnect_step(
     if last_attempt_ms > 0.0 && now_ms - last_attempt_ms < delay_ms {
         ReconnectStep::Wait
     } else if failures >= MAX_WS_FAILURES {
-        ReconnectStep::ConnectAndCheckToken
+        ReconnectStep::ConnectAndAsk
     } else {
         ReconnectStep::Connect
     }
@@ -173,7 +173,7 @@ pub(super) fn reconnect_step(
 /// changed (#58; the server's `mixer_ws::CLOSE_LINEUP`). 4001 is
 /// `handshake::CLOSE_RELOAD`, 4002 the server's close of a silent client.
 pub(super) const CLOSE_LINEUP: u16 = 4003;
-/// The server ended the socket because its token was ended (a PIN change,
+/// The server ended the socket because its login ended (a logout, a PIN change,
 /// #72; `iem_server::mixer_ws::CLOSE_SIGNED_OUT`).
 pub(super) const CLOSE_SIGNED_OUT: u16 = 4004;
 
@@ -187,8 +187,8 @@ pub(super) enum OnClose {
     /// then connects again or shows the notice. Never a reload, never a
     /// failed socket, never "Reconnecting".
     Lineup,
-    /// The token was ended (4004, #72): the page forgets it and goes to the
-    /// login. Never a failed socket, never a reload.
+    /// The login ended (4004, #72): the page asks who is in now, and goes
+    /// to the login when that is nobody who may open it. Never a failed socket, never a reload.
     SignedOut,
     /// Any other close: a failed socket, which the reconnect tick retries.
     Failed,
@@ -196,7 +196,7 @@ pub(super) enum OnClose {
 
 impl OnClose {
     /// Whether the close counts as a failed socket (the backoff, and the
-    /// token check after [`MAX_WS_FAILURES`]).
+    /// question after [`MAX_WS_FAILURES`]).
     pub(super) fn counts(self) -> bool {
         !matches!(self, Self::Lineup | Self::SignedOut)
     }
@@ -298,18 +298,18 @@ pub(super) enum LineupView {
     /// A site without a roster: the page as it was before #58 (no badge,
     /// no notice, no switch).
     Legacy,
-    /// No answer could be read yet (no network, a server error, a refused
-    /// token, a read that timed out): the page connects as before, and its
-    /// own retries and token check take over; no badge. It reads again.
+    /// No answer could be read yet (no network, a server error, a read
+    /// that timed out): the page connects as before, and its own retries
+    /// take over; no badge. It reads again.
     Unknown,
     /// The band that plays and what the bearer may do.
     Roster(iem_core::LineupInfo),
     /// Read again after a [`CLOSE_LINEUP`] close: no socket until the
     /// answer; the band last known stays on the badge.
     Rereading(iem_core::LineupInfo),
-    /// The server refused the token (401): the page goes to the login.
+    /// The login ended (401): the page goes to the login.
     SignedOut,
-    /// The page is not one this token may open, or the site lacks it (403,
+    /// The page is not one this login may open, or the site lacks it (403,
     /// 404): a page saying so, with no socket and no reconnect.
     NoPage,
 }
@@ -331,8 +331,8 @@ impl LineupView {
     /// falls back to it; with nothing known the page connects as before
     /// ([`LineupView::Unknown`]) and reads again ([`LineupView::recheck_due`]).
     /// A definitive refusal is no failure to wait out (#61 second review
-    /// m3): a refused token (401) is [`LineupView::SignedOut`], a page the
-    /// token may not open or the site lacks (403, 404) [`LineupView::NoPage`].
+    /// m3): an ended login (401) is [`LineupView::SignedOut`], a page the
+    /// login may not open or the site lacks (403, 404) [`LineupView::NoPage`].
     pub(super) fn apply(&mut self, answer: LineupAnswer) {
         *self = match (std::mem::replace(self, Self::Reading), answer) {
             (_, Ok(known)) => Self::read(Ok(known)),
@@ -364,7 +364,7 @@ impl LineupView {
         }
     }
 
-    /// Whether the token was refused: the page goes to the login.
+    /// Whether the login ended: the page goes to the login.
     pub(super) fn signed_out(&self) -> bool {
         matches!(self, Self::SignedOut)
     }
@@ -398,7 +398,7 @@ impl LineupView {
     }
 
     /// The band switch in the settings on `page`, for the bearer `bearer`
-    /// (`engineer`: the engineer's token): a bearer who may switch and
+    /// (`engineer`: the engineer): a bearer who may switch and
     /// plays (one who does not has it on the notice), on their own page; the
     /// engineer on `/engineer` only. It stays while the band is read again
     /// after the switch it made (the 4003 close), so it keeps its answer.
@@ -630,14 +630,13 @@ mod tests {
     }
 
     #[test]
-    fn a_page_keeps_retrying_after_max_failures_and_checks_its_token() {
+    fn a_page_keeps_retrying_after_max_failures_and_asks_who_is_in() {
         // The third failed socket in a row: the next attempt still opens a
-        // socket, and asks whether the token holds (an invalid one goes to
-        // the login). A server outage longer than the backoff's first steps
+        // socket, and asks who is in (nobody goes to the login). A server outage longer than the backoff's first steps
         // (a restart, a mode switch) never leaves the page stuck.
         assert_eq!(
             reconnect_step(25_000.0, 10_000.0, 3, MAX_WS_FAILURES),
-            ReconnectStep::ConnectAndCheckToken
+            ReconnectStep::ConnectAndAsk
         );
         // Every 30 s from then on, however long the outage.
         assert_eq!(
@@ -646,13 +645,13 @@ mod tests {
         );
         assert_eq!(
             reconnect_step(40_000.0, 10_000.0, 9, 9),
-            ReconnectStep::ConnectAndCheckToken
+            ReconnectStep::ConnectAndAsk
         );
         assert_eq!(
             reconnect_step(1_000.0, 0.0, 40, 40),
-            ReconnectStep::ConnectAndCheckToken
+            ReconnectStep::ConnectAndAsk
         );
-        // Below the limit no token check.
+        // Below the limit no question.
         assert_eq!(
             reconnect_step(40_000.0, 10_000.0, 9, MAX_WS_FAILURES - 1),
             ReconnectStep::Connect
@@ -667,7 +666,7 @@ mod tests {
         assert_ne!(lineup, OnClose::Reload, "never a reload");
         assert!(
             !lineup.counts(),
-            "never a failed socket: no backoff, no token check"
+            "never a failed socket: no backoff, no question"
         );
         // The others as before: 4001 asks for a reload (as the handshake
         // allows) and counts until one; a silent client's close (4002), a
@@ -859,8 +858,8 @@ mod tests {
     }
 
     /// #61 second review m3: a definitive refusal of the read is no failure
-    /// to wait out. A refused token (401) goes to the login; a page the
-    /// token may not open or the site lacks (403, 404: the engineer on the
+    /// to wait out. An ended login (401) goes to the login; a page the
+    /// login may not open or the site lacks (403, 404: the engineer on the
     /// page of a person the roster dropped) shows that it is in no band,
     /// with no socket, no read again and no reconnect.
     #[test]

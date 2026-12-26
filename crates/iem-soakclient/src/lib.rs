@@ -5,16 +5,16 @@
 //! it sends no mixer command. It never opens a socket twice (#10): a lost
 //! socket ends the run. The engineer's credential is exactly one of two
 //! (#10 decision, 2026-10-07): on the server's PC its JWT secret file
-//! (`--jwt-secret-file`), with which the client signs its own token and
+//! (`--jwt-secret-file`), with which the client makes its own pass and
 //! never logs in; in CI the PIN from `IEM_SOAK_PIN` (never from the command
 //! line) for the server's login. Nothing here ends a process: each socket
 //! ends with a WebSocket Close.
 //!
 //! This file is the pure core: the arguments, the credential and the
-//! engineer token, the URLs, the gap clock, the event classes and the
+//! engineer pass, the URLs, the gap clock, the event classes and the
 //! summary. [`tally`] counts a run into its summary (pure too); [`net`] is
 //! the wire: the sign-in and the socket threads. [`mint`] is the
-//! `iem-soakclient token` subcommand: a short-lived token, signed on the
+//! `iem-soakclient token` subcommand: a short-lived pass, made on the
 //! server's PC, written to a file for the live run.
 
 #![forbid(unsafe_code)]
@@ -34,6 +34,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use iem_core::pass_key::COOKIE;
 use serde::{Deserialize, Serialize};
 
 pub mod mint;
@@ -49,13 +50,14 @@ pub const FRAME: Duration = Duration::from_millis(20);
 pub const SCHEMA: u32 = 1;
 /// The environment variable that holds the engineer's PIN.
 pub const PIN_ENV: &str = "IEM_SOAK_PIN";
-/// The engineer's id: the login's member and the token's subject (the
+/// The engineer's id: whose login or pass it is (the
 /// server's `ENGINEER_ID`).
 pub const ENGINEER: &str = "engineer";
-/// A token the client signs outlives `--seconds` by this much (10 min): the
-/// build check, the opens and the closes come on top of the run. The server
-/// reads the token only when a socket opens.
-pub const TOKEN_MARGIN: u64 = 600;
+/// A pass the client makes outlives `--seconds` by this much (10 min) where
+/// it can: the build check, the opens and the closes come on top of the run.
+/// A pass ends after two hours at most (`wstack_login::LONGEST`); the server
+/// keeps a socket opened with it ten minutes past that (`login::over`).
+pub const PASS_MARGIN: u64 = 600;
 /// The build (`GITHUB_SHA` in CI).
 pub const BUILD: &str = match option_env!("GITHUB_SHA") {
     Some(sha) => sha,
@@ -77,7 +79,7 @@ pub const MIN_HASH: usize = 7;
 pub const USAGE: &str = "\
 iem-soakclient --member ID --seconds N --out FILE --expect-build SHA
                [--jwt-secret-file PATH] [--base URL] [--direct]
-iem-soakclient token ...   a token in a file for the live run (its own usage)
+iem-soakclient token ...   a pass in a file for the live run (its own usage)
 
 Goes to the LAN address the server at --base names (/api/site; with --direct
 to --base itself), checks that /api/version there names build SHA, signs in
@@ -86,11 +88,11 @@ member ID, and writes a JSON summary to FILE every minute and at the end.
 It reads only, and opens no socket twice: a lost socket ends the run.
 
 The engineer's credential is exactly one of two: on the server's PC
---jwt-secret-file, with which it signs its own token (no login); else the
+--jwt-secret-file, with which it makes its own pass (no login); else the
 PIN from IEM_SOAK_PIN (never an argument) for the server's login.
 
   --expect-build SHA      the server's commit: 40 lower-case hex digits
-  --seconds N             1 to 36000
+  --seconds N             1 to 36000, with --jwt-secret-file to 7200
   --jwt-secret-file PATH  the server's jwt_secret file
   --base URL              http://HOST[:PORT], default http://127.0.0.1";
 
@@ -172,6 +174,13 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     if jwt_secret_file.as_deref() == Some("") {
         return Err("--jwt-secret-file needs a path".to_owned());
     }
+    // A pass lasts no longer, and no socket is opened twice.
+    let longest = wstack_login::LONGEST.as_secs();
+    if jwt_secret_file.is_some() && seconds > longest {
+        return Err(format!(
+            "--seconds is at most {longest} with --jwt-secret-file"
+        ));
+    }
     let base = http_origin(base.as_deref().unwrap_or(DEFAULT_BASE))
         .ok_or("--base must be http://HOST[:PORT]")?;
     Ok(Args {
@@ -229,8 +238,8 @@ pub fn pin_from(value: Option<String>) -> Result<String, String> {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Credential {
     /// `--jwt-secret-file`, on the server's PC: read when the run starts
-    /// ([`read_secret`]), before any request; the client signs its own
-    /// token with it ([`engineer_token`]) and never logs in.
+    /// ([`read_secret`]), before any request; the client makes its own
+    /// pass with it ([`engineer_pass`]) and never logs in.
     SecretFile(PathBuf),
     /// `IEM_SOAK_PIN` ([`pin_from`]), in CI: the server's login.
     Pin(String),
@@ -264,8 +273,8 @@ pub fn credential(secret_file: Option<&Path>, pin: Option<String>) -> Result<Cre
 }
 
 /// The server's JWT signing key as the server holds it: its `jwt_secret`
-/// file's text, trimmed (`iem_server::secrets`), whose bytes are the HS256
-/// key (`auth::issue_token`). Never printed.
+/// file's text, trimmed (`iem_server::secrets`), from which the
+/// passes' key comes (`iem_core::pass_key`). Never printed.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
 
@@ -295,15 +304,23 @@ pub fn read_secret(path: &Path) -> Result<Secret, Reason> {
     Secret::from_text(&text).ok_or(Reason::SecretUnreadable)
 }
 
-/// The engineer's token as the server's login issues it
-/// (iem-server's `auth::issue_token`, private: the HS256 header, the
-/// secret's bytes), issued at the Unix second `now` and valid for `seconds`
-/// and [`TOKEN_MARGIN`] more: [`mint::token`], the one signing path, which
-/// `iem-soakclient token` uses too. A token that cannot be signed with the
-/// secret is `secret-unreadable` (after the build check: not seen with
-/// HS256).
-pub fn engineer_token(secret: &Secret, now: u64, seconds: u64) -> Result<String, Reason> {
-    mint::token(secret, ENGINEER, true, now, seconds + TOKEN_MARGIN)
+/// The engineer's pass for a run of `seconds`, and [`PASS_MARGIN`] more
+/// where a pass can last so long: [`mint::pass`], the one way a pass is
+/// made, which `iem-soakclient token` uses too.
+pub fn engineer_pass(secret: &Secret, seconds: u64) -> Result<String, Reason> {
+    mint::pass(secret, ENGINEER, seconds + PASS_MARGIN)
+}
+
+/// The `Cookie` header that lets a request in with `value` (a login's or a
+/// pass).
+pub fn cookie(value: &str) -> String {
+    format!("{COOKIE}={value}")
+}
+
+/// The value of our cookie in a login's `Set-Cookie`.
+pub fn cookie_value(set_cookie: &str) -> Option<&str> {
+    let (name, value) = set_cookie.split(';').next()?.split_once('=')?;
+    (name.trim() == COOKIE && !value.is_empty()).then_some(value)
 }
 
 /// `http://HOST[:PORT]` of an `http://` URL (the scheme in any case; a
@@ -333,15 +350,13 @@ pub fn ws_url(origin: &str, path: &str) -> String {
     format!("ws://{host}{path}")
 }
 
-/// The mixer socket of `member`'s page. The token is a JWT (URL-safe).
-pub fn mixer_path(member: &str, token: &str) -> String {
-    format!("/ws/{member}?token={token}&proto={UI_PROTO}")
+/// The mixer socket of `member`'s page.
+pub fn mixer_path(member: &str) -> String {
+    format!("/ws/{member}?proto={UI_PROTO}")
 }
 
 /// The listen socket (engineer only).
-pub fn listen_path(token: &str) -> String {
-    format!("/ws/audio?token={token}")
-}
+pub const LISTEN_PATH: &str = "/ws/audio";
 
 /// The listen socket's start on `member`'s mix (`ClientMsg::ListenStart`).
 pub fn listen_start(member: &str) -> String {
@@ -488,7 +503,7 @@ pub enum Reason {
     ConnectionLost,
     /// `--jwt-secret-file` could not be read, is not UTF-8 text or is
     /// blank: nothing was sent (it is read before any request). Also a
-    /// token that could not be signed with it, after the build check (not
+    /// pass that could not be made with it, after the build check (not
     /// seen with HS256).
     SecretUnreadable,
 }

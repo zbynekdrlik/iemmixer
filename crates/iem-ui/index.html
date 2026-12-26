@@ -11,10 +11,8 @@
     <link data-trunk rel="rust" href="Cargo.toml" data-wasm-opt="0" data-integrity="none" />
     <link data-trunk rel="copy-file" href="manifest.json" />
     <link data-trunk rel="copy-file" href="sw.js" />
-    <link data-trunk rel="copy-file" href="audio_player.js" />
     <link data-trunk rel="copy-file" href="talkback.js" />
     <link data-trunk rel="copy-file" href="talkback-worklet.js" />
-    <link data-trunk rel="copy-file" href="listen-limiter-worklet.js" />
     <link data-trunk rel="copy-file" href="alert.mp3" />
     <link data-trunk rel="copy-file" href="icon.svg" />
     <link data-trunk rel="copy-file" href="icon-192.png" />
@@ -80,17 +78,14 @@
             Notification.requestPermission();
         }
     }
-    // Show cached member name before WASM loads
-    try {
-        var raw = localStorage.getItem('iem_token');
-        if (raw) {
-            var auth = JSON.parse(raw);
-            if (auth && auth.member) {
-                document.getElementById('shell-member-name').textContent =
-                    'Loading ' + auth.member + '\u2019s mixer\u2026';
-            }
+    // Whose mixer it is, before the app loads
+    (function () {
+        var page = location.pathname.replace(/\//g, '');
+        if (page && page !== 'login') {
+            document.getElementById('shell-member-name').textContent =
+                'Loading ' + page + '\u2019s mixer\u2026';
         }
-    } catch(e) {}
+    })();
     // The app's code did not arrive (the loader in Trunk.toml calls this: the
     // WiFi dropped, or the page was left while it loaded). The shell says so
     // and offers a reload instead of spinning forever; a log line, not an

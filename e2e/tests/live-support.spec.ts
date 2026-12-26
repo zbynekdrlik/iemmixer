@@ -74,6 +74,7 @@ const FIVE_SECONDS_OF_FRAMES = 250;
 
 type RawWatch = {
   watch: BurstWatch;
+  socket: FakeSocket;
   status: (status: string) => void;
   /** One listen frame. */
   frame: () => void;
@@ -88,6 +89,7 @@ function rawWatch(): RawWatch {
   const frame = () => socket.emit("message", FRAME, true);
   return {
     watch,
+    socket,
     status: (status) => socket.event("AudioStatus", { status }),
     frame,
     frames: (n) => {
@@ -214,6 +216,22 @@ test("a watch that saw no burst says what it got and where it stands", async () 
   await expect(watch.burst({ minLeftMs: 28_000, within: 100 })).rejects.toThrow(
     /; inside a burst begun \d+\.\d s ago\)$/,
   );
+});
+
+test("the empty text of every second is nothing to the watch and to the relay", () => {
+  const { watch, status, frames, socket } = rawWatch();
+  status("listening");
+  frames(3);
+  socket.emit("message", Buffer.alloc(0), false);
+  expect(() => watch.check()).not.toThrow();
+  expect(watch.statuses.map((s) => s.status)).toEqual(["listening"]);
+  const relay = new Relay();
+  relay.observe("/ws/audio", Buffer.alloc(0), false);
+  expect(() => relay.check()).not.toThrow();
+  expect(relay.events("/ws/audio")).toEqual([]);
+  // Any other text has to be JSON still.
+  relay.observe("/ws/audio", Buffer.from("odd"), false);
+  expect(() => relay.check()).toThrow("not JSON");
 });
 
 test("a far-side close of a page's socket in the relay names its code and times", () => {
@@ -745,14 +763,13 @@ test("the mixer reads IEM VOL as the newest state shows it and the updates after
 });
 
 test("a runner's mixer socket is wss: on the public host's https: and ws: on the Gen 3 box's http:", () => {
-  const synthetic = ["zyx", "zyx", "zyx"].join(".");
-  expect(mixerSocketURL("https://mixer.example.org", "member2", synthetic)).toBe(
-    `wss://mixer.example.org/ws/member2?token=${synthetic}&proto=3`,
+  expect(mixerSocketURL("https://mixer.example.org", "member2")).toBe(
+    "wss://mixer.example.org/ws/member2?proto=3",
   );
-  expect(mixerSocketURL("http://10.0.0.10:8080", "member2", synthetic)).toBe(
-    `ws://10.0.0.10:8080/ws/member2?token=${synthetic}&proto=3`,
+  expect(mixerSocketURL("http://10.0.0.10:8080", "member2")).toBe(
+    "ws://10.0.0.10:8080/ws/member2?proto=3",
   );
-  expect(mixerSocketURL("http://10.0.0.10:8080", "a b", synthetic)).toBe(`ws://10.0.0.10:8080/ws/a%20b?token=${synthetic}&proto=3`);
+  expect(mixerSocketURL("http://10.0.0.10:8080", "a b")).toBe("ws://10.0.0.10:8080/ws/a%20b?proto=3");
 });
 
 test("LIVE_BASE_URL is a bare https:// origin for the live run, and http:// too for the Gen 3 box; a refusal never shows it", () => {
@@ -845,8 +862,8 @@ test("a request that gets no answer fails with the method and the path, never th
   let seen: { url: string; method?: string; auth?: string } | null = null;
   const failing = {
     fetch: async (url: string, options?: { method?: string; headers?: Record<string, string> }) => {
-      seen = { url, method: options?.method, auth: options?.headers?.Authorization };
-      throw new Error(`apiRequestContext.fetch: ${url} Authorization: Bearer ${standIn}`);
+      seen = { url, method: options?.method, auth: options?.headers?.Cookie };
+      throw new Error(`apiRequestContext.fetch: ${url} Cookie: iemmixer=${standIn}`);
     },
   } as unknown as Parameters<typeof apiAt>[0];
   let message = "";
@@ -859,7 +876,7 @@ test("a request that gets no answer fails with the method and the path, never th
   expect(seen).toEqual({
     url: "https://mixer.example.org/api/push/unsubscribe",
     method: "POST",
-    auth: `Bearer ${standIn}`,
+    auth: `iemmixer=${standIn}`,
   });
 });
 
@@ -905,7 +922,7 @@ test("a console line keeps its words and loses every URL", () => {
   expect(redacted("[push] a: https://push.example.invalid/send/zyxqwvn b: http://10.0.0.10/x")).toBe(
     "[push] a: <url> b: <url>",
   );
-  expect(redacted('fetch "HTTPS://Mixer.example.org/api/auth" failed')).toBe('fetch "<url>" failed');
+  expect(redacted('fetch "HTTPS://Mixer.example.org/api/login" failed')).toBe('fetch "<url>" failed');
   expect(redacted("[push] engineer subscribed to Web Push")).toBe("[push] engineer subscribed to Web Push");
 });
 
@@ -973,7 +990,7 @@ test("storing the login leaves the next page no manifest icon download to cut (a
   try {
     const tab = context.pages()[0] ?? (await context.newPage());
     const problems = guardConsole(tab);
-    // A stand-in, not a credential (the page only stores it).
+    // A stand-in, not a credential (the browser only stores it).
     const auth = { token: ["zyxqwvn", "stand", "in"].join("."), member: "engineer", engineer: true };
     await storeLogin(tab, origin, auth);
     // As the tunnel's latency would: the next page is asked for while an icon's answer is under way, if one is.
@@ -982,7 +999,8 @@ test("storing the login leaves the next page no manifest icon download to cut (a
     // The new page's own install check fetches its icon: wait for it, so a cut would have been logged.
     await Promise.race([served, new Promise((done) => setTimeout(done, 5_000))]);
     await tab.waitForTimeout(500);
-    expect(await tab.evaluate(() => localStorage.getItem("iem_token"))).toBe(JSON.stringify(auth));
+    const cookies = (await context.cookies(origin)).map((c) => [c.name, c.value, c.httpOnly, c.sameSite]);
+    expect(cookies).toEqual([["iemmixer", auth.token, true, "Strict"]]);
     expect(await tab.evaluate(() => sessionStorage.getItem("iem_redirected"))).toBe("1");
     // The check ran: the new page's install check fetched its icon whole (else the test would prove nothing).
     expect(iconsServed, "manifest icons served to the next page").toBeGreaterThanOrEqual(1);

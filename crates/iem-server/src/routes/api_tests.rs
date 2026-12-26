@@ -1,23 +1,20 @@
 use super::*;
 use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
+use axum::http::header;
 use axum::http::{Method, Request};
 use std::net::SocketAddr;
 use tower::util::ServiceExt;
 
 pub(crate) const SECRET: &str = "api-test-secret";
 
-pub(crate) fn token(sub: &str, engineer: bool) -> String {
-    let claims = iem_core::AuthClaims {
-        sub: sub.into(),
-        engineer,
-        exp: u64::MAX / 2,
-        iat: 0,
-    };
-    iem_core::jwt::encode_hs256(&claims, SECRET.as_bytes()).unwrap()
+/// A pass of `sub`, which a server with [`SECRET`] takes for an hour.
+pub(crate) fn pass(sub: &str) -> String {
+    let key = iem_core::pass_key::pass_key(SECRET).unwrap();
+    wstack_login::pass(&key, sub, std::time::Duration::from_secs(3600))
 }
 
-/// A state without an engine (tokens signed with [`SECRET`]) and its API.
+/// A state without an engine (passes made with [`SECRET`]) and its API.
 pub(crate) fn app(dir: &std::path::Path) -> (AppState, Router) {
     let mut config = crate::site_view::tests::test_config();
     config.jwt_secret = SECRET.into();
@@ -36,12 +33,12 @@ pub(crate) async fn call(
     app: &Router,
     method: Method,
     uri: &str,
-    bearer: Option<&str>,
+    pass: Option<&str>,
     body: Option<&str>,
 ) -> (StatusCode, serde_json::Value) {
     let mut req = Request::builder().method(method).uri(uri);
-    if let Some(t) = bearer {
-        req = req.header("authorization", format!("Bearer {t}"));
+    if let Some(pass) = pass {
+        req = req.header("cookie", format!("{}={pass}", crate::login::COOKIE));
     }
     if body.is_some() {
         req = req.header("content-type", "application/json");
@@ -154,7 +151,7 @@ async fn members_lists_playing_people_first() {
 async fn a_removed_persons_token_opens_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let (state, app) = app(dir.path());
-    let m9 = token("member9", false);
+    let m9 = pass("member9");
     let (status, _) = call(&app, Method::GET, "/api/mixer/member9", Some(&m9), None).await;
     assert_eq!(status, StatusCode::OK, "legacy: a site member");
     let mut r = crate::roster_state::tests::test_roster("main");
@@ -179,7 +176,7 @@ async fn a_removed_persons_token_opens_nothing() {
     }
     assert!(!state.photo_store.exists("member9"));
     // A person who plays in no band right now is still somebody.
-    let m10 = token("member10", false);
+    let m10 = pass("member10");
     let (status, _) = call(&app, Method::GET, "/api/lineup", Some(&m10), None).await;
     assert_eq!(status, StatusCode::OK);
 }
@@ -188,8 +185,8 @@ async fn a_removed_persons_token_opens_nothing() {
 async fn the_mixer_state_is_guarded_per_page() {
     let dir = tempfile::tempdir().unwrap();
     let (_s, app) = app(dir.path());
-    let m1 = token("member1", false);
-    let eng = token("engineer", true);
+    let m1 = pass("member1");
+    let eng = pass("engineer");
     assert_eq!(
         call(&app, Method::GET, "/api/mixer/member1", None, None)
             .await
@@ -224,7 +221,7 @@ async fn the_mixer_state_is_guarded_per_page() {
 async fn mute_all_and_pins_need_the_engine() {
     let dir = tempfile::tempdir().unwrap();
     let (_s, app) = app(dir.path());
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     let (status, json) = call(
         &app,
         Method::POST,
@@ -248,7 +245,7 @@ async fn mute_all_and_pins_need_the_engine() {
         StatusCode::UNPROCESSABLE_ENTITY,
         "the batch Reset is gone"
     );
-    let m1 = token("member1", false);
+    let m1 = pass("member1");
     let (status, json) = call(
         &app,
         Method::GET,
@@ -472,9 +469,9 @@ async fn photos_are_read_by_anyone_and_changed_by_their_member_up_to_256_kib() {
     use base64::Engine as _;
     let dir = tempfile::tempdir().unwrap();
     let (state, app) = app(dir.path());
-    let m1 = token("member1", false);
-    let m2 = token("member2", false);
-    let eng = token("engineer", true);
+    let m1 = pass("member1");
+    let m2 = pass("member2");
+    let eng = pass("engineer");
     let uri = "/api/members/member1/photo";
     let photo = |bytes: &[u8]| {
         serde_json::json!({ "photo": base64::engine::general_purpose::STANDARD.encode(bytes) })
@@ -542,8 +539,8 @@ async fn photos_are_read_by_anyone_and_changed_by_their_member_up_to_256_kib() {
 async fn push_subscriptions_are_the_engineers_and_need_every_field() {
     let dir = tempfile::tempdir().unwrap();
     let (state, app) = app(dir.path());
-    let eng = token("engineer", true);
-    let m1 = token("member1", false);
+    let eng = pass("engineer");
+    let m1 = pass("member1");
     let uri = "/api/push/subscribe";
     let full = r#"{"endpoint":"https://push.example.org/e1","keys":{"p256dh":"k1","auth":"a1"}}"#;
 
@@ -585,8 +582,8 @@ async fn push_subscriptions_are_the_engineers_and_need_every_field() {
 async fn the_audio_diagnostics_are_the_engineers() {
     let dir = tempfile::tempdir().unwrap();
     let (_s, app) = app(dir.path());
-    let eng = token("engineer", true);
-    let m1 = token("member1", false);
+    let eng = pass("engineer");
+    let m1 = pass("member1");
     for uri in ["/api/audio/diagnostics", "/api/talkback/diagnostics"] {
         for (bearer, want) in [
             (None, StatusCode::UNAUTHORIZED),

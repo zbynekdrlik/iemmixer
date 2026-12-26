@@ -183,7 +183,7 @@ async function connected(s, ws) {
  * The capture starts beside the socket's open; the start resolves once both
  * are done. A stop while it waits ends it quietly: it frees what it made and
  * resolves.
- * @param {string} wsUrl - WebSocket URL for talkback audio (wss://host/ws/talkback?token=...&talk=<id>)
+ * @param {string} wsUrl - WebSocket URL for talkback audio (wss://host/ws/talkback?talk=<id>)
  * @returns {Promise<void>}
  */
 export async function startTalkback(wsUrl) {

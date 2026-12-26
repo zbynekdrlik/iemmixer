@@ -518,6 +518,11 @@ fn media_pump(
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    // The client learns of the end though its reader thread still holds the
+    // connection (an engine within a test's process).
+    if let Some(c) = current {
+        c.close();
+    }
 }
 
 /// The warning for state entries the topology no longer has, if any.

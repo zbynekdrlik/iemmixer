@@ -152,15 +152,15 @@ test.describe("EQ (F11)", () => {
 // second socket (support/mixer-socket.ts) seeds values and reads the server's
 // EQ back; every test starts from the bands it found and puts them back.
 test.describe("EQ sliders, values and reset (F11)", () => {
-  let token = "";
+  let cookie = "";
   let saved: EqBand[] = [];
 
   const serverEq = (baseURL: string | undefined) =>
-    withSocket(baseURL, "member4", token, (s) => s.eq(EQ_TARGET));
+    withSocket(baseURL, "member4", cookie, (s) => s.eq(EQ_TARGET));
 
   test.beforeEach(async ({ page, baseURL }) => {
     await page.addInitScript(recordSocketSends);
-    token = (await openMixer(page, "member4")).token;
+    cookie = (await openMixer(page, "member4")).cookie;
     saved = await serverEq(baseURL);
     expect(saved.map((b) => b.band_type)).toEqual(["highpass", "lowshelf", "band", "band", "highshelf"]);
   });
@@ -169,7 +169,7 @@ test.describe("EQ sliders, values and reset (F11)", () => {
     // No more commands from the page, then the bands as they were.
     await page.close();
     await expect
-      .poll(() => withSocket(baseURL, "member4", token, (s) => s.restoreEq(EQ_TARGET, saved)), {
+      .poll(() => withSocket(baseURL, "member4", cookie, (s) => s.restoreEq(EQ_TARGET, saved)), {
         message: "mic5's EQ is restored",
         timeout: 10_000,
       })
@@ -312,7 +312,7 @@ test.describe("EQ sliders, values and reset (F11)", () => {
   });
 
   test("the gain label shows the server's value when the modal opens", async ({ page, baseURL }) => {
-    const seeded = await withSocket(baseURL, "member4", token, async (s) => {
+    const seeded = await withSocket(baseURL, "member4", cookie, async (s) => {
       s.setEq(EQ_TARGET, 1, "gain_db", -3.7);
       return (await s.eq(EQ_TARGET))[1].gain_db;
     });
@@ -324,7 +324,7 @@ test.describe("EQ sliders, values and reset (F11)", () => {
   });
 
   test("the gain thumb sits where the shown dB is, also after close and reopen", async ({ page, baseURL }) => {
-    await withSocket(baseURL, "member4", token, async (s) => {
+    await withSocket(baseURL, "member4", cookie, async (s) => {
       s.setEq(EQ_TARGET, 1, "gain_db", 4.5);
       expect((await s.eq(EQ_TARGET))[1].gain_db).toBeCloseTo(4.5, 4);
     });
@@ -342,7 +342,7 @@ test.describe("EQ sliders, values and reset (F11)", () => {
   });
 
   test("the freq thumb sits where the shown Hz is, stable across close and reopen", async ({ page, baseURL }) => {
-    await withSocket(baseURL, "member4", token, async (s) => {
+    await withSocket(baseURL, "member4", cookie, async (s) => {
       s.setEq(EQ_TARGET, 1, "freq_hz", 322);
       expect((await s.eq(EQ_TARGET))[1].freq_hz).toBe(322);
     });
@@ -482,6 +482,28 @@ test.describe("EQ sliders, values and reset (F11)", () => {
     await closeEq(page);
   });
 
+  // The slider ends at -12 dB, the engine goes on to a notch: the end is not
+  // the value (#190).
+  test("a drag against the end leaves a gain that lies below the slider", async ({ page, baseURL }) => {
+    const set = (gain_db: number, enabled: boolean) =>
+      withSocket(baseURL, "member4", cookie, async (s) => {
+        s.setEq(EQ_TARGET, 1, "gain_db", gain_db);
+        s.setEq(EQ_TARGET, 1, "enabled", enabled ? 1 : 0);
+        await s.applied();
+      });
+    await set(-40, false);
+    const modal = await openEq(page);
+    const gain = row(card(modal, 1), "Gain");
+    await expect(gain.locator(".eq-param-value")).toHaveText("-12.0 dB");
+    await dragSlider(page, gain.locator(".eq-slider-track"), -60);
+    // A hold alone sets nothing either, so the band stays off (FG-2).
+    await dragSlider(page, gain.locator(".eq-slider-track"), 0);
+    await page.waitForTimeout(200);
+    const band = (await serverEq(baseURL))[1];
+    expect({ gain_db: band.gain_db, enabled: band.enabled }).toEqual({ gain_db: -40, enabled: false });
+    await closeEq(page);
+  });
+
   test("the parameter labels are readable (#bbb or brighter, never #555)", async ({ page }) => {
     const modal = await openEq(page);
     const color = await modal.locator(".eq-param-label").first().evaluate((el) => getComputedStyle(el).color);
@@ -524,7 +546,7 @@ test.describe("Limiter (F12)", () => {
   }) => {
     test.setTimeout(90_000);
     const member = await openMixer(page, "member4");
-    const engineer = await login(page, "engineer", true);
+    const engineer = await login("engineer", true);
     const lim = page.getByTestId("global-volume-fader").locator(".limiter-btn-small");
     const modal = page.locator(".limiter-modal");
     const label = modal.locator(".limiter-activity-label");
@@ -540,8 +562,8 @@ test.describe("Limiter (F12)", () => {
       return (await label.innerText()).trim();
     };
 
-    const mix = await MixerSocket.open(baseURL, "member4", member.token);
-    const desk = await MixerSocket.open(baseURL, "engineer", engineer.token);
+    const mix = await MixerSocket.open(baseURL, "member4", member.cookie);
+    const desk = await MixerSocket.open(baseURL, "engineer", engineer.cookie);
     const level = (await mix.channels()).find((c) => c.id === "mic4")?.level_db;
     const trim = (await desk.consoleInputs()).find((i) => i.id === "mic4")?.trim_db;
     expect(level, "mic4's level in member4's mix").toBeDefined();

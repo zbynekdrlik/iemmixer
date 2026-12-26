@@ -172,16 +172,13 @@ test.describe("push unsubscribe on the real PC (S7)", () => {
     expect(endpointOf(bodyOf(unsubscribe.request())) === endpoint, "the unsubscribe names the subscribed endpoint").toBe(
       true,
     );
-    expect(/^Bearer \S+$/.test(unsubscribe.request().headers()["authorization"] ?? ""), "with the token").toBe(true);
 
     // The logout lands on the start page, signed out, and the browser holds no subscription.
     await expect
       .poll(() => new URL(page.url()).pathname === "/", { message: "the logout lands on the start page" })
       .toBe(true);
     await expect(page.locator(".member-card").first()).toBeVisible();
-    expect((await page.evaluate(() => localStorage.getItem("iem_token"))) === null, "the stored login is gone").toBe(
-      true,
-    );
+    expect((await page.context().cookies()).length === 0, "the login's cookie is gone").toBe(true);
     await expect
       .poll(async () => (await browserEndpoint(page)) === null, { message: "the browser's subscription is gone" })
       .toBe(true);

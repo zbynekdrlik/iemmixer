@@ -1,12 +1,11 @@
 //! The iemmixer server: serves the web
-//! UI, authenticates the band (PIN → JWT), and is the engine's controller —
+//! UI, lets the band in (`login`), and is the engine's controller —
 //! an engine client over the control and media pipes, a mirror of the
 //! engine's state behind the UI, Opus for Listen and Talkback, and the
 //! server's own logic (permissions, Mute All, solo clean-up, presets,
 //! history, backups, photos, push, SOS, tunnel health).
 
 pub mod audit;
-pub mod auth;
 pub mod backup;
 pub mod backup_daemon;
 pub mod backup_routes;
@@ -22,15 +21,15 @@ pub mod https;
 pub mod lineup_routes;
 pub mod lineup_store;
 pub mod lineup_switch;
-pub mod login_guard;
+pub mod login;
 pub mod meters;
 pub mod mixer_ws;
 pub mod notify;
+pub mod old_pins;
 pub mod peer_route;
 pub mod people_removal;
 pub mod pepper;
 pub mod photo_store;
-pub mod pin_hash;
 pub mod pin_store;
 pub mod preset_routes;
 pub mod provision;
@@ -44,7 +43,6 @@ pub mod site_view;
 pub mod snapshot_routes;
 pub mod solo;
 pub mod talk;
-pub mod token_floor;
 pub mod tunnel_watch;
 pub mod ui_usage;
 pub mod view;
@@ -219,16 +217,16 @@ pub struct AppState {
     pub alerts: Arc<Mutex<HashMap<String, (String, String)>>>,
     /// Members whose daily auto-snapshot is taken: [`snapshot_key`] → UTC day
     auto_snapshots: Arc<Mutex<HashMap<String, String>>>,
-    /// Argon2id PIN hashes (`<config dir>/secrets/pin_hashes.json`)
-    pub pin_store: Arc<RwLock<pin_store::PinStore>>,
-    /// Each subject's last PIN change: older login tokens are refused (#72).
-    pub token_floor: Arc<token_floor::TokenFloor>,
-    /// argon2id hasher keyed with the pepper (`<config dir>/secrets/`)
-    pub pin_hasher: pin_hash::PinHasher,
-    /// Login failure budgets
-    pub login_guard: Arc<login_guard::LoginGuard>,
-    /// Bounded concurrency for argon2id work
-    pub hash_gate: Arc<login_guard::HashGate>,
+    /// The PINs (`<config dir>/secrets/pins.json`), to set and remove them
+    pub pin_store: Arc<pin_store::PinStore>,
+    /// Who may try, whose PIN it is and who is in
+    pub login: Arc<wstack_login::Login>,
+    /// The login over HTTP, and whose a request is ([`login::viewer`])
+    pub door: wstack_login::Door,
+    /// This computer's addresses: whose `CF-Connecting-IP` counts
+    pub host: Arc<wstack_login::Host>,
+    /// The refused logins since the start
+    pub refusals: Arc<login::Refusals>,
     /// Presets, history, pins and hides (band schema 3), one store per
     /// lineup: [`AppState::band`], [`AppState::band_of`]
     bands: Arc<Mutex<BandStores>>,
@@ -267,8 +265,7 @@ impl AppState {
     pub fn try_new(config: Config, config_dir: &std::path::Path) -> std::io::Result<Self> {
         let secrets_dir = config_dir.join(secrets::SECRETS_DIR);
         let pepper = pepper::load_or_create(&secrets_dir)?;
-        let mut pin_store = pin_store::PinStore::load(&secrets_dir)?;
-        let token_floor = token_floor::TokenFloor::load(&secrets_dir)?;
+        let pin_store = pin_store::PinStore::load(&secrets_dir, pepper)?;
         // A roster is checked against the site's own `[engine]` table, as
         // `iem-server roster check` does (a site config built in code has
         // none, and one the engine could not read either is only logged:
@@ -283,7 +280,7 @@ impl AppState {
                     None
                 }
             });
-        let loaded = roster_watch::load(config_dir, &config, &mut pin_store, facts.as_ref())
+        let loaded = roster_watch::load(config_dir, &config, &pin_store, facts.as_ref())
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let fallback = loaded.as_ref().is_some_and(|l| l.fallback);
         let roster = loaded.map(|l| l.roster);
@@ -302,17 +299,29 @@ impl AppState {
             .map(|_| roster_watch::Unsettled::new(roster_watch::applied_base(config_dir)));
         // The tunnel connector runs on this PC: CF-Connecting-IP counts only
         // from loopback and this host's own addresses.
-        let host = login_guard::HostAddrs::read();
+        let host = wstack_login::Host::read();
         tracing::info!(
             ?host,
             "CF-Connecting-IP is trusted from loopback and these host addresses"
+        );
+        let mut login = wstack_login::Login::open(&secrets_dir, Some(pepper))?;
+        if let Some(key) = iem_core::pass_key::pass_key(&config.jwt_secret) {
+            login = login.passes(key);
+        }
+        let login = Arc::new(login);
+        let site_config = Arc::new(config.clone());
+        let roster = Arc::new(std::sync::RwLock::new(roster));
+        let door = login::door(
+            Arc::clone(&login),
+            Arc::clone(&roster),
+            Arc::clone(&site_config),
         );
         let (event_tx, _) = broadcast::channel(256);
         let (meters_tx, _) = broadcast::channel(16);
         let (lineup_tx, _) = broadcast::channel(16);
         Ok(Self {
-            site_config: Arc::new(config.clone()),
-            roster: Arc::new(std::sync::RwLock::new(roster)),
+            site_config,
+            roster,
             config_dir: Arc::new(config_dir.to_path_buf()),
             config: Arc::new(RwLock::new(config)),
             http_client: reqwest::Client::builder()
@@ -340,14 +349,11 @@ impl AppState {
             talk: Arc::new(Mutex::new(talk::TalkLock::default())),
             alerts: Arc::new(Mutex::new(HashMap::new())),
             auto_snapshots: Arc::new(Mutex::new(HashMap::new())),
-            pin_store: Arc::new(RwLock::new(pin_store)),
-            token_floor: Arc::new(token_floor),
-            pin_hasher: pin_hash::PinHasher::new(pepper),
-            login_guard: Arc::new(login_guard::LoginGuard::for_host(host)),
-            hash_gate: Arc::new(login_guard::HashGate::new(
-                login_guard::HASH_CONCURRENCY,
-                login_guard::HASH_QUEUE,
-            )),
+            pin_store: Arc::new(pin_store),
+            login,
+            door,
+            host: Arc::new(host),
+            refusals: Arc::default(),
             bands: Arc::new(Mutex::new(HashMap::new())),
             backup_store: Arc::new(backup_store::BackupStore::new(config_dir)),
             photo_store: Arc::new(photo_store::PhotoStore::new(config_dir)),

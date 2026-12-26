@@ -6,6 +6,8 @@ use iem_core::LineupRef;
 use iem_engine_proto::{InputId, Level, Mix};
 
 use crate::engine::client::fake;
+use crate::pin_store::PINS_FILE;
+use crate::pin_store::tests::PEPPER_1;
 use crate::roster_state::tests::test_roster;
 use crate::site_view::tests::{test_config, test_topology};
 
@@ -397,9 +399,11 @@ fn lineup_file(dir: &Path, lineup: &str, kind: &str, id: &str) -> std::path::Pat
         .join(format!("{id}.json"))
 }
 
-/// The PIN store's file under `dir` as it is on disk.
+/// The PIN hashes under `dir` as they are on disk, those for an older
+/// server too.
 fn pin_file(dir: &Path) -> String {
-    read(&dir.join("secrets").join(crate::pin_store::PIN_HASHES_FILE))
+    let secrets = dir.join("secrets");
+    read(&secrets.join(PINS_FILE)) + &read(&secrets.join(crate::old_pins::PIN_HASHES_FILE))
 }
 
 /// #58, the owner's ruling (2026-10-24): a person the roster removes is
@@ -410,9 +414,9 @@ fn pin_file(dir: &Path) -> String {
 fn follow_people_deletes_everything_of_who_left() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
     for id in ["member2", "member11", "stale"] {
-        pins.set_member_hash(id, PHC.into()).unwrap();
+        pins.set(id, "1357").unwrap();
     }
     let theirs = [
         lineup_file(d, "main", "presets", "member11"),
@@ -432,15 +436,15 @@ fn follow_people_deletes_everything_of_who_left() {
     photos.save("member2", b"jpeg").unwrap();
     let without = parse(&without_member11());
     let removed = ["member11".to_string(), "member12".to_string()];
-    let p = follow_people(d, &without, &mut pins, &removed);
+    let p = follow_people(d, &without, &pins, &removed);
     assert_eq!(p.problems, Vec::<String>::new());
     for f in &theirs {
         assert!(!f.exists(), "{}", f.display());
     }
     assert!(!photos.exists("member11"));
     assert!(!d.join("archive").exists(), "nothing is archived");
-    assert_eq!(pins.member_hash("member11"), None);
-    assert_eq!(pins.member_hash("stale"), None, "a live PIN of no person");
+    assert!(!pins.has("member11").unwrap());
+    assert!(!pins.has("stale").unwrap(), "a live PIN of no person");
     let text = pin_file(d);
     for id in ["member11", "stale"] {
         assert!(!text.contains(id), "{id}'s hash is kept: {text}");
@@ -448,19 +452,15 @@ fn follow_people_deletes_everything_of_who_left() {
     // Who plays on keeps everything.
     assert_eq!(read(&kept), "member2's");
     assert!(photos.exists("member2"));
-    assert_eq!(pins.member_hash("member2"), Some(PHC));
+    assert!(pins.is_of("member2", "1357"));
     // member11 is added again: nothing of theirs comes back.
-    let back = follow_people(d, &parse(TEXT), &mut pins, &[]);
+    let back = follow_people(d, &parse(TEXT), &pins, &[]);
     assert_eq!(back.problems, Vec::<String>::new());
     for f in &theirs {
         assert!(!f.exists(), "{}", f.display());
     }
     assert!(!photos.exists("member11"));
-    assert_eq!(
-        pins.member_hash("member11"),
-        None,
-        "a new person: no PIN yet"
-    );
+    assert!(!pins.has("member11").unwrap(), "a new person: no PIN yet");
     assert!(!d.join("archive").exists());
 }
 
@@ -471,8 +471,8 @@ fn follow_people_deletes_everything_of_who_left() {
 fn a_delete_that_fails_is_named_and_the_rest_is_deleted() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
-    pins.set_member_hash("member14", PHC.into()).unwrap();
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
+    pins.set("member14", "1357").unwrap();
     // A directory where member14's presets file of main is: deleting a
     // file never removes it.
     let blocked = lineup_file(d, "main", "presets", "member14");
@@ -485,7 +485,7 @@ fn a_delete_that_fails_is_named_and_the_rest_is_deleted() {
         put(f, "theirs");
     }
     let gone = ["member14".to_string(), "member15".to_string()];
-    let p = follow_people(d, &parse(TEXT), &mut pins, &gone);
+    let p = follow_people(d, &parse(TEXT), &pins, &gone);
     assert_eq!(p.problems.len(), 1, "{p:?}");
     assert!(
         p.problems[0].starts_with("person 'member14' was not removed: "),
@@ -495,7 +495,7 @@ fn a_delete_that_fails_is_named_and_the_rest_is_deleted() {
         assert!(!f.exists(), "{}", f.display());
     }
     assert!(blocked.exists());
-    assert_eq!(pins.member_hash("member14"), None, "no login");
+    assert!(!pins.has("member14").unwrap(), "no login");
     assert!(!pin_file(d).contains("member14"));
     assert!(!d.join("archive").exists());
 }
@@ -509,7 +509,7 @@ fn nothing_an_older_server_archived_comes_back() {
     let d = dir.path();
     let secrets = d.join("secrets");
     put(
-        &secrets.join(crate::pin_store::PIN_HASHES_FILE),
+        &secrets.join(crate::old_pins::PIN_HASHES_FILE),
         &format!(
             r#"{{"members":{{"member2":"{PHC}"}},"archived":{{"member9":"{PHC}","member12":"{PHC}"}}}}"#
         ),
@@ -520,20 +520,20 @@ fn nothing_an_older_server_archived_comes_back() {
         &lineup_file(&old, "main", "presets", "member9"),
         "member9's",
     );
-    let mut pins = PinStore::load(&secrets).unwrap();
+    let pins = PinStore::load(&secrets, PEPPER_1).unwrap();
     // member9 is a person of the test roster.
-    let p = follow_people(d, &parse(TEXT), &mut pins, &[]);
+    let p = follow_people(d, &parse(TEXT), &pins, &[]);
     assert_eq!(p.problems, Vec::<String>::new());
-    assert_eq!(pins.member_hash("member9"), None, "no PIN comes back");
+    assert!(!pins.has("member9").unwrap(), "no PIN comes back");
     assert!(!crate::photo_store::PhotoStore::new(d).exists("member9"));
     assert!(!lineup_file(d, "main", "presets", "member9").exists());
     let text = pin_file(d);
     for gone in ["archived", "member9", "member12"] {
         assert!(!text.contains(gone), "{gone}: {text}");
     }
-    let reloaded = PinStore::load(&secrets).unwrap();
-    assert_eq!(reloaded.member_hash("member2"), Some(PHC));
-    assert_eq!(reloaded.member_hash("member9"), None);
+    let reloaded = PinStore::load(&secrets, PEPPER_1).unwrap();
+    assert!(reloaded.has("member2").unwrap());
+    assert!(!reloaded.has("member9").unwrap());
 }
 
 /// A small roster on the test site: member10 and member11 on member1's
@@ -570,12 +570,7 @@ async fn a_reload_that_removes_everyone_is_refused_and_deletes_nothing() {
     let d = dir.path();
     let state = AppState::new(test_config(), d);
     state.set_roster(Some(in_use(PAIR)));
-    state
-        .pin_store
-        .write()
-        .await
-        .set_member_hash("member10", PHC.into())
-        .unwrap();
+    state.pin_store.set("member10", "1357").unwrap();
     let theirs = lineup_file(d, "main", "presets", "member11");
     put(&theirs, "member11's");
     std::fs::write(d.join(ROSTER_FILE), OTHERS).unwrap();
@@ -589,10 +584,7 @@ async fn a_reload_that_removes_everyone_is_refused_and_deletes_nothing() {
         (false, false, &[EVERYONE.to_string()][..])
     );
     assert_eq!(state.roster().unwrap().sha256, sha256_hex(PAIR.as_bytes()));
-    assert_eq!(
-        state.pin_store.read().await.member_hash("member10"),
-        Some(PHC)
-    );
+    assert!(state.pin_store.is_of("member10", "1357"));
     assert_eq!(read(&theirs), "member11's");
 }
 
@@ -605,15 +597,15 @@ fn a_start_on_a_roster_that_removes_everyone_falls_back() {
     let d = dir.path();
     let cfg = test_config();
     let facts = TopologyFacts::from(&test_topology());
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
     std::fs::write(d.join(ROSTER_FILE), PAIR).unwrap();
-    load(d, &cfg, &mut pins, Some(&facts)).unwrap().unwrap();
+    load(d, &cfg, &pins, Some(&facts)).unwrap().unwrap();
     LineupStore::new(d).set_applied_roster(PAIR).unwrap();
-    pins.set_member_hash("member10", PHC.into()).unwrap();
+    pins.set("member10", "1357").unwrap();
     let theirs = lineup_file(d, "main", "presets", "member11");
     put(&theirs, "member11's");
     std::fs::write(d.join(ROSTER_FILE), OTHERS).unwrap();
-    let loaded = load(d, &cfg, &mut pins, Some(&facts)).unwrap().unwrap();
+    let loaded = load(d, &cfg, &pins, Some(&facts)).unwrap().unwrap();
     assert!(loaded.fallback);
     assert_eq!(loaded.roster.sha256, sha256_hex(PAIR.as_bytes()));
     let s = status(d);
@@ -625,7 +617,7 @@ fn a_start_on_a_roster_that_removes_everyone_falls_back() {
             &[EVERYONE.to_string(), FALLBACK.to_string()][..]
         )
     );
-    assert_eq!(pins.member_hash("member10"), Some(PHC));
+    assert!(pins.is_of("member10", "1357"));
     assert_eq!(read(&theirs), "member11's");
 }
 
@@ -638,25 +630,25 @@ fn a_fallback_start_removes_nobody() {
     let d = dir.path();
     let cfg = test_config();
     let facts = TopologyFacts::from(&test_topology());
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
     let departed = crate::roster_state::tests::departed_text();
     std::fs::write(d.join(ROSTER_FILE), &departed).unwrap();
-    load(d, &cfg, &mut pins, Some(&facts)).unwrap().unwrap();
+    load(d, &cfg, &pins, Some(&facts)).unwrap().unwrap();
     LineupStore::new(d).set_applied_roster(&departed).unwrap();
-    pins.set_member_hash("member9", PHC.into()).unwrap();
+    pins.set("member9", "1357").unwrap();
     let theirs = lineup_file(d, "main", "presets", "member9");
     put(&theirs, "member9's");
     std::fs::write(d.join(ROSTER_FILE), "[[people]]\n").unwrap();
-    let loaded = load(d, &cfg, &mut pins, Some(&facts)).unwrap().unwrap();
+    let loaded = load(d, &cfg, &pins, Some(&facts)).unwrap().unwrap();
     assert!(loaded.fallback);
-    assert_eq!(pins.member_hash("member9"), Some(PHC));
+    assert!(pins.is_of("member9", "1357"));
     assert_eq!(read(&theirs), "member9's");
     assert!(!status(d).applied);
     // The next roster that applies removes them.
     std::fs::write(d.join(ROSTER_FILE), &departed).unwrap();
-    let loaded = load(d, &cfg, &mut pins, Some(&facts)).unwrap().unwrap();
+    let loaded = load(d, &cfg, &pins, Some(&facts)).unwrap().unwrap();
     assert!(!loaded.fallback);
-    assert_eq!(pins.member_hash("member9"), None);
+    assert!(!pins.has("member9").unwrap());
     assert!(!theirs.exists());
     assert_eq!(status(d).removed, ["member9"]);
 }
@@ -710,11 +702,11 @@ fn an_older_servers_archive_folder_is_deleted() {
         &d.join("archive").join("member11").join("photo.jpg"),
         "jpeg",
     );
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
-    let p = follow_people(d, &parse(TEXT), &mut pins, &[]);
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
+    let p = follow_people(d, &parse(TEXT), &pins, &[]);
     assert_eq!(p.problems, Vec::<String>::new());
     assert!(!d.join("archive").exists());
-    let again = follow_people(d, &parse(TEXT), &mut pins, &[]);
+    let again = follow_people(d, &parse(TEXT), &pins, &[]);
     assert_eq!(again, People::default());
 }
 
@@ -724,9 +716,9 @@ fn an_older_servers_archive_folder_is_deleted() {
 fn follow_people_names_whom_it_removed() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
     for id in ["member2", "member11", "stale"] {
-        pins.set_member_hash(id, PHC.into()).unwrap();
+        pins.set(id, "1357").unwrap();
     }
     put(
         &lineup_file(d, "youth", "presets", "member11"),
@@ -738,16 +730,16 @@ fn follow_people_names_whom_it_removed() {
     );
     let without = parse(&without_member11());
     let removed = ["member11".to_string(), "member12".to_string()];
-    let p = follow_people(d, &without, &mut pins, &removed);
+    let p = follow_people(d, &without, &pins, &removed);
     assert_eq!(p.removed, ["member11", "member12", "stale"]);
     assert_eq!(p.problems, Vec::<String>::new());
-    assert_eq!(pins.member_hash("member2"), Some(PHC), "a person stays");
-    let again = follow_people(d, &parse(TEXT), &mut pins, &[]);
+    assert!(pins.is_of("member2", "1357"), "a person stays");
+    let again = follow_people(d, &parse(TEXT), &pins, &[]);
     assert!(
         again.removed.is_empty() && again.problems.is_empty(),
         "{again:?}"
     );
-    assert_eq!(pins.member_hash("member2"), Some(PHC));
+    assert!(pins.is_of("member2", "1357"));
 }
 
 /// #58 review: every start and reload looks through the people's data, so
@@ -760,7 +752,7 @@ fn follow_people_names_whom_it_removed() {
 fn follow_people_deletes_what_is_left_of_who_is_no_person() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
     let theirs = [
         lineup_file(d, "main", "presets", "member9"),
         lineup_file(d, "main", "snapshots", "member9"),
@@ -787,7 +779,7 @@ fn follow_people_deletes_what_is_left_of_who_is_no_person() {
         put(f, "kept");
     }
     let departed = crate::roster_state::tests::departed_roster("main");
-    let p = follow_people(d, &departed.roster, &mut pins, &[]);
+    let p = follow_people(d, &departed.roster, &pins, &[]);
     assert_eq!(p.removed, ["member9"]);
     assert_eq!(p.problems, Vec::<String>::new());
     for f in &theirs {
@@ -799,7 +791,7 @@ fn follow_people_deletes_what_is_left_of_who_is_no_person() {
     }
     assert!(photos.exists("member2") && photos.exists(ENGINEER_ID));
     // Nothing of theirs left: nobody is removed again.
-    let again = follow_people(d, &departed.roster, &mut pins, &[]);
+    let again = follow_people(d, &departed.roster, &pins, &[]);
     assert!(
         again.removed.is_empty() && again.problems.is_empty(),
         "{again:?}"
@@ -815,10 +807,10 @@ fn a_look_that_fails_is_named_and_the_rest_still_runs() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     put(&d.join("photos"), "a file, no folder");
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
-    pins.set_member_hash("member9", PHC.into()).unwrap();
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
+    pins.set("member9", "1357").unwrap();
     let departed = crate::roster_state::tests::departed_roster("main");
-    let p = follow_people(d, &departed.roster, &mut pins, &[]);
+    let p = follow_people(d, &departed.roster, &pins, &[]);
     assert_eq!(p.problems.len(), 2, "{p:?}");
     assert!(
         p.problems[0].starts_with("the people's photos and files were not looked through: "),
@@ -828,7 +820,7 @@ fn a_look_that_fails_is_named_and_the_rest_still_runs() {
         p.problems[1].starts_with("person 'member9' was not removed: "),
         "{p:?}"
     );
-    assert_eq!(pins.member_hash("member9"), None, "the PIN hash went first");
+    assert!(!pins.has("member9").unwrap(), "the PIN hash went first");
 }
 
 /// #58 review: a removal that failed part-way (the PIN hash went, a file
@@ -838,26 +830,26 @@ fn a_look_that_fails_is_named_and_the_rest_still_runs() {
 fn a_removal_cut_short_is_finished_at_the_next_look() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
-    pins.set_member_hash("member9", PHC.into()).unwrap();
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
+    pins.set("member9", "1357").unwrap();
     // A directory where member9's presets file of main is.
     let blocked = lineup_file(d, "main", "presets", "member9");
     put(&blocked.join("inside"), "in the way");
     let rest = lineup_file(d, "youth", "snapshots", "member9");
     put(&rest, "member9's");
     let departed = crate::roster_state::tests::departed_roster("main");
-    let first = follow_people(d, &departed.roster, &mut pins, &["member9".to_string()]);
+    let first = follow_people(d, &departed.roster, &pins, &["member9".to_string()]);
     assert_eq!(first.problems.len(), 1, "{first:?}");
     assert!(
         first.problems[0].starts_with("person 'member9' was not removed: "),
         "{first:?}"
     );
-    assert_eq!(pins.member_hash("member9"), None);
+    assert!(!pins.has("member9").unwrap());
     assert!(!rest.exists() && blocked.exists());
     // What held it is gone (a scanner let go): the next look deletes it.
     std::fs::remove_dir_all(&blocked).unwrap();
     put(&blocked, "member9's");
-    let next = follow_people(d, &departed.roster, &mut pins, &[]);
+    let next = follow_people(d, &departed.roster, &pins, &[]);
     assert_eq!(next.removed, ["member9"]);
     assert_eq!(next.problems, Vec::<String>::new());
     assert!(!blocked.exists());
@@ -870,20 +862,20 @@ fn the_start_deletes_what_is_left_of_who_is_no_person_and_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     let cfg = test_config();
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
     let facts = TopologyFacts::from(&test_topology());
     std::fs::write(
         d.join(ROSTER_FILE),
         crate::roster_state::tests::departed_text(),
     )
     .unwrap();
-    load(d, &cfg, &mut pins, Some(&facts))
+    load(d, &cfg, &pins, Some(&facts))
         .unwrap()
         .expect("roster mode");
     // While the server is down, a copy of member9's file comes back.
     let left = lineup_file(d, "main", "presets", "member9");
     put(&left, "member9's");
-    load(d, &cfg, &mut pins, Some(&facts))
+    load(d, &cfg, &pins, Some(&facts))
         .unwrap()
         .expect("roster mode");
     assert!(!left.exists());
@@ -920,8 +912,8 @@ async fn a_reload_deletes_what_is_left_of_who_is_no_person_and_says_so() {
 fn a_pin_entry_that_is_no_lower_case_person_id_is_kept_and_named() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
-    pins.set_member_hash("Member3", PHC.into()).unwrap();
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
+    pins.set("Member3", "1357").unwrap();
     let files = [
         lineup_file(d, "main", "presets", "Member3"),
         lineup_file(d, "main", "presets", "member3"),
@@ -929,13 +921,13 @@ fn a_pin_entry_that_is_no_lower_case_person_id_is_kept_and_named() {
     for f in &files {
         put(f, "member3's");
     }
-    let p = follow_people(d, &parse(TEXT), &mut pins, &[]);
+    let p = follow_people(d, &parse(TEXT), &pins, &[]);
     assert_eq!(p.removed, Vec::<String>::new());
     assert_eq!(
         p.problems,
         ["a PIN hash whose id is no lower-case person id was not removed"]
     );
-    assert_eq!(pins.member_hash("Member3"), Some(PHC));
+    assert!(pins.is_of("Member3", "1357"));
     for f in &files {
         assert_eq!(read(f), "member3's");
     }
@@ -946,12 +938,12 @@ fn load_migrates_starts_on_main_and_refuses_what_it_cannot_use() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     let cfg = test_config();
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
-    assert_eq!(load(d, &cfg, &mut pins, None), Ok(None), "legacy mode");
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
+    assert_eq!(load(d, &cfg, &pins, None), Ok(None), "legacy mode");
     assert!(!d.join(STATUS_FILE).exists());
     std::fs::write(d.join(ROSTER_FILE), [0xff, 0xfe]).unwrap();
     assert_eq!(
-        load(d, &cfg, &mut pins, None),
+        load(d, &cfg, &pins, None),
         Err("roster.toml: roster file: not UTF-8 text".to_string())
     );
     let s = status(d);
@@ -965,23 +957,23 @@ fn load_migrates_starts_on_main_and_refuses_what_it_cannot_use() {
         .unwrap()
         .peers
         .clear();
-    let err = load(d, &cfg, &mut pins, Some(&TopologyFacts::from(&topo))).unwrap_err();
+    let err = load(d, &cfg, &pins, Some(&TopologyFacts::from(&topo))).unwrap_err();
     assert!(err.contains("set member1 does not hear member2"), "{err}");
     assert!(
         !d.join(crate::lineup_store::LINEUPS_DIR).exists(),
         "nothing migrated"
     );
     // A former member with a live PIN is removed with the migration.
-    pins.set_member_hash("member9", PHC.into()).unwrap();
+    pins.set("member9", "1357").unwrap();
     let mut cfg = cfg;
     cfg.members.push(iem_core::SiteMember {
         id: "former".into(),
         name: "Former".into(),
         mix: "member9".into(),
     });
-    pins.set_member_hash("former", PHC.into()).unwrap();
+    pins.set("former", "1357").unwrap();
     let facts = TopologyFacts::from(&test_topology());
-    let loaded = load(d, &cfg, &mut pins, Some(&facts))
+    let loaded = load(d, &cfg, &pins, Some(&facts))
         .unwrap()
         .expect("roster mode");
     assert!(!loaded.fallback, "roster.toml itself");
@@ -991,8 +983,8 @@ fn load_migrates_starts_on_main_and_refuses_what_it_cannot_use() {
         ("main", sha256_hex(TEXT.as_bytes()).as_str())
     );
     assert!(d.join(ACTIVE_FILE).exists());
-    assert_eq!(pins.member_hash("former"), None);
-    assert!(pins.member_hash("member9").is_some());
+    assert!(!pins.has("former").unwrap());
+    assert!(pins.has("member9").unwrap());
     let s = status(d);
     assert!(s.ok && s.applied, "{s:?}");
     assert_eq!(s.removed, ["former"]);
@@ -1057,9 +1049,9 @@ async fn every_roster_in_use_is_kept() {
     let d = dir.path();
     let store = LineupStore::new(d);
     std::fs::write(d.join(ROSTER_FILE), TEXT).unwrap();
-    let mut pins = PinStore::load(&d.join("secrets")).unwrap();
+    let pins = PinStore::load(&d.join("secrets"), PEPPER_1).unwrap();
     let facts = TopologyFacts::from(&test_topology());
-    load(d, &test_config(), &mut pins, Some(&facts))
+    load(d, &test_config(), &pins, Some(&facts))
         .unwrap()
         .expect("roster mode");
     let first = sha256_hex(TEXT.as_bytes());
@@ -1088,12 +1080,7 @@ async fn a_valid_change_applies_removes_the_removed_and_announces_it() {
     // A reload needs the engine synced (nothing of main changes here).
     let _peer = synced(&mut state, MixState::default()).await;
     let mut rx = state.lineup_tx.subscribe();
-    state
-        .pin_store
-        .write()
-        .await
-        .set_member_hash("member11", PHC.into())
-        .unwrap();
+    state.pin_store.set("member11", "1357").unwrap();
     let file = d
         .join("lineups")
         .join("youth")
@@ -1114,7 +1101,7 @@ async fn a_valid_change_applies_removes_the_removed_and_announces_it() {
     );
     assert_eq!(state.roster().unwrap().sha256, sha256_hex(text.as_bytes()));
     assert!(state.roster().unwrap().roster.person("member11").is_none());
-    assert_eq!(state.pin_store.read().await.member_hash("member11"), None);
+    assert!(!state.pin_store.has("member11").unwrap());
     assert!(!file.exists(), "deleted");
     assert!(!d.join("archive").exists(), "nothing is archived");
     let main = LineupRef {
@@ -1127,7 +1114,7 @@ async fn a_valid_change_applies_removes_the_removed_and_announces_it() {
     assert_eq!(check_file(&state).await, Some(applied(&["member11"], &[])));
     assert_eq!(status(d).added, ["member11"]);
     assert!(!file.exists(), "nothing comes back");
-    assert_eq!(state.pin_store.read().await.member_hash("member11"), None);
+    assert!(!state.pin_store.has("member11").unwrap());
     assert_eq!(rx.try_recv().unwrap(), main);
 }
 
@@ -1773,11 +1760,9 @@ async fn a_reload_waits_for_a_switch_and_applies_to_its_lineup() {
     let mut peer = synced(&mut state, running()).await;
     let switch = {
         let s = state.clone();
-        let engineer = iem_core::AuthClaims {
+        let engineer = crate::view::Viewer {
             sub: "engineer".into(),
             engineer: true,
-            exp: u64::MAX,
-            iat: 0,
         };
         tokio::spawn(
             async move { crate::lineup_switch::switch_lineup(&s, "youth", &engineer).await },
@@ -1875,11 +1860,9 @@ async fn nothing_switches_or_restores_before_the_roster_is_settled() {
     std::fs::write(d.join(ROSTER_FILE), TEXT).unwrap();
     let (state, api) = crate::routes::api_tests::app(d);
     assert!(state.unsettled().is_some());
-    let engineer = iem_core::AuthClaims {
+    let engineer = crate::view::Viewer {
         sub: "engineer".into(),
         engineer: true,
-        exp: u64::MAX,
-        iat: 0,
     };
     assert_eq!(
         crate::lineup_switch::switch_lineup(&state, "youth", &engineer).await,
@@ -1887,7 +1870,7 @@ async fn nothing_switches_or_restores_before_the_roster_is_settled() {
     );
     let b = MixerBackup::new("2026-10-21T12:00:00Z".into(), 1, MixState::default());
     let name = state.backup_store.save(&b).unwrap();
-    let eng = crate::routes::api_tests::token("engineer", true);
+    let eng = crate::routes::api_tests::pass("engineer");
     let (status, json) = crate::routes::api_tests::call(
         &api,
         axum::http::Method::POST,

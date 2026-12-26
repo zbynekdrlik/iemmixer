@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test, expect, Page } from "./support/fixtures";
 import { MEMBER_PIN } from "./support/pins";
-import { openMixer } from "./support/session";
+import { isSignedIn, openMixer } from "./support/session";
 
 // The settings modal: the fader preference (F23), the engineer's listen
 // boost, console and backups, and logout with its push unsubscribe
@@ -71,7 +71,7 @@ test.describe("Settings of a band member", () => {
     await page.goto(`/login?member=${member}&next=/${member}`);
     await expect(page.locator(".numpad")).toBeVisible({ timeout: 10_000 });
     const answer = page.waitForResponse(
-      (r) => r.url().endsWith("/api/auth") && r.request().method() === "POST",
+      (r) => r.url().endsWith("/api/login") && r.request().method() === "POST",
     );
     for (const digit of MEMBER_PIN) {
       await page.locator(".numpad-btn", { hasText: new RegExp(`^${digit}$`) }).click();
@@ -91,12 +91,12 @@ test.describe("Settings of a band member", () => {
 
   test("Logout forgets the login and returns to the landing page", async ({ page }) => {
     await numpadLogin(page, "member7");
-    expect(await page.evaluate(() => localStorage.getItem("iem_token"))).not.toBeNull();
+    expect(await isSignedIn(page)).toBe(true);
     const modal = await openSettings(page);
     await modal.locator(".logout-btn").click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.locator(".member-card").first()).toBeVisible();
-    expect(await page.evaluate(() => localStorage.getItem("iem_token"))).toBeNull();
+    expect(await isSignedIn(page)).toBe(false);
   });
 });
 
@@ -181,7 +181,7 @@ test.describe("Settings of the engineer", () => {
     await modal.locator(".logout-btn").click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.locator(".member-card").first()).toBeVisible();
-    expect(await page.evaluate(() => localStorage.getItem("iem_token"))).toBeNull();
+    expect(await isSignedIn(page)).toBe(false);
     // The unsubscribe ran to its graceful end: no subscription, no POST.
     await expect.poll(() => pushLogs.length, { message: "the unsubscribe path logged its end" }).toBeGreaterThan(0);
     await page.waitForTimeout(1_000);
@@ -251,13 +251,12 @@ test.describe("Logout of a subscribed engineer device", () => {
     await modal.locator(".logout-btn").click();
     const unsubscribe = await unsubscribed;
     expect(unsubscribe.status()).toBe(200);
-    expect(unsubscribe.request().headers()["authorization"]).toMatch(/^Bearer .+/);
     expect(unsubscribe.request().postDataJSON()).toEqual({ endpoint: ENDPOINT });
     await expect.poll(() => pushLogs).toContain("[push] unsubscribed (browser)");
     await expect.poll(() => pushLogs).toContain("[push] unsubscribed (server)");
 
     await expect(page).toHaveURL(/\/$/);
-    expect(await page.evaluate(() => localStorage.getItem("iem_token"))).toBeNull();
+    expect(await isSignedIn(page)).toBe(false);
     expect(storedEndpoints()).not.toContain(ENDPOINT);
   });
 });

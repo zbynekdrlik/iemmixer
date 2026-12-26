@@ -39,8 +39,11 @@ import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
-# The server folder's band items: a file by its path, a folder whole.
-SERVER_FILES = ("secrets/jwt_secret", "secrets/vapid_private", "secrets/pin_hashes.json", "secrets/token_floor.json",
+# The server folder's band items: a file by its path, a folder whole. The
+# PINs of a server before #189 are pin_hashes.json and token_floor.json; a
+# backup that holds only these is taken over at the server's next start.
+SERVER_FILES = ("secrets/jwt_secret", "secrets/vapid_private", "secrets/pins.json", "secrets/logins.json",
+                "secrets/pin_hashes.json", "secrets/token_floor.json", "secrets/pin_hashes_carried.json",
                 "roster.toml", "push_subscriptions.json", "push_subs_v2_migrated", "alarm_subscriptions.json")
 SERVER_FOLDERS = ("lineups", "photos", "presets", "snapshots", "customizations", "backups")
 # The engine folder's state files (persist.rs): no lock, no temporary or damaged file.

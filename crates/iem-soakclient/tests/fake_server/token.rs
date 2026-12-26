@@ -1,15 +1,14 @@
-//! The client's own engineer token (#10 decision, 2026-10-07): with
-//! `--jwt-secret-file` the client reads the server's JWT secret, signs the
-//! engineer's token itself and never logs in. The build check still comes
-//! first; an unreadable secret sends nothing at all. The fake takes a token
-//! only when it verifies with the script's secret, as the server's
-//! `extract_claims` does. `iem-soakclient token` mints
-//! the live run's tokens with the same secret: the binary's own test is
+//! The client's own engineer pass (#10 decision, 2026-10-07): with
+//! `--jwt-secret-file` the client reads the server's JWT secret, makes the
+//! engineer's pass itself and never logs in. The build check still comes
+//! first; an unreadable secret sends nothing at all. The fake takes a pass
+//! only when it is made with the script's secret, as the server does.
+//! `iem-soakclient token` makes the live run's passes with the same secret: the binary's own test is
 //! here, its decisions are `mint.rs`'s.
 
 use std::path::Path;
 
-use iem_soakclient::TOKEN_MARGIN;
+use iem_soakclient::PASS_MARGIN;
 
 use super::*;
 
@@ -30,7 +29,7 @@ fn with_secret() -> Fake {
 }
 
 #[test]
-fn with_the_secret_file_the_client_signs_its_own_token_and_never_logs_in() {
+fn with_the_secret_file_the_client_makes_its_own_pass_and_never_logs_in() {
     let fake = with_secret();
     let (_dir, file) = secret_file(SECRET);
     let ran = run_as(
@@ -43,25 +42,29 @@ fn with_the_secret_file_the_client_signs_its_own_token_and_never_logs_in() {
     // The build check first, then the sockets: no login.
     let seen = fake.seen();
     assert_eq!(seen.first().map(String::as_str), Some("/api/version"));
-    assert_eq!(times(&seen, "/api/auth"), 0, "{seen:?}");
-    // Both sockets, once each, with one token: the engineer's, signed with
-    // the secret, valid for the run's second and the margin.
-    let mut sockets: Vec<(bool, &str)> = seen.iter().filter_map(|t| socket(t)).collect();
-    sockets.sort_unstable();
-    let [(false, mixer), (true, listen)] = sockets[..] else {
+    assert_eq!(times(&seen, "/api/login"), 0, "{seen:?}");
+    // Both sockets, once each, with one pass: the engineer's, made with the
+    // secret, valid for the run's second and the margin.
+    let mut cookies: Vec<String> = fake.cookies.try_iter().collect();
+    cookies.sort_unstable();
+    let [listen, mixer] = &cookies[..] else {
         panic!("one mixer and one listen socket: {seen:?}");
     };
-    assert_eq!(mixer, listen);
-    let claims = claims(mixer, SECRET).expect("the server's reading of it");
-    assert_eq!((claims.sub.as_str(), claims.engineer), ("engineer", true));
-    assert_eq!(claims.exp - claims.iat, 1 + TOKEN_MARGIN);
+    let value = mixer.strip_prefix("mixer ").unwrap();
+    assert_eq!(listen.strip_prefix("listen "), Some(value));
+    let (name, left) = pass_of(value, SECRET).expect("the server takes it");
+    assert_eq!(name, "engineer");
+    assert!(
+        (PASS_MARGIN - 20..=1 + PASS_MARGIN).contains(&left),
+        "{left}"
+    );
     assert_eq!(fake.heard(), [format!("listen {STOP}")]);
 }
 
 #[test]
 fn the_build_check_comes_first_with_the_secret_file_too() {
     // The LAN URL names another build: the client goes nowhere, and the
-    // token is never shown to it.
+    // pass is never shown to it.
     let b = Fake::start(Script {
         version: Some("fedcba9"),
         secret: Some(SECRET),
@@ -84,8 +87,8 @@ fn the_build_check_comes_first_with_the_secret_file_too() {
 }
 
 #[test]
-fn a_token_signed_with_another_secret_is_refused_at_the_sockets() {
-    // The fake really checks the signature: a token from another secret
+fn a_pass_made_with_another_secret_is_refused_at_the_sockets() {
+    // The fake really checks the signature: a pass from another secret
     // opens no socket, and the run ends `server-gone` without a login.
     let fake = with_secret();
     let (_dir, file) = secret_file("another-synthetic-secret");
@@ -96,7 +99,7 @@ fn a_token_signed_with_another_secret_is_refused_at_the_sockets() {
         None,
     );
     assert_eq!(ran.summary.error, Some(Reason::ServerGone));
-    assert_eq!(times(&fake.seen(), "/api/auth"), 0);
+    assert_eq!(times(&fake.seen(), "/api/login"), 0);
 }
 
 #[test]
@@ -181,7 +184,7 @@ fn the_binary_takes_the_secret_file_or_the_pin_never_both_nor_neither() {
             .unwrap()
             .complete
     );
-    assert_eq!(times(&fake.seen(), "/api/auth"), 0);
+    assert_eq!(times(&fake.seen(), "/api/login"), 0);
     // A missing secret file: 1, the code alone on stderr, its summary in the
     // file and on stdout, nothing requested, neither the path nor a secret
     // printed.
@@ -213,7 +216,7 @@ fn mint(argv: &[&str]) -> Output {
 }
 
 #[test]
-fn the_token_subcommand_writes_the_token_to_its_file_and_prints_only_a_fixed_word() {
+fn the_token_subcommand_writes_the_pass_to_its_file_and_prints_only_a_fixed_word() {
     let (dir, file) = secret_file(SECRET);
     let secret = file.to_str().unwrap();
     let out = |name: &str| dir.path().join(name);
@@ -240,22 +243,21 @@ fn the_token_subcommand_writes_the_token_to_its_file_and_prints_only_a_fixed_wor
         "--out",
         engineer_out.to_str().unwrap(),
     ]);
-    for (done, path, sub, engineer, seconds) in [
-        (&member, &member_out, "member9", false, 3_600),
-        (&engineer, &engineer_out, "engineer", true, 60),
+    for (done, path, sub, seconds) in [
+        (&member, &member_out, "member9", 3_600),
+        (&engineer, &engineer_out, "engineer", 60),
     ] {
         let stdout = String::from_utf8_lossy(&done.stdout);
         let stderr = String::from_utf8_lossy(&done.stderr);
         assert_eq!(done.status.code(), Some(0), "{stderr}");
         assert!(stderr.is_empty(), "{stderr}");
         assert_eq!(stdout, "token-written\n");
-        // The file holds the token alone; the server reads it as `sub`.
-        let token = std::fs::read_to_string(path).unwrap();
-        let claims = claims(&token, SECRET).expect("the server's reading of it");
-        assert_eq!((claims.sub.as_str(), claims.engineer), (sub, engineer));
-        assert_eq!(claims.exp - claims.iat, seconds);
-        // No part of it reaches stdout or stderr.
-        for part in token.split('.') {
+        // The file holds the pass alone; the server takes it as `sub`'s.
+        let pass = std::fs::read_to_string(path).unwrap();
+        let (name, left) = pass_of(&pass, SECRET).expect("the server takes it");
+        assert_eq!(name, sub);
+        assert!((seconds - 20..=seconds).contains(&left), "{left}");
+        for part in pass.split('.').skip(1) {
             assert!(!stdout.contains(part) && !stderr.contains(part));
         }
     }

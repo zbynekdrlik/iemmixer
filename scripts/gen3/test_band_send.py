@@ -31,6 +31,8 @@ class SendTests(unittest.TestCase):
                        self.other / "engine"):
             folder.mkdir(parents=True)
         (self.site / "secrets" / "jwt_secret").write_text("synthetic")
+        for leaf in ("pins.json", "logins.json", "pepper.test"):
+            (self.site / "secrets" / leaf).write_text("{}")
         (self.site / "roster.toml").write_text("[[people]]\n")
         (self.site / "iemmixer.toml").write_text("the site's own")
         (self.site / "presets" / "deep" / "a.json").write_text("{}")
@@ -52,7 +54,8 @@ class SendTests(unittest.TestCase):
         doc = self.sent()
         self.assertEqual(sorted(doc["manifest"]), [
             "engine/current.json", "engine/current.json.rev-7", "engine/gen-1-r1.json", "server/presets/deep/a.json",
-            "server/roster.toml", "server/secrets/jwt_secret"])
+            "server/roster.toml", "server/secrets/jwt_secret", "server/secrets/logins.json",
+            "server/secrets/pins.json"])
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(doc["zip"]))) as z:
             got = {i.filename: hashlib.sha256(z.read(i)).hexdigest() for i in z.infolist()}
         self.assertEqual(got, doc["manifest"])

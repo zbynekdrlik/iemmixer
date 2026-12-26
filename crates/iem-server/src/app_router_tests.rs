@@ -31,7 +31,7 @@ async fn a_foreign_origin_gets_no_cors_grant() {
 
     let preflight = app
         .oneshot(
-            Request::options("/api/auth")
+            Request::options("/api/login")
                 .header(header::ORIGIN, FOREIGN)
                 .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
                 .body(Body::empty())

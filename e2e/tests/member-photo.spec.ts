@@ -4,6 +4,7 @@ import { ENGINEER_PIN, MEMBER_PIN } from "./support/pins";
  */
 
 import { test, expect } from "./support/fixtures";
+import { tryLogin } from "./support/session";
 
 const BASE_URL = process.env.E2E_BASE_URL || "http://localhost:80";
 
@@ -32,14 +33,9 @@ test.describe("Member Photos — Issue #16", () => {
     const member = members[0];
 
     // Ensure no photo exists (cleanup from prior test runs)
-    const loginResp = await request.post(`${BASE_URL}/api/auth`, {
-      data: { member: member.id, pin: ENGINEER_PIN },
-    });
+    const loginResp = await tryLogin(request, member.id, ENGINEER_PIN);
     if (loginResp.ok()) {
-      const { token } = await loginResp.json();
-      await request.delete(`${BASE_URL}/api/members/${member.id}/photo`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      await request.delete(`${BASE_URL}/api/members/${member.id}/photo`);
     }
 
     const response = await request.get(
@@ -70,17 +66,13 @@ test.describe("Member Photos — Issue #16", () => {
     const member = members[0];
 
     // Login as engineer (can access any member)
-    const loginResp = await request.post(`${BASE_URL}/api/auth`, {
-      data: { member: member.id, pin: ENGINEER_PIN },
-    });
+    const loginResp = await tryLogin(request, member.id, ENGINEER_PIN);
     expect(loginResp.status()).toBe(200);
-    const { token } = await loginResp.json();
 
     // Upload
     const uploadResp = await request.post(
       `${BASE_URL}/api/members/${member.id}/photo`,
       {
-        headers: { Authorization: `Bearer ${token}` },
         data: { photo: TINY_JPEG },
       },
     );
@@ -103,7 +95,6 @@ test.describe("Member Photos — Issue #16", () => {
     const deleteResp = await request.delete(
       `${BASE_URL}/api/members/${member.id}/photo`,
       {
-        headers: { Authorization: `Bearer ${token}` },
       },
     );
     expect(deleteResp.status()).toBe(200);
@@ -126,17 +117,13 @@ test.describe("Member Photos — Issue #16", () => {
     const members = await membersResp.json();
     const member = members[0];
 
-    const loginResp = await request.post(`${BASE_URL}/api/auth`, {
-      data: { member: member.id, pin: ENGINEER_PIN },
-    });
-    const { token } = await loginResp.json();
+    const loginResp = await tryLogin(request, member.id, ENGINEER_PIN);
 
     // 300 KB of zeros, base64-encoded
     const bigData = Buffer.alloc(300 * 1024).toString("base64");
     const resp = await request.post(
       `${BASE_URL}/api/members/${member.id}/photo`,
       {
-        headers: { Authorization: `Bearer ${token}` },
         data: { photo: bigData },
       },
     );
@@ -154,17 +141,13 @@ test.describe("Member Photos — Issue #16", () => {
     const other = members[1];
 
     // Login as member (not engineer)
-    const loginResp = await request.post(`${BASE_URL}/api/auth`, {
-      data: { member: member.id, pin: MEMBER_PIN },
-    });
+    const loginResp = await tryLogin(request, member.id, MEMBER_PIN);
     expect(loginResp.status()).toBe(200);
-    const { token } = await loginResp.json();
 
     // Try to upload for a different member
     const resp = await request.post(
       `${BASE_URL}/api/members/${other.id}/photo`,
       {
-        headers: { Authorization: `Bearer ${token}` },
         data: { photo: TINY_JPEG },
       },
     );
@@ -177,14 +160,10 @@ test.describe("Member Photos — Issue #16", () => {
     const member = members[0];
 
     // Login as engineer
-    const loginResp = await request.post(`${BASE_URL}/api/auth`, {
-      data: { member: member.id, pin: ENGINEER_PIN },
-    });
-    const { token } = await loginResp.json();
+    const loginResp = await tryLogin(request, member.id, ENGINEER_PIN);
 
     // Upload photo
     await request.post(`${BASE_URL}/api/members/${member.id}/photo`, {
-      headers: { Authorization: `Bearer ${token}` },
       data: { photo: TINY_JPEG },
     });
 
@@ -204,7 +183,6 @@ test.describe("Member Photos — Issue #16", () => {
 
     // Cleanup
     await request.delete(`${BASE_URL}/api/members/${member.id}/photo`, {
-      headers: { Authorization: `Bearer ${token}` },
     });
   });
 });

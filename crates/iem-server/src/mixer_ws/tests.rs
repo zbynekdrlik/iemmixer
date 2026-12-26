@@ -1,17 +1,8 @@
-//! The mixer socket's tests: tokens, pages, echoes, the catch-up and, live, its handler.
+//! The mixer socket's tests: logins, pages, echoes, the catch-up and, live, its handler.
 
 use super::*;
 use crate::site_view::tests::test_view;
 use iem_engine_proto::{GroupId, InputId};
-
-fn claims(sub: &str, engineer: bool) -> iem_core::AuthClaims {
-    iem_core::AuthClaims {
-        sub: sub.into(),
-        engineer,
-        exp: u64::MAX,
-        iat: 0,
-    }
-}
 
 fn viewer(sub: &str, engineer: bool) -> Viewer {
     Viewer {
@@ -35,12 +26,12 @@ fn members_open_their_own_page_the_engineer_any() {
     let v = test_view();
     let m3 = v.page("member3").unwrap();
     let t = v.page("translator").unwrap();
-    assert!(may_open(&claims("member3", false), &m3));
-    assert!(!may_open(&claims("member2", false), &m3));
-    assert!(may_open(&claims("engineer", true), &m3));
-    assert!(may_open(&claims("engineer", true), &t));
+    assert!(may_open(&viewer("member3", false), &m3));
+    assert!(!may_open(&viewer("member2", false), &m3));
+    assert!(may_open(&viewer("engineer", true), &m3));
+    assert!(may_open(&viewer("engineer", true), &t));
     assert!(
-        !may_open(&claims("translator", false), &t),
+        !may_open(&viewer("translator", false), &t),
         "no member owns it"
     );
 }
@@ -102,81 +93,6 @@ fn the_protocol_range_is_min_to_ours() {
     assert!(proto_ok(MIN_CLIENT_PROTO));
     assert!(!proto_ok(MIN_CLIENT_PROTO - 1));
     assert!(!proto_ok(UI_PROTO + 1));
-}
-
-#[test]
-fn tokens_are_required_valid_and_fresh() {
-    let secret = "s";
-    assert_eq!(
-        claims_of(None, secret).unwrap_err().0,
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        claims_of(Some("garbage"), secret).unwrap_err().0,
-        StatusCode::UNAUTHORIZED
-    );
-    let token = |exp: u64| {
-        iem_core::jwt::encode_hs256(
-            &iem_core::AuthClaims {
-                sub: "member1".into(),
-                engineer: false,
-                exp,
-                iat: 0,
-            },
-            secret.as_bytes(),
-        )
-        .unwrap()
-    };
-    let fresh = token(u64::MAX / 2);
-    assert_eq!(
-        claims_of(Some(fresh.as_str()), secret).unwrap().sub,
-        "member1"
-    );
-    // Expired inside the JWT library's 60 s leeway: our own check.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let (code, body) = claims_of(Some(token(now - 10).as_str()), secret).unwrap_err();
-    assert_eq!(
-        (code, body.0.code.as_str()),
-        (StatusCode::UNAUTHORIZED, "TOKEN_EXPIRED")
-    );
-    // Long expired: refused by the JWT validation itself.
-    let (code, body) = claims_of(Some(token(1).as_str()), secret).unwrap_err();
-    assert_eq!(
-        (code, body.0.code.as_str()),
-        (StatusCode::UNAUTHORIZED, "UNAUTHORIZED")
-    );
-}
-
-#[test]
-fn a_token_is_valid_through_its_expiry_second() {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let exp = now + 3600;
-    let token = iem_core::jwt::encode_hs256(
-        &iem_core::AuthClaims {
-            sub: "member1".into(),
-            engineer: false,
-            exp,
-            iat: 0,
-        },
-        b"s",
-    )
-    .unwrap();
-    assert_eq!(
-        claims_at(Some(token.as_str()), "s", exp - 1).unwrap().exp,
-        exp
-    );
-    assert_eq!(claims_at(Some(token.as_str()), "s", exp).unwrap().exp, exp);
-    let (code, body) = claims_at(Some(token.as_str()), "s", exp + 1).unwrap_err();
-    assert_eq!(
-        (code, body.0.code.as_str()),
-        (StatusCode::UNAUTHORIZED, "TOKEN_EXPIRED")
-    );
 }
 
 #[tokio::test]

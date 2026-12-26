@@ -30,12 +30,6 @@ use helpers::*;
 use push::subscribe_to_push;
 use state::MixerState;
 
-/// Whether the signed-in member must leave the mixer of `route_member`: only
-/// the engineer may open another member's mixer.
-fn is_foreign_mixer(auth_member: &str, engineer: bool, route_member: &str) -> bool {
-    !engineer && auth_member != route_member && !route_member.is_empty()
-}
-
 /// `has_photo` of `member_id` in the server's member list (`None` when the
 /// member is not listed).
 fn member_has_photo(members: &[crate::api::MemberInfo], member_id: &str) -> Option<bool> {
@@ -52,7 +46,8 @@ pub fn MixerPage() -> impl IntoView {
     let navigate_back = use_navigate();
     let navigate_to_login = use_navigate();
 
-    // Auth guard: check token expiry AND cross-member access
+    // Auth guard: a page of nobody's, or of another member, leads to its
+    // login. The login there is stays: whoever is in goes back to their own.
     Effect::new(move |_| {
         let member = params
             .get()
@@ -60,25 +55,8 @@ pub fn MixerPage() -> impl IntoView {
             .map(|s| s.to_string())
             .unwrap_or_default();
 
-        if crate::auth::is_token_expired() {
-            // Token expired or missing - redirect to login
-            if !member.is_empty() {
-                let login_url = format!("/login?member={}&next=/{}", member, member);
-                navigate_to_login(&login_url, Default::default());
-            } else {
-                navigate_to_login("/", Default::default());
-            }
-            return;
-        }
-
-        // Cross-member access check: only allow access to own mixer (or engineer)
-        if let Some(auth) = crate::auth::get_auth()
-            && is_foreign_mixer(&auth.member, auth.engineer, &member)
-        {
-            // Clear stale auth and redirect to login for the target member
-            crate::auth::clear_auth();
-            let login_url = format!("/login?member={}&next=/{}", member, member);
-            navigate_to_login(&login_url, Default::default());
+        if !crate::auth::opens(&member) {
+            navigate_to_login(&crate::auth::login_url(&member), Default::default());
         }
     });
 
@@ -156,8 +134,8 @@ pub fn MixerPage() -> impl IntoView {
     // The band switch in the settings: a leader who plays, on their own
     // page; the engineer on /engineer. After a switch the page reads the
     // band again (from the notice it has no socket to hear it on).
-    let (bearer, bearer_engineer) = crate::auth::get_auth()
-        .map(|a| (a.member, a.engineer))
+    let (bearer, bearer_engineer) = crate::auth::session()
+        .map(|s| (s.member, s.engineer))
         .unwrap_or_default();
     let switch_info = Memo::new(move |_| {
         lineup.with(|v| {
@@ -182,7 +160,7 @@ pub fn MixerPage() -> impl IntoView {
         });
     }
 
-    // Set up all background tasks (WS connect, reconnect, watchdog, token-expiry).
+    // Set up all background tasks (WS connect, reconnect, watchdog).
     // Registers on_cleanup internally to clear JS intervals on scope disposal.
     // Background closures check disposal_guard + try_get_untracked for safety.
     setup_connection(state, member_id);
@@ -208,14 +186,13 @@ pub fn MixerPage() -> impl IntoView {
 
     // Toolbar callbacks
     // Show engineer toolbar (Mute All + Listen) on any page when logged in as engineer
-    let is_engineer = crate::auth::get_auth().map(|a| a.engineer).unwrap_or(false);
+    let is_engineer = crate::auth::session().is_some_and(|s| s.engineer);
     // Mute All only on /engineer (engineer's own mixer)
     let is_engineer_own_mixer = is_engineer && member_id() == "engineer";
 
     // Subscribe to Web Push for SOS alerts (engineer only, one-time)
-    // (reaperiem#133); never with an expired token: the page is on its way
-    // to the login (the auth guard), and the request would be refused (#138).
-    if is_engineer && !crate::auth::is_token_expired() {
+    // (reaperiem#133).
+    if is_engineer {
         subscribe_to_push();
     }
 
@@ -587,14 +564,6 @@ pub fn MixerPage() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_the_engineer_opens_another_members_mixer() {
-        assert!(is_foreign_mixer("member1", false, "member2"));
-        assert!(!is_foreign_mixer("member1", false, "member1"));
-        assert!(!is_foreign_mixer("engineer", true, "member2"));
-        assert!(!is_foreign_mixer("member1", false, ""));
-    }
 
     fn member(id: &str, has_photo: bool) -> crate::api::MemberInfo {
         crate::api::MemberInfo {

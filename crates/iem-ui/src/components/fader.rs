@@ -13,17 +13,19 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use web_sys::TouchEvent;
 
+use super::grip::{DoubleTap, Grip, Move, Press};
+
 /// Activation delay in milliseconds — reduced from 300ms for snappier stage feel
 const ACTIVATION_DELAY_MS: u32 = 150;
 
 /// Time window to ignore synthesized mouse events after touch (ms)
 const TOUCH_MOUSE_GUARD_MS: f64 = 500.0;
 
-/// Maximum time between taps for double-tap detection (ms)
-const DOUBLE_TAP_MS: f64 = 500.0;
-
-/// Maximum distance between taps for double-tap detection (px)
-const DOUBLE_TAP_DISTANCE_PX: f64 = 30.0;
+/// Two taps that take the fader to 0 dB
+const DOUBLE_TAP: DoubleTap = DoubleTap {
+    within_ms: 500.0,
+    within_px: 30.0,
+};
 
 /// Animation tick interval in ms (20 ticks/sec, matches WS throttle)
 const ANIMATION_TICK_MS: u32 = 50;
@@ -70,6 +72,28 @@ fn crossed_integer(prev_raw: f32, new_raw: f32) -> Option<f32> {
     }
 }
 
+/// The value a drag from `prev_raw` to `new_raw` shows: a whole dB that it
+/// crossed, else the nearest step.
+fn dragged_value(prev_raw: f32, new_raw: f32) -> f32 {
+    crossed_integer(prev_raw, new_raw).unwrap_or_else(|| quantize(new_raw))
+}
+
+/// A drag by `by` dB: the new unrounded value on the way `(min, max)`, and
+/// what to set, if anything. Against an end nothing moves, and a value shown
+/// outside the way stays there: the end would be another value (#190).
+///
+/// A move over several whole dB stops at the first one; the next move, also
+/// one that goes nowhere, catches up with the finger.
+fn dragged(raw: f32, by: f32, shown: f32, (min, max): (f32, f32)) -> (f32, Option<f32>) {
+    if by == 0.0 && raw == shown {
+        return (raw, None);
+    }
+    let raw = raw.clamp(min, max);
+    let new_raw = (raw + by).clamp(min, max);
+    let new = dragged_value(raw, new_raw);
+    (new_raw, (new != shown.clamp(min, max)).then_some(new))
+}
+
 /// Horizontal fader component with touch-safe activation
 ///
 /// Both touch and mouse use the same interaction model:
@@ -91,7 +115,7 @@ pub fn Fader(
     max: f32,
     /// Called when value changes
     on_change: Callback<f32>,
-    /// Fires true on activation (300ms hold), false on release
+    /// Fires true on activation (150ms hold), false on release
     #[prop(optional)]
     on_activate: Option<Callback<bool>>,
     /// Fires true on touchstart/mousedown, false on touchend/mouseup
@@ -109,26 +133,18 @@ pub fn Fader(
 
     // Raw (unquantized) drag accumulator — prevents quantization error compounding
     // that causes integer dB values (e.g., -4.0) to be skipped during drag
-    let raw_drag_value: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
+    let raw_drag_value = StoredValue::new(0.0_f32);
 
     // Store the timeout handle so we can cancel it
     let timeout_handle: Rc<RefCell<Option<gloo_timers::callback::Timeout>>> =
         Rc::new(RefCell::new(None));
 
-    // Original touch position for vertical-scroll detection
-    let touch_start_x: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
-    let touch_start_y: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
-
-    // Latest pointer position — baseline for relative movement after activation.
-    // Updated continuously during pre-activation to eliminate accumulated drift.
-    let move_base_x: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
+    // The finger on it, and the mouse's last x
+    let grip = Grip::new();
+    let mouse_x: Rc<Cell<f64>> = Rc::new(Cell::new(0.0));
 
     // Timestamp of last touch event — guards against synthesized mouse events
     let last_touch_time: Rc<RefCell<f64>> = Rc::new(RefCell::new(0.0));
-
-    // Double-tap detection state (same pattern as pan.rs)
-    let last_tap_time: Rc<RefCell<f64>> = Rc::new(RefCell::new(0.0));
-    let last_tap_x: Rc<RefCell<f64>> = Rc::new(RefCell::new(0.0));
 
     // Animation state
     let animation_handle: Rc<RefCell<Option<gloo_timers::callback::Interval>>> =
@@ -212,6 +228,24 @@ pub fn Fader(
     let start_animation_ts = start_animation.clone();
     let start_animation_dbl = start_animation;
 
+    // Another tab takes the control away on its way to 0 dB: the timer would go on
+    // and read what is gone, which ends the whole page.
+    // So would the one of a mouse button held for less than 150 ms.
+    let running = StoredValue::new_local((animation_handle.clone(), timeout_handle.clone()));
+    on_cleanup(move || {
+        if let Some((animation, hold)) = running.try_get_value() {
+            animation.borrow_mut().take();
+            hold.borrow_mut().take();
+        }
+        // The strip's guard against the server's values ends as after a release.
+        let is_held = [is_animating, is_touch_interaction, is_pending, is_activated]
+            .iter()
+            .any(|state| state.try_get_untracked().unwrap_or(false));
+        if is_held && let Some(cb) = on_touch_state {
+            cb.run(false);
+        }
+    });
+
     // --- Helper: cancel animation (called on touch/mouse interrupt) ---
     let cancel_animation = {
         let animation_handle_cancel = animation_handle.clone();
@@ -228,38 +262,52 @@ pub fn Fader(
     let cancel_animation_ts = cancel_animation.clone();
     let cancel_animation_md = cancel_animation;
 
+    // --- Helper: move by `px` of the track, from wherever it is ---
+    let drag_by = move |px: f64| {
+        let Some(track) = track_ref.get_untracked() else {
+            return;
+        };
+        let by = (px / track.get_bounding_client_rect().width()) as f32 * (max - min);
+        // Use raw (unquantized) accumulator to prevent skipping integer dB values
+        let Some(raw) = raw_drag_value.try_get_value() else {
+            return;
+        };
+        let (new_raw, new) = dragged(raw, by, local_value.get_untracked(), (min, max));
+        let _ = raw_drag_value.try_set_value(new_raw);
+        if let Some(new) = new {
+            let _ = set_local_value.try_set(new);
+            on_change.run(new);
+        }
+    };
+
+    // --- Helper: nothing holds it any more ---
+    let let_go = {
+        let timeout_handle = timeout_handle.clone();
+        move || {
+            *timeout_handle.borrow_mut() = None;
+            let _ = set_is_pending.try_set(false);
+            if is_activated.try_get_untracked().unwrap_or(false)
+                && let Some(cb) = on_activate
+            {
+                cb.run(false);
+            }
+            let _ = set_is_activated.try_set(false);
+        }
+    };
+
     // --- Rc clones for each closure ---
 
     let timeout_handle_ts = timeout_handle.clone();
     let timeout_handle_tm = timeout_handle.clone();
-    let timeout_handle_te = timeout_handle.clone();
-    let timeout_handle_tc = timeout_handle.clone();
-    let timeout_handle_md = timeout_handle; // mousedown (cloned inside for inner closures)
+    let timeout_handle_md = timeout_handle;
 
-    let touch_start_x_ts = touch_start_x.clone();
-    let touch_start_x_tm = touch_start_x.clone();
-    // touch_start_x consumed by touchend
-
-    let touch_start_y_ts = touch_start_y.clone();
-    let touch_start_y_tm = touch_start_y.clone();
-    // touch_start_y consumed by touchend
-
-    let move_base_x_ts = move_base_x.clone();
-    let move_base_x_tm = move_base_x.clone();
-    let move_base_x_te = move_base_x.clone();
-    let move_base_x_md = move_base_x; // mousedown (cloned inside for inner closures)
+    let let_go_ts = let_go.clone();
+    let let_go_te = let_go.clone();
+    let let_go_md = let_go;
 
     let last_touch_time_ts = last_touch_time.clone();
     let last_touch_time_te = last_touch_time.clone();
-    let last_touch_time_tc = last_touch_time.clone();
     let last_touch_time_md = last_touch_time; // mousedown (last user)
-
-    let raw_drag_value_ts = raw_drag_value.clone();
-    let raw_drag_value_tm = raw_drag_value.clone();
-    let raw_drag_value_md = raw_drag_value; // mousedown (cloned inside for inner closures)
-
-    let last_tap_time_ts = last_tap_time.clone();
-    let last_tap_x_ts = last_tap_x.clone();
 
     // --- Touch handlers ---
 
@@ -267,43 +315,26 @@ pub fn Fader(
         let now = js_sys::Date::now();
         *last_touch_time_ts.borrow_mut() = now;
 
-        // Cancel any running animation first
+        let double = double_tap_enabled
+            .try_get_untracked()
+            .unwrap_or(false)
+            .then_some(DOUBLE_TAP);
+        let press = grip.press(&ev, now, double);
+        if press == Press::Second {
+            return;
+        }
+        // Cancel any running animation first, and a hold whose end was never told
         cancel_animation_ts();
+        let_go_ts();
+        let _ = set_is_touch_interaction.try_set(true);
 
-        if let Some(touch) = ev.touches().get(0) {
-            let x = touch.client_x() as f64;
-
-            // Check for double-tap: two taps within time and distance thresholds
-            let prev_time = *last_tap_time_ts.borrow();
-            let prev_x = *last_tap_x_ts.borrow();
-            let dt = now - prev_time;
-            let dx = (x - prev_x).abs();
-
-            if dt < DOUBLE_TAP_MS
-                && dx < DOUBLE_TAP_DISTANCE_PX
-                && prev_time > 0.0
-                && double_tap_enabled.get_untracked()
-            {
-                // Double-tap detected → start animation to 0dB
-                ev.prevent_default();
-                // Reset tap tracking
-                *last_tap_time_ts.borrow_mut() = 0.0;
-                let _ = set_is_touch_interaction.try_set(true);
-                start_animation_ts();
-                return;
-            }
-
-            // Record this tap for potential double-tap
-            *last_tap_time_ts.borrow_mut() = now;
-            *last_tap_x_ts.borrow_mut() = x;
-
-            *touch_start_x_ts.borrow_mut() = Some(x);
-            *touch_start_y_ts.borrow_mut() = Some(touch.client_y() as f64);
-            *move_base_x_ts.borrow_mut() = Some(x);
+        if press == Press::Double {
+            ev.prevent_default();
+            start_animation_ts();
+            return;
         }
 
-        let _ = set_is_touch_interaction.try_set(true);
-        raw_drag_value_ts.set(local_value.get_untracked());
+        let _ = raw_drag_value.try_set_value(local_value.get_untracked());
         let _ = set_is_pending.try_set(true);
 
         if let Some(cb) = on_touch_state {
@@ -329,76 +360,28 @@ pub fn Fader(
     };
 
     let handle_touchmove = move |ev: TouchEvent| {
-        if let Some(touch) = ev.touches().get(0) {
-            let current_x = touch.client_x() as f64;
-            let current_y = touch.client_y() as f64;
-
-            // Check if movement is mostly vertical (scrolling intent)
-            if let (Some(start_x), Some(start_y)) =
-                (*touch_start_x_tm.borrow(), *touch_start_y_tm.borrow())
-            {
-                let dx = (current_x - start_x).abs();
-                let dy = (current_y - start_y).abs();
-
-                if dy > dx + 10.0 && !is_activated.get() {
-                    *timeout_handle_tm.borrow_mut() = None;
-                    let _ = set_is_pending.try_set(false);
-                    return;
-                }
+        match grip.moved(&ev, is_activated.try_get_untracked().unwrap_or(false)) {
+            Move::Other | Move::Early => {}
+            Move::Scroll => {
+                *timeout_handle_tm.borrow_mut() = None;
+                let _ = set_is_pending.try_set(false);
             }
-
-            if !is_activated.get() {
-                // Pre-activation: track latest position for clean baseline
-                *move_base_x_tm.borrow_mut() = Some(current_x);
-                return;
-            }
-
-            // Activated — prevent scroll and use relative positioning
-            ev.prevent_default();
-
-            if let Some(el) = track_ref.get() {
-                let rect = el.get_bounding_client_rect();
-
-                // Extract value BEFORE if let to release immutable borrow
-                // (avoids RefCell panic when we borrow_mut inside the block)
-                let base_x_opt = *move_base_x_tm.borrow();
-                if let Some(base_x) = base_x_opt {
-                    let delta_x = current_x - base_x;
-                    let delta_ratio = delta_x / rect.width();
-                    // Use raw (unquantized) accumulator to prevent skipping integer dB values
-                    let raw = raw_drag_value_tm.get();
-                    let new_raw = (raw + (delta_ratio as f32) * (max - min)).clamp(min, max);
-                    raw_drag_value_tm.set(new_raw);
-                    // If we crossed an integer boundary, snap to it; otherwise quantize
-                    let new_value = match crossed_integer(raw, new_raw) {
-                        Some(integer) => integer,
-                        None => quantize(new_raw),
-                    };
-                    let _ = set_local_value.try_set(new_value);
-                    on_change.run(new_value);
-                    // Update base for next incremental move
-                    *move_base_x_tm.borrow_mut() = Some(current_x);
-                }
+            Move::Drag { by, .. } => {
+                // Activated — prevent scroll and use relative positioning
+                ev.prevent_default();
+                drag_by(by);
             }
         }
     };
 
-    let handle_touchend = move |_ev: TouchEvent| {
+    // touchend and touchcancel
+    let handle_touchend = move |ev: TouchEvent| {
         *last_touch_time_te.borrow_mut() = js_sys::Date::now();
-        *timeout_handle_te.borrow_mut() = None;
-        let _ = set_is_pending.try_set(false);
-
-        if is_activated.get_untracked()
-            && let Some(cb) = on_activate
-        {
-            cb.run(false);
+        if !grip.ended(&ev) {
+            return;
         }
-
-        let _ = set_is_activated.try_set(false);
+        let_go_te();
         let _ = set_is_touch_interaction.try_set(false);
-        *touch_start_x.borrow_mut() = None;
-        *touch_start_y.borrow_mut() = None;
-        *move_base_x_te.borrow_mut() = None;
 
         // Don't fire on_touch_state(false) if animation is running
         // (animation manages its own touch state lifecycle)
@@ -409,28 +392,7 @@ pub fn Fader(
         }
     };
 
-    let handle_touchcancel = move |_ev: TouchEvent| {
-        *last_touch_time_tc.borrow_mut() = js_sys::Date::now();
-        *timeout_handle_tc.borrow_mut() = None;
-        let _ = set_is_pending.try_set(false);
-
-        if is_activated.get_untracked()
-            && let Some(cb) = on_activate
-        {
-            cb.run(false);
-        }
-
-        let _ = set_is_activated.try_set(false);
-        let _ = set_is_touch_interaction.try_set(false);
-
-        if !is_animating.get_untracked()
-            && let Some(cb) = on_touch_state
-        {
-            cb.run(false);
-        }
-    };
-
-    // --- Mouse handler (300ms activation, relative movement — same as touch) ---
+    // --- Mouse handler (150ms activation, relative movement — same as touch) ---
 
     // Store document-level closures to remove them on mouseup (prevents listener leak)
     let mouse_move_closure: crate::components::MouseCallbackSlot = Rc::new(RefCell::new(None));
@@ -451,6 +413,7 @@ pub fn Fader(
 
         // Cancel any running animation
         cancel_animation_md();
+        let_go_md();
 
         ev.prevent_default();
 
@@ -468,15 +431,15 @@ pub fn Fader(
         }
 
         // Save current value and mouse position — NO JUMP, relative only
-        raw_drag_value_md.set(local_value.get_untracked());
-        *move_base_x_md.borrow_mut() = Some(ev.client_x() as f64);
+        let _ = raw_drag_value.try_set_value(local_value.get_untracked());
+        mouse_x.set(ev.client_x() as f64);
         let _ = set_is_pending.try_set(true);
 
         if let Some(cb) = on_touch_state {
             cb.run(true);
         }
 
-        // Start 300ms activation timer (same as touch)
+        // Start 150ms activation timer (same as touch)
         let timeout = gloo_timers::callback::Timeout::new(ACTIVATION_DELAY_MS, move || {
             let _ = set_is_activated.try_set(true);
             let _ = set_is_pending.try_set(false);
@@ -489,45 +452,34 @@ pub fn Fader(
         *timeout_handle_md.borrow_mut() = Some(timeout);
 
         // Clone Rcs for inner closures
-        let move_base_x_mm = move_base_x_md.clone();
-        let move_base_x_mu = move_base_x_md.clone();
-        let raw_drag_value_mm = raw_drag_value_md.clone();
-        let timeout_handle_mu = timeout_handle_md.clone();
+        let mouse_x = mouse_x.clone();
+        let let_go = let_go_md.clone();
+        let release = move || {
+            let_go();
+            // Not after another tab took the fader away.
+            if is_pending.try_get_untracked().is_some()
+                && let Some(cb) = on_touch_state
+            {
+                cb.run(false);
+            }
+        };
+        let release_mm = release.clone();
         let mm_cleanup = mm_closure_md.clone();
         let mu_cleanup = mu_closure_md.clone();
         let doc_cleanup = doc_target.clone();
 
-        // mousemove: RELATIVE movement from move_base_x (no absolute positioning)
-        let track_ref_move = track_ref;
+        // mousemove: RELATIVE movement from the last x (no absolute positioning)
         let mc = Closure::wrap(Box::new(move |ev: web_sys::MouseEvent| {
             let current_x = ev.client_x() as f64;
-
-            if !is_activated.get() {
-                // Pre-activation: track position for clean baseline
-                *move_base_x_mm.borrow_mut() = Some(current_x);
+            let by = current_x - mouse_x.replace(current_x);
+            if !is_activated.try_get_untracked().unwrap_or(false) {
                 return;
             }
-
-            // Activated: relative delta from move_base_x
-            if let Some(el) = track_ref_move.get() {
-                let base_x_opt = *move_base_x_mm.borrow();
-                if let Some(base_x) = base_x_opt {
-                    let rect = el.get_bounding_client_rect();
-                    let delta_x = current_x - base_x;
-                    let delta_ratio = delta_x / rect.width();
-                    // Use raw (unquantized) accumulator to prevent skipping integer dB values
-                    let raw = raw_drag_value_mm.get();
-                    let new_raw = (raw + (delta_ratio as f32) * (max - min)).clamp(min, max);
-                    raw_drag_value_mm.set(new_raw);
-                    // If we crossed an integer boundary, snap to it; otherwise quantize
-                    let new_value = match crossed_integer(raw, new_raw) {
-                        Some(integer) => integer,
-                        None => quantize(new_raw),
-                    };
-                    let _ = set_local_value.try_set(new_value);
-                    on_change.run(new_value);
-                    *move_base_x_mm.borrow_mut() = Some(current_x);
-                }
+            // Let go where the page did not see it, such as over the browser's menu.
+            if ev.buttons() & 1 == 0 {
+                release_mm();
+            } else {
+                drag_by(by);
             }
         }) as Box<dyn FnMut(web_sys::MouseEvent)>);
 
@@ -537,21 +489,7 @@ pub fn Fader(
 
         // mouseup: cleanup listeners and state
         let uc = Closure::wrap(Box::new(move |_ev: web_sys::MouseEvent| {
-            *timeout_handle_mu.borrow_mut() = None;
-            let _ = set_is_pending.try_set(false);
-
-            if is_activated.try_get_untracked().unwrap_or(false)
-                && let Some(cb) = on_activate
-            {
-                cb.run(false);
-            }
-
-            let _ = set_is_activated.try_set(false);
-            *move_base_x_mu.borrow_mut() = None;
-
-            if let Some(cb) = on_touch_state {
-                cb.run(false);
-            }
+            release();
 
             // Remove mousemove listener
             if let Some(mc) = mm_cleanup.borrow_mut().take() {
@@ -600,8 +538,8 @@ pub fn Fader(
             data-gesture=move || if double_tap_enabled.get() { "double-tap" } else { "hold" }
             on:touchstart=handle_touchstart
             on:touchmove=handle_touchmove
-            on:touchend=handle_touchend
-            on:touchcancel=handle_touchcancel
+            on:touchend=handle_touchend.clone()
+            on:touchcancel=handle_touchend
             on:mousedown=handle_mousedown
             on:dblclick=handle_dblclick
         >
@@ -678,10 +616,7 @@ mod tests {
         for _ in 0..8 {
             let prev_raw = raw;
             raw += step;
-            let value = match crossed_integer(prev_raw, raw) {
-                Some(integer) => integer,
-                None => quantize(raw),
-            };
+            let value = dragged_value(prev_raw, raw);
             seen_values.push(value);
         }
 
@@ -720,10 +655,7 @@ mod tests {
         while raw <= 12.0 {
             let prev_raw = raw;
             raw += step;
-            let value = match crossed_integer(prev_raw, raw) {
-                Some(integer) => integer,
-                None => quantize(raw),
-            };
+            let value = dragged_value(prev_raw, raw);
             seen_values.push(value);
         }
 
@@ -737,6 +669,46 @@ mod tests {
                 "Must reach {target_f} dB, but it was skipped",
             );
         }
+    }
+
+    const WAY: (f32, f32) = (-60.0, 12.0);
+
+    #[test]
+    fn a_drag_against_the_end_leaves_a_value_that_lies_further_out() {
+        for (shown, against, back, end) in [(-80.0, -9.0, 1.0, -60.0), (20.0, 9.0, -1.0, 12.0)] {
+            let (raw, new) = dragged(shown, against, shown, WAY);
+            assert_eq!((raw, new), (end, None));
+            assert_eq!(dragged(raw, against, shown, WAY), (end, None));
+            // The other way it is taken back onto the way.
+            let (_, new) = dragged(raw, back, shown, WAY);
+            assert_eq!(new, Some(end + back));
+        }
+    }
+
+    #[test]
+    fn a_fast_drag_to_the_end_gets_there_and_says_so_once() {
+        // The first move stops at the whole dB that it crossed.
+        let (raw, new) = dragged(-5.5, 90.0, -5.4, WAY);
+        assert_eq!((raw, new), (12.0, Some(-5.0)));
+        assert_eq!(dragged(raw, 1.0, -5.0, WAY), (12.0, Some(12.0)));
+        assert_eq!(dragged(raw, 1.0, 12.0, WAY), (12.0, None));
+    }
+
+    #[test]
+    fn a_finger_that_stops_gets_the_value_where_it_is() {
+        // One move over 30 dB from a whole one shows nothing yet.
+        let (raw, new) = dragged(0.0, -30.5, 0.0, WAY);
+        assert_eq!((raw, new), (-30.5, None));
+        assert_eq!(dragged(raw, 0.0, 0.0, WAY), (-30.5, Some(quantize(-30.5))));
+        // Held without a move, a value between two steps stays.
+        assert_eq!(dragged(-20.1, 0.0, -20.1, WAY), (-20.1, None));
+    }
+
+    #[test]
+    fn a_drag_too_short_for_a_step_sets_nothing_yet() {
+        let (raw, new) = dragged(-20.0, 0.05, -20.0, WAY);
+        assert_eq!(new, None);
+        assert_eq!(dragged(raw, 0.1, -20.0, WAY).1, Some(-19.8));
     }
 
     #[test]

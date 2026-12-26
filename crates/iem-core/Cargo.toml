@@ -19,16 +19,18 @@ jiff = { version = "0.2.39", default-features = false, features = ["std"] }
 # Push) — optional, not needed on WASM
 p256 = { version = "0.14", features = ["ecdsa"], optional = true }
 base64 = { version = "0.22", optional = true }
-# The login tokens' HS256 (`jwt`): the server's and the soak client's
+# The key of the live checks' passes (`pass_key`): the server's and the
+# soak client's
 hmac = { version = "0.13", optional = true }
 sha2 = { version = "0.11", optional = true }
 
 [features]
 default = ["config"]
 config = ["dep:toml"]
-# JSON Web Tokens (`jwt.rs`): HS256, and ES256 with `vapid`
-jwt = ["dep:hmac", "dep:sha2", "dep:base64"]
+# Web Push: the VAPID key and its JWT (`jwt.rs`)
 vapid = ["dep:p256", "dep:base64"]
+# The key of the live checks' passes (`pass_key.rs`)
+pass-key = ["dep:hmac", "dep:sha2"]
 
 [dev-dependencies]
 # What is written reads back bit for bit, as in the server

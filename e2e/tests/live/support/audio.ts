@@ -8,7 +8,7 @@ import { toneOf, type Tone } from "./tone";
 
 /**
  * `page.addInitScript(ANALYSER_INIT)`: the first node of each AudioContext
- * connected to its destination (the player's limiter, audio_player.js) is
+ * connected to its destination (the player's limiter, wstack-listen) is
  * also connected to an AnalyserNode of 32768 samples, kept in
  * `window.__live_analyser` (the newest context's).
  */
@@ -98,33 +98,59 @@ export async function readTone(page: Page): Promise<Tone> {
   return toneOf(new Float32Array(bytes.buffer), read.rate);
 }
 
-/**
- * How often the player ran dry since Listen: `getStreamStats().dropouts`
- * (`playbackDropouts`, a decoded frame that found the schedule behind the
- * clock, so a gap was played), not the arrival-gap count that only grows
- * its buffer. Fails when the player exposes no stats.
- */
-export async function playerDropouts(page: Page): Promise<number> {
-  const dropouts = await page.evaluate(() => {
-    const stats = (window as unknown as { __iem_stream_stats?: () => { dropouts: unknown } }).__iem_stream_stats;
-    return typeof stats === "function" ? stats().dropouts : null;
+/** What the player says of itself (wstack-listen's player.js, `window.__listen()`; null while it is not started). */
+export type Player = {
+  /** The browser lets it sound. */
+  running: boolean;
+  /** The limiter is between the boost and the output; before that nothing is heard. */
+  limited: boolean;
+  /** How many Opus packets came, and how many of them were decoded and played. */
+  packets: number;
+  played: number;
+  /** How often it ran dry: a decoded packet found the schedule behind the clock, so a gap was played. */
+  dropouts: number;
+  /** What it wants to have ready before it plays, and what it has (ms). */
+  store: number;
+  ahead: number;
+  /** Since when no packet has come (ms). */
+  since: number | null;
+  /** The newest packet's peak (dB), before the boost. */
+  level: number;
+  /** The boost (linear). */
+  gain: number;
+  /** Its newest error, until a packet plays again (the console keeps each one: `[listen] …`). */
+  error: string | null;
+};
+
+/** The player's word, null while Listen is not pressed. Fails when the page has no player. */
+export async function player(page: Page): Promise<Player | null> {
+  const said = await page.evaluate(() => {
+    const listen = (window as unknown as { __listen?: () => Player | null }).__listen;
+    return typeof listen === "function" ? { player: listen() } : null;
   });
-  if (typeof dropouts !== "number") throw new Error("the player exposes no stream stats (__iem_stream_stats)");
-  return dropouts;
+  if (!said) throw new Error("the page has no player (__listen)");
+  return said.player;
 }
+
+/** How often the player ran dry since Listen (`Player.dropouts`). Fails when it is not started. */
+export async function playerDropouts(page: Page): Promise<number> {
+  const now = await player(page);
+  if (!now) throw new Error("the player is not started");
+  return now.dropouts;
+}
+
+/** What the player calls a level under this (dB) is silence here: Opus makes a little noise of its own. */
+const SILENCE_DB = -80;
 
 /** The level (dB) of the audio the player decoded last; −150 while it plays nothing. */
-export function audioLevel(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const level = (window as unknown as { __iem_audio_level?: () => number }).__iem_audio_level;
-    return typeof level === "function" ? level() : -150;
-  });
+export async function audioLevel(page: Page): Promise<number> {
+  const level = (await player(page))?.level ?? -150;
+  return level > SILENCE_DB ? level : -150;
 }
 
-/** The player's last decoder error, or null. */
-export function audioError(page: Page): Promise<string | null> {
-  return page.evaluate(() => {
-    const error = (window as unknown as { __iem_audio_error?: () => string | null }).__iem_audio_error;
-    return typeof error === "function" ? error() : "the player is not loaded";
-  });
+/** The player's decoder error, or null; a player that never started, or whose limiter is not there, is one too. */
+export async function audioError(page: Page): Promise<string | null> {
+  const now = await player(page);
+  if (!now) return "the player is not started";
+  return now.error ?? (now.limited ? null : "the player has no limiter");
 }

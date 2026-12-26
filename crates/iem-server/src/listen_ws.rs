@@ -3,7 +3,13 @@
 //! (after its mute, through the listen limiter, slot 1) as binary Opus
 //! frames; the wire format is the predecessor's. `ListenStart{member_id}`
 //! starts the engine's tap; the last listener of a mix leaving stops it; a
-//! second different mix while one is heard gets `no_source`.
+//! second different mix while one is heard gets `no_source`. An engine that is
+//! away (a restart, a deploy) is asked again every second until it is back.
+//!
+//! What keeps a listener from hearing it later and later, or from holding a
+//! mix for good, is wstack's (`wstack_listen::send`): the newest frames for
+//! one that is slow, a bounded send, a ping a second and, for the page, a
+//! text a second: why there is no sound, or an empty one ("still here").
 //!
 //! The listen probe (#10): a session opened with `&hil=1` (engineer-only
 //! like every `/ws/audio` socket) also takes its slot's probe channel and,
@@ -20,7 +26,7 @@ use axum::{
     Json,
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
     extract::{Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use bytes::Bytes;
@@ -28,33 +34,33 @@ use iem_core::{ApiError, ClientMsg, ServerMsg};
 use iem_engine_proto::{Cmd, ErrCode, MixId};
 use tokio::sync::broadcast;
 use tokio::time::Instant;
+use wstack_listen::send::{Beat, Line, newest, within};
 
 use crate::AppState;
 use crate::engine::client::EngineError;
 use crate::engine::media::MediaLink;
-use crate::mixer_ws::{WsQuery, claims_of};
-use crate::ws_alive::{self, Due};
+use crate::login;
+use crate::mixer_ws::WsQuery;
+use crate::ws_alive;
 use probe_gate::{Pass, ProbeGate};
 
 type Reject = (StatusCode, Json<ApiError>);
 
-/// A listener more than this many frames behind skips to the newest.
-pub const MAX_BEHIND: usize = 4;
+/// A started listen without a frame for this long has nothing to hear.
+const NO_SOUND: Duration = Duration::from_secs(5);
+/// How long the engine may take when it is asked again: the session says
+/// nothing meanwhile, and the page takes 3 s of that for a dead connection.
+const ASK_WITHIN: Duration = Duration::from_millis(500);
 
 pub async fn ws_audio(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     Query(query): Query<WsQuery>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, Reject> {
-    let claims = {
-        let config = state.config.read().await;
-        claims_of(query.token.as_deref(), &config.jwt_secret)?
-    };
-    if !crate::auth::subject_known(&state, &claims) {
-        return Err(crate::auth::subject_gone());
-    }
-    if !claims.engineer {
-        tracing::warn!(sub = %claims.sub, "Audio WS denied: not engineer");
+    let viewer = login::viewer(&state, &headers)?;
+    if !viewer.engineer {
+        tracing::warn!(sub = %viewer.sub, "Audio WS denied: not engineer");
         return Err((
             StatusCode::FORBIDDEN,
             Json(ApiError::new(
@@ -64,7 +70,7 @@ pub async fn ws_audio(
         ));
     }
     let hil = asks_for_probe(&query);
-    Ok(ws.on_upgrade(move |socket| session(socket, state, claims, hil)))
+    Ok(ws.on_upgrade(move |socket| session(socket, state, headers, viewer, hil)))
 }
 
 /// `&hil=1`: the session also takes its slot's listen probe. Any other
@@ -73,15 +79,16 @@ pub fn asks_for_probe(query: &WsQuery) -> bool {
     query.hil == Some(1)
 }
 
+fn status_text(s: &str, target: Option<String>) -> String {
+    serde_json::to_string(&ServerMsg::AudioStatus {
+        status: s.into(),
+        target,
+    })
+    .unwrap_or_default()
+}
+
 fn status(s: &str, target: Option<String>) -> Message {
-    Message::Text(
-        serde_json::to_string(&ServerMsg::AudioStatus {
-            status: s.into(),
-            target,
-        })
-        .unwrap_or_default()
-        .into(),
-    )
+    Message::Text(status_text(s, target).into())
 }
 
 /// The listen slot of `mix` (0: the engineer's mix).
@@ -95,12 +102,21 @@ pub fn slot_of(state: &AppState, mix: &MixId) -> usize {
     usize::from(engineer.as_ref() != Some(mix))
 }
 
+/// Has the engine send the sound of `mix`; no harm when it already does.
+async fn tap(state: &AppState, mix: &MixId) -> Result<(), EngineError> {
+    let cmd = Cmd::StartListen { mix: mix.clone() };
+    state.engine.request(cmd, None).await.map(drop)
+}
+
+/// Whether asking again by itself may help: the engine is away or not ready
+/// yet. A place that another mix holds is given to whoever asks anew.
+fn is_away(why: &EngineError) -> bool {
+    !matches!(why, EngineError::Refused(b) if b.code == ErrCode::NoSource)
+}
+
 /// Registers one more listener of `mix`; the first one starts the tap.
 async fn start(state: &AppState, mix: &MixId) -> Result<(), EngineError> {
-    state
-        .engine
-        .request(Cmd::StartListen { mix: mix.clone() }, None)
-        .await?;
+    tap(state, mix).await?;
     *state
         .listeners
         .lock()
@@ -108,6 +124,38 @@ async fn start(state: &AppState, mix: &MixId) -> Result<(), EngineError> {
         .entry(mix.clone())
         .or_default() += 1;
     Ok(())
+}
+
+/// [`start`] for a mix that was asked for while the engine was away.
+async fn start_again(state: &AppState, mix: &MixId) -> Result<(), EngineError> {
+    tokio::time::timeout(ASK_WITHIN, start(state, mix))
+        .await
+        .unwrap_or(Err(EngineError::Timeout))
+}
+
+/// Whether the slot of `mix` may carry it: not once another mix has it, as
+/// when that one was quicker after the engine's restart.
+fn is_ours(state: &AppState, mix: &MixId) -> bool {
+    let slot = slot_of(state, mix);
+    let mirror = state.engine.mirror();
+    mirror.transient.listen[slot]
+        .as_ref()
+        .is_none_or(|held| held == mix)
+}
+
+/// Nobody waits for `mix` any more. A request that was not answered in time
+/// may have started its tap all the same, with no listener to stop it.
+async fn forget(state: &AppState, mix: &MixId) {
+    let is_heard = state
+        .listeners
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains_key(mix);
+    if !is_heard {
+        let cmd = Cmd::StopListen { mix: mix.clone() };
+        let done = state.engine.request(cmd, None).await;
+        tracing::debug!(%mix, ?done, "a listen nobody waits for any more");
+    }
 }
 
 /// One listener of `mix` left; the last one stops the tap.
@@ -136,20 +184,6 @@ async fn stop(state: &AppState, mix: &MixId) {
             .await
     {
         tracing::warn!(%mix, error = %e, "stopping the listen tap failed");
-    }
-}
-
-/// The next listen frame to send: a listener more than [`MAX_BEHIND`] frames
-/// behind (a slow connection) skips the older ones and goes on from the
-/// newest, so it hears the band late by at most that many frames.
-async fn next_frame(
-    rx: &mut broadcast::Receiver<Bytes>,
-) -> Result<Bytes, broadcast::error::RecvError> {
-    loop {
-        let frame = rx.recv().await?;
-        if rx.len() <= MAX_BEHIND {
-            return Ok(frame);
-        }
     }
 }
 
@@ -207,14 +241,14 @@ impl Feeds {
         loop {
             let probe_frame = async {
                 match probe.as_mut() {
-                    Some(rx) => next_frame(rx).await,
+                    Some(rx) => newest(rx).await,
                     None => std::future::pending().await,
                 }
             };
             let (from_probe, got) = tokio::select! {
                 biased;
                 got = probe_frame => (true, got),
-                got = next_frame(listen) => (false, got),
+                got = newest(listen) => (false, got),
             };
             let data = match got {
                 Ok(data) => data,
@@ -239,106 +273,173 @@ impl Feeds {
     }
 }
 
-async fn session(mut socket: WebSocket, state: AppState, claims: iem_core::AuthClaims, hil: bool) {
+async fn session(
+    mut socket: WebSocket,
+    state: AppState,
+    headers: HeaderMap,
+    viewer: crate::view::Viewer,
+    hil: bool,
+) {
     tracing::info!(hil, "Audio WebSocket connected");
     let mut current: Option<(MixId, String)> = None;
+    // Asked for, and the engine was away.
+    let mut wanted: Option<(MixId, String)> = None;
     let mut feed: Option<Feeds> = None;
     let mut last_audio = Instant::now();
     let mut first_logged = false;
-    // A client that answers nothing for `ws_alive::SILENT_FOR` is gone
-    // (#10): pinged, it answers by itself when it is there.
-    let mut alive = ws_alive::Keepalive::default();
+    let mut line = Line::new();
+    // Whether the last frame went out (`Line::takes`), to log each change.
+    let mut takes = true;
+    let mut over = std::pin::pin!(login::over(&state, &headers, &viewer));
     loop {
         let listening = feed.is_some();
         tokio::select! {
             msg = socket.recv() => {
-                if matches!(msg, Some(Ok(_))) {
-                    alive.heard();
-                }
-                match msg {
-                    Some(Ok(Message::Text(text))) => match serde_json::from_str::<ClientMsg>(&text) {
-                        Ok(ClientMsg::ListenStart { member_id }) => {
-                            if let Some((mix, _)) = current.take() {
-                                stop(&state, &mix).await;
-                            }
-                            feed = None;
-                            let Some(page) = state.page(&member_id) else {
-                                if !ws_alive::send(socket.send(status("no_source", None))).await {
-                                    break;
-                                }
-                                continue;
-                            };
-                            match start(&state, &page.mix).await {
+                let text = match msg {
+                    Some(Ok(Message::Pong(number))) => {
+                        line.pong(&number);
+                        continue;
+                    }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(message)) => {
+                        line.heard();
+                        let Message::Text(text) = message else {
+                            continue;
+                        };
+                        text
+                    }
+                };
+                let answer = match serde_json::from_str::<ClientMsg>(&text) {
+                    Ok(ClientMsg::ListenStart { member_id }) => {
+                        if let Some((mix, _)) = current.take() {
+                            stop(&state, &mix).await;
+                        }
+                        if let Some((mix, _)) = wanted.take() {
+                            forget(&state, &mix).await;
+                        }
+                        feed = None;
+                        line.silent(None);
+                        match state.page(&member_id) {
+                            None => status("no_source", None),
+                            Some(page) => match start(&state, &page.mix).await {
                                 Ok(()) => {
                                     tracing::info!(target = %member_id, mix = %page.mix, hil, "Audio listen started");
                                     feed = Some(feeds(&state.media, slot_of(&state, &page.mix), hil));
                                     current = Some((page.mix.clone(), member_id.clone()));
                                     last_audio = Instant::now();
-                                    if !ws_alive::send(socket.send(status("listening", Some(member_id)))).await {
-                                        break;
-                                    }
+                                    status("listening", Some(member_id))
                                 }
                                 Err(e) => {
-                                    if !matches!(&e, EngineError::Refused(b) if b.code == ErrCode::NoSource) {
-                                        tracing::warn!(error = %e, "listen start failed");
+                                    if is_away(&e) {
+                                        tracing::warn!(error = %e, "listen start failed: asked again every second");
+                                        wanted = Some((page.mix.clone(), member_id));
                                     }
-                                    if !ws_alive::send(socket.send(status("no_source", None))).await {
-                                        break;
-                                    }
+                                    status("no_source", None)
                                 }
-                            }
+                            },
                         }
-                        Ok(ClientMsg::ListenStop) => {
-                            tracing::info!("Audio listen stopped");
-                            if let Some((mix, _)) = current.take() {
-                                stop(&state, &mix).await;
-                            }
-                            feed = None;
-                            if !ws_alive::send(socket.send(status("stopped", None))).await {
+                    }
+                    Ok(ClientMsg::ListenStop) => {
+                        tracing::info!("Audio listen stopped");
+                        if let Some((mix, _)) = current.take() {
+                            stop(&state, &mix).await;
+                        }
+                        if let Some((mix, _)) = wanted.take() {
+                            forget(&state, &mix).await;
+                        }
+                        feed = None;
+                        line.silent(None);
+                        status("stopped", None)
+                    }
+                    _ => continue,
+                };
+                if !within(socket.send(answer)).await {
+                    break;
+                }
+            },
+            () = &mut over => {
+                tracing::info!(hil, "the listener's login is over: closing");
+                let _ = ws_alive::within(ws_alive::CLOSE_WITHIN, socket.send(login::signed_out())).await;
+                break;
+            }
+            beat = line.beat() => {
+                let mut asks = false;
+                let message = match beat {
+                    Beat::Gone => {
+                        let target = current.as_ref().map(|(_, id)| id.clone());
+                        tracing::warn!(target = ?target, hil, "Audio WebSocket client silent: closing");
+                        let _ = ws_alive::within(ws_alive::CLOSE_WITHIN, socket.send(ws_alive::silent_close())).await;
+                        break;
+                    }
+                    Beat::Ping(number) => {
+                        asks = true;
+                        if listening && last_audio.elapsed() >= NO_SOUND {
+                            line.silent(Some(status_text("no_source", None)));
+                        }
+                        Message::Ping(number.into())
+                    }
+                    Beat::Say(why) => Message::Text(why.into()),
+                };
+                if !within(socket.send(message)).await {
+                    break;
+                }
+                if !asks {
+                    continue;
+                }
+                if let Some((mix, target)) = current.take_if(|(mix, _)| !is_ours(&state, mix)) {
+                    tracing::info!(%target, "another mix took the listener's place");
+                    stop(&state, &mix).await;
+                    feed = None;
+                    line.silent(None);
+                    if !within(socket.send(status("no_source", None))).await {
+                        break;
+                    }
+                } else if let Some((mix, target)) = &current {
+                    // An engine that was away knows of no listener any more.
+                    if last_audio.elapsed() >= NO_SOUND {
+                        let again = tokio::time::timeout(ASK_WITHIN, tap(&state, mix)).await;
+                        tracing::debug!(%target, ?again, "a listener without a sound: the engine asked again");
+                    }
+                } else if let Some((mix, target)) = wanted.take() {
+                    match start_again(&state, &mix).await {
+                        Ok(()) => {
+                            tracing::info!(%target, %mix, hil, "Audio listen started: the engine is back");
+                            feed = Some(feeds(&state.media, slot_of(&state, &mix), hil));
+                            last_audio = Instant::now();
+                            let answer = status("listening", Some(target.clone()));
+                            current = Some((mix, target));
+                            if !within(socket.send(answer)).await {
                                 break;
                             }
                         }
-                        _ => {}
-                    },
-                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                    Some(Ok(_)) => {}
-                }
-            },
-            due = alive.due() => match due {
-                Due::Gone(silent) => {
-                    let target = current.as_ref().map(|(_, id)| id.clone());
-                    tracing::warn!(silent_s = silent.as_secs(), target = ?target, hil, "Audio WebSocket client silent: closing");
-                    let _ = ws_alive::within(ws_alive::CLOSE_WITHIN, socket.send(ws_alive::silent_close())).await;
-                    break;
-                }
-                Due::Ping => {
-                    // A token a PIN change ended ends its listening too (#72).
-                    if !crate::auth::subject_known(&state, &claims) {
-                        tracing::info!(hil, "Audio WebSocket token ended: closing");
-                        let close = Message::Close(Some(axum::extract::ws::CloseFrame {
-                            code: crate::mixer_ws::CLOSE_SIGNED_OUT,
-                            reason: "signed out".into(),
-                        }));
-                        let _ = ws_alive::within(ws_alive::CLOSE_WITHIN, socket.send(close)).await;
-                        break;
-                    }
-                    if !ws_alive::send(socket.send(ws_alive::ping())).await {
-                        break;
+                        Err(e) if is_away(&e) => wanted = Some((mix, target)),
+                        // Another mix is heard by now.
+                        Err(_) => {}
                     }
                 }
             },
             out = async { match feed.as_mut() { Some(f) => f.next().await, None => std::future::pending().await } }, if listening => {
                 match out {
+                    Out::Frame { .. } if current.as_ref().is_some_and(|(mix, _)| !is_ours(&state, mix)) => {}
                     Out::Frame { data, probe, edge } => {
                         last_audio = Instant::now();
+                        line.silent(None);
                         if let Some(edge) = edge {
                             let target = current.as_ref().map(|(_, id)| id.clone());
                             tracing::info!(edge, target = ?target, "listen probe");
-                            if !ws_alive::send(socket.send(status(edge, target))).await {
+                            if !within(socket.send(status(edge, target))).await {
                                 break;
                             }
                         }
-                        if !ws_alive::send(socket.send(Message::Binary(data))).await {
+                        let took = std::mem::replace(&mut takes, line.takes());
+                        if took != takes {
+                            let target = current.as_ref().map(|(_, id)| id.clone());
+                            tracing::info!(takes, target = ?target, hil, "a listener far behind gets no frames until it caught up");
+                        }
+                        if !takes {
+                            continue;
+                        }
+                        if !within(socket.send(Message::Binary(data))).await {
                             break;
                         }
                         if !probe {
@@ -355,18 +456,13 @@ async fn session(mut socket: WebSocket, state: AppState, claims: iem_core::AuthC
                     Out::Closed => break,
                 }
             }
-            _ = tokio::time::sleep(Duration::from_secs(5)), if listening => {
-                if last_audio.elapsed() > Duration::from_secs(5) {
-                    if !ws_alive::send(socket.send(status("no_source", None))).await {
-                        break;
-                    }
-                    last_audio = Instant::now();
-                }
-            }
         }
     }
     if let Some((mix, _)) = current.take() {
         stop(&state, &mix).await;
+    }
+    if let Some((mix, _)) = wanted.take() {
+        forget(&state, &mix).await;
     }
     tracing::info!("Audio WebSocket disconnected");
 }
@@ -384,52 +480,17 @@ mod tests {
         assert_eq!(slot_of(&state, &MixId::new("member1")), 1);
     }
 
-    /// `frames` frames queued for one listener.
-    fn queued(frames: u8) -> broadcast::Receiver<bytes::Bytes> {
-        let (tx, rx) = broadcast::channel(64);
-        for k in 0..frames {
-            tx.send(bytes::Bytes::from(vec![k])).unwrap();
-        }
-        rx
-    }
-
-    /// The frames `next_frame` hands out until none is left (each wait
-    /// bounded: a skip that never ends fails here, not by hanging).
-    async fn sent(rx: &mut broadcast::Receiver<bytes::Bytes>) -> Vec<u8> {
-        let mut out = Vec::new();
-        while !rx.is_empty() {
-            let frame = tokio::time::timeout(Duration::from_secs(5), next_frame(rx))
-                .await
-                .expect("a frame within 5 s")
-                .expect("an open channel");
-            out.push(frame[0]);
-        }
-        out
-    }
-
-    #[tokio::test]
-    async fn a_slow_listener_skips_to_the_newest_frames() {
-        // 20 frames behind: the oldest are skipped, the newest five sent in order.
-        let mut rx = queued(20);
-        assert_eq!(sent(&mut rx).await, [15, 16, 17, 18, 19]);
-        // Exactly MAX_BEHIND frames behind the one it takes: nothing skipped.
-        let mut rx = queued(MAX_BEHIND as u8 + 1);
-        assert_eq!(sent(&mut rx).await, [0, 1, 2, 3, 4]);
-        // A lagged receiver reports it (the session logs and goes on).
-        let (tx, mut rx) = broadcast::channel(2);
-        for k in 0..3u8 {
-            tx.send(bytes::Bytes::from(vec![k])).unwrap();
-        }
+    /// What the page and the soak client read, letter for letter.
+    #[test]
+    fn a_status_on_the_wire() {
+        let read = |text: String| serde_json::from_str::<serde_json::Value>(&text).unwrap();
         assert_eq!(
-            next_frame(&mut rx).await,
-            Err(broadcast::error::RecvError::Lagged(1))
+            read(status_text("listening", Some("member1".into()))),
+            serde_json::json!({"event": "AudioStatus", "data": {"status": "listening", "target": "member1"}})
         );
-        assert_eq!(next_frame(&mut rx).await.unwrap()[0], 1);
-        drop(tx);
-        assert_eq!(rx.recv().await.unwrap()[0], 2);
         assert_eq!(
-            next_frame(&mut rx).await,
-            Err(broadcast::error::RecvError::Closed)
+            read(status_text("no_source", None))["data"]["status"],
+            "no_source"
         );
     }
 
@@ -439,16 +500,15 @@ mod tests {
             let uri: axum::http::Uri = format!("/ws/audio?{q}").parse().unwrap();
             Query::<WsQuery>::try_from_uri(&uri).unwrap().0
         };
-        let q = query("token=t&hil=1");
-        assert_eq!((q.token.as_deref(), q.hil), (Some("t"), Some(1)));
-        assert_eq!(query("token=t").hil, None);
-        assert_eq!(query("hil=0&token=t").hil, Some(0));
+        assert_eq!(query("hil=1").hil, Some(1));
+        assert_eq!(query("").hil, None);
+        assert_eq!(query("hil=0").hil, Some(0));
     }
 
     #[test]
     fn only_hil_1_asks_for_the_probe() {
         let query = |hil| WsQuery {
-            token: Some("t".into()),
+            token: None,
             proto: None,
             talk: None,
             hil,
@@ -457,6 +517,22 @@ mod tests {
         assert!(!asks_for_probe(&query(None)), "a plain listener");
         assert!(!asks_for_probe(&query(Some(0))));
         assert!(!asks_for_probe(&query(Some(2))));
+    }
+
+    /// A place that another mix holds is not taken behind anybody's back
+    /// when it gets free.
+    #[test]
+    fn only_an_engine_that_is_away_is_asked_again() {
+        let refused = |code| {
+            EngineError::Refused(iem_engine_proto::ErrorBody {
+                code,
+                msg: String::new(),
+            })
+        };
+        assert!(!is_away(&refused(ErrCode::NoSource)));
+        assert!(is_away(&refused(ErrCode::UnknownId)));
+        assert!(is_away(&EngineError::Disconnected));
+        assert!(is_away(&EngineError::Timeout));
     }
 
     #[test]
@@ -718,6 +794,187 @@ mod tests {
         /// The engine's listen slots as the mirror has them.
         fn heard(state: &AppState) -> [Option<MixId>; 2] {
             state.engine.mirror().transient.listen.clone()
+        }
+
+        /// What one listener was sent within `wait`: how many frames, and
+        /// the texts. The client answers the pings while it reads.
+        async fn sent(
+            mut socket: login::tests::Socket,
+            wait: Duration,
+        ) -> (login::tests::Socket, usize, Vec<String>) {
+            tokio::task::spawn_blocking(move || {
+                let start = std::time::Instant::now();
+                let (mut frames, mut texts) = (0, Vec::new());
+                while start.elapsed() < wait {
+                    match socket.read().unwrap() {
+                        tungstenite::Message::Binary(_) => frames += 1,
+                        tungstenite::Message::Text(text) => texts.push(text.to_string()),
+                        tungstenite::Message::Close(why) => panic!("closed: {why:?}"),
+                        _ => {}
+                    }
+                }
+                (socket, frames, texts)
+            })
+            .await
+            .unwrap()
+        }
+
+        /// So many frames are a sound that goes on: half a second of it. How
+        /// many come in a second is the soak's to judge; the engine here has
+        /// no clock of a card, and with coverage on a busy machine it made
+        /// 49 in two seconds instead of 100.
+        const GOES_ON: usize = 25;
+
+        /// The page's 3 s of silence (`rules::SILENT_MS`) never pass while
+        /// the server is there: an empty text a second, before a
+        /// `ListenStart`, beside the frames, and why once they stopped.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_listener_is_told_every_second_that_the_server_is_there_and_outlives_the_engine()
+        {
+            let mut h = EngineHarness::start();
+            let (_d, s) = h.state().await;
+            let media = s.media.clone();
+            wait_until("the media pipe", || media.connected()).await;
+            let port = login::tests::served(&s).await;
+            let cookie = login::tests::pass_cookie("engineer");
+            let headers = [("cookie", cookie.as_str())];
+            let socket = login::tests::open(port, "/ws/audio", &headers)
+                .await
+                .unwrap();
+            let secs = Duration::from_secs;
+            let (mut socket, frames, texts) = sent(socket, secs(2)).await;
+            assert_eq!(frames, 0, "nothing was asked for");
+            assert!((1..=3).contains(&texts.len()), "{texts:?}");
+            assert!(texts.iter().all(String::is_empty), "{texts:?}");
+
+            let start = r#"{"cmd":"ListenStart","member_id":"member1"}"#;
+            socket.send(tungstenite::Message::text(start)).unwrap();
+            let (socket, frames, texts) = sent(socket, secs(2)).await;
+            assert!(frames >= GOES_ON, "{frames} frames in 2 s");
+            let said: Vec<_> = texts.iter().filter(|t| !t.is_empty()).collect();
+            assert_eq!(said, [&status_text("listening", Some("member1".into()))]);
+            assert!(texts.len() >= 2, "{texts:?}");
+
+            // The engine goes, and with it the frames.
+            let stopped = tokio::task::spawn_blocking(move || {
+                h.shutdown();
+                h
+            });
+            let mut h = stopped.await.unwrap();
+            let (socket, _, texts) = sent(socket, secs(9)).await;
+            let why = status_text("no_source", None);
+            let first = texts.iter().position(|t| *t == why).expect("no_source");
+            assert!(first >= 3, "after {first} s: {texts:?}");
+            assert!(texts[first..].iter().all(|t| *t == why), "{texts:?}");
+            assert!(texts.len() - first >= 2, "every second: {texts:?}");
+
+            // Somebody who begins while it is away is told so once.
+            let mut late = login::tests::open(port, "/ws/audio", &headers)
+                .await
+                .unwrap();
+            late.send(tungstenite::Message::text(start)).unwrap();
+            let (late, frames, texts) = sent(late, secs(2)).await;
+            assert_eq!(frames, 0);
+            assert_eq!(texts.iter().filter(|t| !t.is_empty()).count(), 1);
+            assert!(texts.contains(&why), "{texts:?}");
+
+            // Once it is back both hear it, without a word of theirs.
+            h.start_again();
+            let engine = s.engine.clone();
+            wait_until("the engine again", || engine.connected()).await;
+            wait_until("the media pipe again", || media.connected()).await;
+            let (one, two) = tokio::join!(sent(socket, secs(5)), sent(late, secs(5)));
+            for (_socket, frames, texts) in [&one, &two] {
+                assert!(*frames >= GOES_ON, "{frames} frames in 5 s: {texts:?}");
+                assert!(!texts.last().unwrap().contains("no_source"), "{texts:?}");
+            }
+            let listening = status_text("listening", Some("member1".into()));
+            assert!(two.2.contains(&listening), "{:?}", two.2);
+            assert_eq!(listeners(&s, &MixId::new("member1")), Some(2));
+
+            // Whoever goes gives the place back.
+            drop((one, two));
+            wait_until("the place is free", || heard(&s) == [None, None]).await;
+            assert_eq!(listeners(&s, &MixId::new("member1")), None);
+        }
+
+        /// Two mixes want the one place of a new engine: one gets it, and
+        /// the other is not given its sound.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn after_a_restart_nobody_hears_the_mix_of_another_one() {
+            let mut h = EngineHarness::start();
+            let (_d, s) = h.state().await;
+            let media = s.media.clone();
+            wait_until("the media pipe", || media.connected()).await;
+            let port = login::tests::served(&s).await;
+            let cookie = login::tests::pass_cookie("engineer");
+            let headers = [("cookie", cookie.as_str())];
+            let listen = async |member: &str| {
+                let opened = login::tests::open(port, "/ws/audio", &headers).await;
+                let mut socket = opened.unwrap();
+                let start = format!(r#"{{"cmd":"ListenStart","member_id":"{member}"}}"#);
+                socket.send(tungstenite::Message::text(start)).unwrap();
+                socket
+            };
+            let secs = Duration::from_secs;
+            let (one, frames, _) = sent(listen("member1").await, secs(1)).await;
+            assert!(frames > 0);
+            let mut h = tokio::task::spawn_blocking(move || {
+                h.shutdown();
+                h
+            })
+            .await
+            .unwrap();
+            // Its own last frames, from before.
+            let (one, _, _) = sent(one, secs(1)).await;
+            let (two, frames, before) = sent(listen("member2").await, secs(1)).await;
+            assert_eq!(frames, 0);
+            h.start_again();
+            let engine = s.engine.clone();
+            wait_until("the engine again", || engine.connected()).await;
+            // The first one asks after 5 s without a sound, the other each second.
+            let (one, mut two) = tokio::join!(sent(one, secs(6)), sent(two, secs(6)));
+            // It was told so when it asked, and not again.
+            two.2.extend(before);
+            let held = heard(&s)[1].clone().expect("a mix in the place");
+            let (first, second) = (MixId::new("member1"), MixId::new("member2"));
+            assert!([&first, &second].contains(&&held), "{held}");
+            for (mix, (_, frames, texts)) in [(&first, &one), (&second, &two)] {
+                if *mix == held {
+                    assert!(*frames >= GOES_ON, "{mix}: {frames} frames, {texts:?}");
+                    assert_eq!(listeners(&s, mix), Some(1));
+                } else {
+                    assert_eq!(*frames, 0, "{mix}: {texts:?}");
+                    assert!(texts.contains(&status_text("no_source", None)));
+                    assert_eq!(listeners(&s, mix), None);
+                }
+            }
+        }
+
+        /// A request without an answer in time may have started the tap.
+        #[tokio::test]
+        async fn a_mix_nobody_waits_for_any_more_gives_its_place_back() {
+            let h = EngineHarness::start();
+            let (_d, s) = h.state().await;
+            let m1 = MixId::new("member1");
+            tap(&s, &m1).await.unwrap();
+            wait_until("the tap", || heard(&s)[1] == Some(m1.clone())).await;
+            assert!(is_ours(&s, &m1));
+            assert!(!is_ours(&s, &MixId::new("member2")));
+            assert!(is_ours(&s, &MixId::new("engineer")));
+            forget(&s, &m1).await;
+            wait_until("the place is free", || heard(&s)[1].is_none()).await;
+            // Not one that somebody hears.
+            start(&s, &m1).await.unwrap();
+            forget(&s, &m1).await;
+            // The mirror after a later change: a stop would have shown before it.
+            let later = Cmd::SetMix {
+                mix: m1.clone(),
+                volume_db: Some(-1.0),
+                muted: None,
+            };
+            s.engine.request_applied(later, None).await.unwrap();
+            assert_eq!(heard(&s)[1], Some(m1));
         }
 
         #[tokio::test]

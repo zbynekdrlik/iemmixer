@@ -2,7 +2,7 @@ import type NodeWebSocket from "ws";
 import { expect, type APIRequestContext } from "@playwright/test";
 import type { Channel as PageChannel, ConsoleInput, EqBand } from "../../support/mixer-socket";
 import type { BurstWatch } from "./burst";
-import { box, expectBuild, type Who } from "./env";
+import { box, cookieOf, expectBuild, type Who } from "./env";
 import { Wire, liveSocket } from "./socket";
 
 // The live specs' runner-side mixer sockets, and the one way a live spec
@@ -80,14 +80,12 @@ export const pause = (ms: number): Promise<void> =>
 export type Volume = { level_db: number; muted: boolean };
 
 /**
- * The URL of `page`'s mixer socket (`/ws/<page>`, UI protocol 3) with
- * `token`, on `origin`: `wss:` on the public host's `https:`, `ws:` on the
- * Gen 3 box's plain `http:`. Never in an error: it holds the token.
+ * The URL of `page`'s mixer socket (`/ws/<page>`, UI protocol 3) on `origin`: `wss:` on the public host's `https:`, `ws:` on the
+ * Gen 3 box's plain `http:`. Never in an error: it names the host and the page.
  */
-export function mixerSocketURL(origin: string, page: string, token: string): string {
+export function mixerSocketURL(origin: string, page: string): string {
   const url = new URL(`/ws/${encodeURIComponent(page)}`, origin);
   url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
-  url.searchParams.set("token", token);
   url.searchParams.set("proto", "3");
   return url.toString();
 }
@@ -124,7 +122,7 @@ export class LiveMixer {
     const { baseURL, tokens } = box();
     const label = `the runner's ${who} socket on ${page === "engineer" ? "the engineer's" : "a member's"} page`;
     await expectBuild(request);
-    const { ws, opened } = liveSocket(mixerSocketURL(baseURL, page, tokens[who]), label);
+    const { ws, opened } = liveSocket(mixerSocketURL(baseURL, page), cookieOf(tokens[who]), label);
     // Listening before the open: the hello and the state follow the upgrade at once.
     const mixer = new LiveMixer(ws, label);
     try {
@@ -321,7 +319,7 @@ type Undo = { mixer: LiveMixer; cmds: Cmd[] } | { act: () => Promise<void> };
  * and the steps fail.
  */
 export class Desk {
-  /** The open sockets, one per token and page (no reconnect). */
+  /** The open sockets, one per login and page (no reconnect). */
   private readonly mixers = new Map<string, LiveMixer>();
   private readonly undos: Undo[] = [];
   /** How many statuses the watch had when `during` entered its burst; null outside `during`. */

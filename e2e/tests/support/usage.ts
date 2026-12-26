@@ -16,9 +16,9 @@ export type Row = { page: string; control: string; kind: string; count: number; 
 
 /** The summary of today and yesterday, read as the engineer. */
 export async function rows(page: Page): Promise<Row[]> {
-  const { token } = await login(page, "engineer", true);
+  const { cookie } = await login("engineer", true);
   const resp = await page.request.get("/api/ui-usage?days=2", {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Cookie: cookie },
   });
   expect(resp.status()).toBe(200);
   return resp.json();

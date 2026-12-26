@@ -304,7 +304,7 @@ def open_mix(host: str, token: str) -> socket.socket:
     Its answers are drained, so the server's frames never pile up."""
     s = socket.create_connection((host, 80), timeout=5)
     key = base64.b64encode(os.urandom(16)).decode()
-    s.sendall((f"GET /ws/{MIX}?token={token}&proto=3 HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n"
+    s.sendall((f"GET /ws/{MIX}?proto=3 HTTP/1.1\r\nHost: {host}\r\nCookie: {g3.COOKIE}={token}\r\nUpgrade: websocket\r\n"
                f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
     if b" 101 " not in s.recv(4096).split(b"\r\n", 1)[0]:
         s.close()

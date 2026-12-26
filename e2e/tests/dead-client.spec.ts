@@ -15,11 +15,11 @@ import { wsBase } from "./support/wire";
 
 /** The close code the server ends a silent client's socket with (`ws_alive::CLOSE_SILENT`). */
 const CLOSE_SILENT = 4002;
-/** The server's ping period and silence limit (`ws_alive::PING_EVERY`, `SILENT_FOR`). */
+/** The mixer socket's ping period (listen: a second) and the silence limit of both (`ws_alive::PING_EVERY`, `SILENT_FOR`). */
 const PING_EVERY_MS = 10_000;
 const SILENT_FOR_MS = 30_000;
 
-/** A runner socket that records its pings and when and how it opened and closed. */
+/** A runner socket that records its pings, its sound and when and how it opened and closed. */
 type Held = {
   ws: NodeWebSocket;
   opened: Promise<void>;
@@ -27,11 +27,13 @@ type Held = {
   closedAt: number | null;
   code: number | null;
   pings: number;
+  /** When each Opus packet came. */
+  packets: number[];
 };
 
-function held(url: string, answer: boolean): Held {
-  const ws = new NodeWebSocket(url, { autoPong: answer });
-  const h: Held = { ws, opened: Promise.resolve(), openedAt: null, closedAt: null, code: null, pings: 0 };
+function held(url: string, cookie: string, answer: boolean): Held {
+  const ws = new NodeWebSocket(url, { autoPong: answer, headers: { Cookie: cookie } });
+  const h: Held = { ws, opened: Promise.resolve(), openedAt: null, closedAt: null, code: null, pings: 0, packets: [] };
   h.opened = new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("a socket did not open within 5 s")), 5_000);
     ws.once("open", () => {
@@ -47,6 +49,9 @@ function held(url: string, answer: boolean): Held {
   ws.on("ping", () => {
     h.pings += 1;
   });
+  ws.on("message", (_data, isBinary: boolean) => {
+    if (isBinary) h.packets.push(Date.now());
+  });
   ws.on("close", (code: number) => {
     h.closedAt = Date.now();
     h.code = code;
@@ -61,15 +66,17 @@ test.describe("A client that answers nothing (#10)", () => {
   }) => {
     test.setTimeout(120_000);
     await page.goto("/");
-    const member = await login(page, "member2");
-    const engineer = await login(page, "engineer", true);
+    const member = await login("member2");
+    const engineer = await login("engineer", true);
     const base = wsBase(baseURL);
-    const mixer = `${base}/ws/member2?token=${member.token}&proto=3`;
-    const audio = `${base}/ws/audio?token=${engineer.token}`;
-    const silent = [held(mixer, false), held(audio, false)];
-    const answering = [held(mixer, true), held(audio, true)];
+    const mixer = `${base}/ws/member2?proto=3`;
+    const audio = `${base}/ws/audio`;
+    const silent = [held(mixer, member.cookie, false), held(audio, engineer.cookie, false)];
+    const answering = [held(mixer, member.cookie, true), held(audio, engineer.cookie, true)];
     try {
       await Promise.all([...silent, ...answering].map((h) => h.opened));
+      // Both hear the same mix, one place of the two.
+      for (const h of [silent[1], answering[1]]) h.ws.send(JSON.stringify({ cmd: "ListenStart", member_id: "member8" }));
       await expect
         .poll(() => silent.every((h) => h.closedAt !== null), { timeout: 55_000, intervals: [250] })
         .toBe(true);
@@ -81,6 +88,15 @@ test.describe("A client that answers nothing (#10)", () => {
         // A close the server chose, told apart from a dropped connection (1006).
         expect(h.code, `silent socket ${k}'s close code`).toBe(CLOSE_SILENT);
       }
+      // Nobody says that the packets arrive, so after some seconds no more are sent: in
+      // a slow tunnel they would only be heard later and later. Who answers hears all.
+      const gone = silent[1];
+      const heard = (gone.packets.at(-1) as number) - (gone.openedAt as number);
+      expect(heard, `packets for ${heard} ms`).toBeGreaterThanOrEqual(3_000);
+      expect(heard, `packets for ${heard} ms`).toBeLessThanOrEqual(10_000);
+      const last = Date.now() - (answering[1].packets.at(-1) as number);
+      expect(last, "the one who answers hears it still").toBeLessThan(2_000);
+      expect(answering[1].packets.length).toBeGreaterThan(20 * 45);
       // The answering sockets opened with the silent ones: past the silence
       // limit plus a ping period and a margin, a session that did not count
       // their pongs would have closed them too.

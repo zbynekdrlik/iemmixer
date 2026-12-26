@@ -24,9 +24,9 @@ ended first; the restart budget for the job's begin and end; the engineer's
 push subscriptions counted (`iem-server notify --count alarm`, push_before);
 an engineer and a member token minted on the box for TOKEN_SECONDS
 (iempc_gen3.mint_tokens: as the service user, each read back into a 0700
-`gen3-live-*` folder of iempc's state, `tokens.json` 0600, JWT-shaped,
-removed on the box at once; the folder is removed on every exit). A token is
-never on a command line and never printed.
+`gen3-live-*` folder of iempc's state, `tokens.json` 0600, shaped like a
+pass of the server's login, removed on the box at once; the folder is removed
+on every exit). A token is never on a command line and never printed.
 
 **The run** (four jobs in one process, named as the verdict's records name them). pc-begin: the box's HIL job
 (iempc_gen3_gate.begin_job: the engine restarted with --test-signal), ready

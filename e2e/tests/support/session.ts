@@ -1,16 +1,57 @@
-import { expect, Page, Locator } from "@playwright/test";
+import { expect, request, test, type APIRequestContext, type APIResponse, Page, Locator } from "@playwright/test";
 import { ENGINEER_PIN, MEMBER_PIN } from "./pins";
 
-export type Auth = { token: string; member: string; engineer: boolean };
+/** The name of the login's cookie over plain HTTP (`iem_core::pass_key::COOKIE`). */
+export const COOKIE = "iemmixer";
 
-/** Logs in through the API (member PIN, or the engineer PIN when `engineer`). */
-export async function login(page: Page, member: string, engineer = false): Promise<Auth> {
-  const resp = await page.request.post("/api/auth", {
-    data: { member, pin: engineer ? ENGINEER_PIN : MEMBER_PIN },
-  });
-  expect(resp.status(), `login ${member}`).toBe(200);
-  const body = await resp.json();
-  return { token: body.token, member: body.member, engineer: body.engineer };
+/** A login: the header `Cookie` that carries it, and whose it is. */
+export type Auth = { cookie: string; member: string; engineer: boolean };
+
+/** One try to log in on `who`'s tile, as the page does it. */
+export function tryLogin(
+  api: APIRequestContext,
+  who: string,
+  pin: string,
+  headers: Record<string, string> = {},
+): Promise<APIResponse> {
+  return api.post("/api/login", { headers, data: { who, pin } });
+}
+
+/**
+ * Logs in through the API (member PIN, or the engineer PIN when `engineer`)
+ * as another browser does: whoever is in on a page stays in there.
+ */
+export async function login(member: string, engineer = false): Promise<Auth> {
+  const api = await request.newContext({ baseURL: test.info().project.use.baseURL });
+  try {
+    const resp = await tryLogin(api, member, engineer ? ENGINEER_PIN : MEMBER_PIN);
+    expect(resp.status(), `login ${member}`).toBe(200);
+    const name = (await resp.json()) as string;
+    const value = (await api.storageState()).cookies.find((c) => c.name === COOKIE)?.value;
+    if (!value) throw new Error("the login set no cookie");
+    return { cookie: `${COOKIE}=${value}`, member: name, engineer: name === "engineer" };
+  } finally {
+    await api.dispose();
+  }
+}
+
+/** Puts the login into `page`'s browser, for `origin` (default: the run's base URL). */
+export async function putIn(page: Page, auth: Auth, origin?: string): Promise<void> {
+  const value = auth.cookie.slice(COOKIE.length + 1);
+  const url = origin || test.info().project.use.baseURL;
+  await page.context().addCookies([{ name: COOKIE, value, url, httpOnly: true, sameSite: "Strict" }]);
+}
+
+/** `login`, in `page`'s own browser: what the page asks for from now on it asks for as `member`. */
+export async function signIn(page: Page, member: string, engineer = false): Promise<Auth> {
+  const auth = await login(member, engineer);
+  await putIn(page, auth);
+  return auth;
+}
+
+/** Whether `page`'s browser holds a login. */
+export async function isSignedIn(page: Page): Promise<boolean> {
+  return (await page.context().cookies()).some((c) => c.name === COOKIE);
 }
 
 /**
@@ -24,11 +65,8 @@ export async function openPage(
   opts: { engineer?: boolean; path?: string } = {},
 ): Promise<Auth> {
   await page.goto("/");
-  const auth = await login(page, member, opts.engineer ?? false);
-  await page.evaluate((a) => {
-    localStorage.setItem("iem_token", JSON.stringify(a));
-    sessionStorage.setItem("iem_redirected", "1");
-  }, auth);
+  await page.evaluate(() => sessionStorage.setItem("iem_redirected", "1"));
+  const auth = await signIn(page, member, opts.engineer ?? false);
   await page.goto(`/${opts.path ?? member}`);
   return auth;
 }

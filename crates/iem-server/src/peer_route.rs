@@ -1,5 +1,6 @@
 //! `GET /api/peer` (HIL v2): how this server
-//! classified the request it answers, by `login_guard`'s rule: `origin`
+//! classified the request it answers, by the rule of the
+//! login's guard (`wstack_login::Host`): `origin`
 //! "tunnel" when the socket peer is this host and the request carries
 //! CF-Connecting-IP, else "lan"; `peer` "loopback" | "host" | "other". Fixed
 //! codes only, no address (P6); public like /api/version.
@@ -8,13 +9,13 @@ use std::net::{IpAddr, SocketAddr};
 
 use axum::Json;
 use axum::extract::{ConnectInfo, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, HeaderValue};
 use serde::Serialize;
 
 use crate::AppState;
-use crate::login_guard::{LoginGuard, Origin};
+use wstack_login::{Host, Origin};
 
-/// How the request's origin was classified: `login_guard`'s budget origin.
+/// How the request's origin was classified: the origin whose mistakes a login from it counts with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PeerOrigin {
@@ -29,7 +30,7 @@ pub enum PeerOrigin {
 #[serde(rename_all = "lowercase")]
 pub enum PeerKind {
     Loopback,
-    /// One of this host's own addresses (`HostAddrs`), not loopback.
+    /// One of this host's own addresses (`Host::read`), not loopback.
     Host,
     Other,
 }
@@ -41,17 +42,15 @@ pub struct PeerInfo {
     pub peer: PeerKind,
 }
 
-/// A request from `peer` with `headers`, by the login guard's own rule
-/// (`LoginGuard::client`, so the answer is what a login from it would count
-/// as).
-pub fn classify(peer: IpAddr, headers: &HeaderMap, guard: &LoginGuard) -> PeerInfo {
-    let origin = match guard.client(peer, headers).origin {
+/// A request from `peer` with `headers`, as a login from it would count.
+pub fn classify(peer: IpAddr, headers: &HeaderMap, host: &Host) -> PeerInfo {
+    let origin = match host.address(peer, headers).0 {
         Origin::Tunnel => PeerOrigin::Tunnel,
-        Origin::Lan => PeerOrigin::Lan,
+        Origin::Direct => PeerOrigin::Lan,
     };
     let kind = if peer.to_canonical().is_loopback() {
         PeerKind::Loopback
-    } else if guard.is_host(peer) {
+    } else if is_own(host, peer) {
         PeerKind::Host
     } else {
         PeerKind::Other
@@ -59,13 +58,21 @@ pub fn classify(peer: IpAddr, headers: &HeaderMap, guard: &LoginGuard) -> PeerIn
     PeerInfo { origin, peer: kind }
 }
 
-/// `GET /api/peer`: public, no token, like `/api/version`.
+/// Whether `peer` is this computer: only then is it believed when it speaks
+/// for somebody else.
+fn is_own(host: &Host, peer: IpAddr) -> bool {
+    let mut told = HeaderMap::new();
+    told.insert("cf-connecting-ip", HeaderValue::from_static("192.0.2.1"));
+    host.address(peer, &told).0 == Origin::Tunnel
+}
+
+/// `GET /api/peer`: public, no login, like `/api/version`.
 pub async fn get_peer(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Json<PeerInfo> {
-    let info = classify(peer.ip(), &headers, &state.login_guard);
+    let info = classify(peer.ip(), &headers, &state.host);
     tracing::debug!(origin = ?info.origin, peer = ?info.peer, "/api/peer");
     Json(info)
 }
@@ -82,7 +89,7 @@ mod tests {
     use serde_json::{Value, json};
     use tower::util::ServiceExt;
 
-    use crate::login_guard::{HostAddrs, LoginGuard};
+    use wstack_login::Host;
 
     /// A client's address as the tunnel connector names it (TEST-NET-3).
     const CLIENT: &str = "203.0.113.7";
@@ -92,11 +99,11 @@ mod tests {
     const FOREIGN: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 50));
     const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
-    /// The real API routes over a state whose login guard trusts
+    /// The real API routes over a state that believes
     /// CF-Connecting-IP from `host` (and loopback), reached from `peer`.
     fn app(dir: &std::path::Path, peer: IpAddr, host: &[IpAddr]) -> Router {
         let (mut state, _) = crate::routes::api_tests::app(dir);
-        state.login_guard = Arc::new(LoginGuard::for_host(HostAddrs::new(host.iter().copied())));
+        state.host = Arc::new(Host::new(host.iter().copied()));
         crate::routes::api_routes(state.clone())
             .with_state(state)
             .layer(MockConnectInfo(SocketAddr::new(peer, 40000)))
@@ -205,7 +212,7 @@ mod tests {
                 "{host:?}"
             );
         }
-        // The host's address is "host" only when this server's guard names
+        // The host's address is "host" only when this server knows
         // it as its own.
         let unknown = app(dir.path(), HOST, &[]);
         assert_eq!(

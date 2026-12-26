@@ -450,8 +450,8 @@ test.describe("IEM VOL (F7)", () => {
     // A fresh engine mutes every output (no saved state: StateLost, engine.rs)
     // and no other test unmutes member3's IEM VOL, so the test starts it
     // unmuted from a second socket and puts back what it found.
-    const auth = await login(page, "member3");
-    const mix = await MixerSocket.open(baseURL, "member3", auth.token);
+    const auth = await login("member3");
+    const mix = await MixerSocket.open(baseURL, "member3", auth.cookie);
     const found = (await mix.state()).global_muted;
     if (typeof found !== "boolean") throw new Error("member3's state has no IEM VOL mute");
     mix.send({ cmd: "SetGlobalMute", muted: false });

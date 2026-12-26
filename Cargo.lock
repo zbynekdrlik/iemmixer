@@ -1314,6 +1314,8 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbb143cf96099802033e0d4f4963b19fd2e0b728bcf076cd9cf7f6634f092994"
 dependencies = [
+ "futures-channel",
+ "futures-core",
  "js-sys",
  "wasm-bindgen",
 ]
@@ -1400,7 +1402,16 @@ version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
 dependencies = [
- "hmac",
+ "hmac 0.13.0",
+]
+
+[[package]]
+name = "hmac"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
+dependencies = [
+ "digest 0.10.7",
 ]
 
 [[package]]
@@ -1694,7 +1705,7 @@ dependencies = [
 
 [[package]]
 name = "iem-audio-io"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "assert_no_alloc",
  "dstack-audio-io",
@@ -1702,10 +1713,10 @@ dependencies = [
 
 [[package]]
 name = "iem-core"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "base64 0.22.1",
- "hmac",
+ "hmac 0.13.0",
  "iem-engine-proto",
  "jiff",
  "p256",
@@ -1719,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "iem-dante-dev"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "dstack",
  "serde",
@@ -1728,7 +1739,7 @@ dependencies = [
 
 [[package]]
 name = "iem-engine"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -1755,7 +1766,7 @@ dependencies = [
 
 [[package]]
 name = "iem-engine-proto"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "astack-eq",
  "astack-pan",
@@ -1765,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "iem-golden"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -1775,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "iem-limiter-mga"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "assert_no_alloc",
  "iem-golden",
@@ -1783,11 +1794,10 @@ dependencies = [
 
 [[package]]
 name = "iem-server"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
- "argon2",
  "axum",
  "axum-server",
  "base64 0.22.1",
@@ -1822,13 +1832,16 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tracing-test",
+ "tungstenite 0.28.0",
  "url",
  "wstack-https",
+ "wstack-listen",
+ "wstack-login",
 ]
 
 [[package]]
 name = "iem-soakclient"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "iem-core",
  "iem-engine-proto",
@@ -1838,15 +1851,18 @@ dependencies = [
  "tempfile",
  "tungstenite 0.28.0",
  "ureq",
+ "wstack-login",
 ]
 
 [[package]]
 name = "iem-ui"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "astack-eq",
  "base64 0.22.1",
  "console_error_panic_hook",
+ "futures-channel",
+ "futures-util",
  "gloo-net",
  "gloo-storage",
  "gloo-timers",
@@ -1860,6 +1876,9 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "wstack-listen",
+ "wstack-login",
+ "wstack-look",
 ]
 
 [[package]]
@@ -3142,7 +3161,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
 dependencies = [
  "crypto-bigint",
- "hmac",
+ "hmac 0.13.0",
 ]
 
 [[package]]
@@ -5039,8 +5058,8 @@ checksum = "9edde0db4769d2dc68579893f2306b26c6ecfbe0ef499b013d731b7b9247e0b9"
 
 [[package]]
 name = "wstack-https"
-version = "0.5.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.5.0#89efb4af5784ff6385b1ca0a59fc97656d9c18f6"
+version = "0.7.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.7.0#b19f6ac8565278e0d10769ba4cd949f26e9365ee"
 dependencies = [
  "axum",
  "axum-server",
@@ -5058,6 +5077,41 @@ dependencies = [
  "windows 0.62.2",
  "x509-parser",
 ]
+
+[[package]]
+name = "wstack-listen"
+version = "0.7.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.7.0#b19f6ac8565278e0d10769ba4cd949f26e9365ee"
+dependencies = [
+ "js-sys",
+ "opus",
+ "tokio",
+ "tracing",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "wstack-login"
+version = "0.7.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.7.0#b19f6ac8565278e0d10769ba4cd949f26e9365ee"
+dependencies = [
+ "argon2",
+ "axum",
+ "gloo-net",
+ "hmac 0.12.1",
+ "local-ip-address",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "wstack-look"
+version = "0.7.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.7.0#b19f6ac8565278e0d10769ba4cd949f26e9365ee"
 
 [[package]]
 name = "x509-parser"

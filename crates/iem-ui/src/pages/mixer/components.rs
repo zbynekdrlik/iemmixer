@@ -1,7 +1,7 @@
 //! Sub-components for the mixer page: GlobalVolumeFader, StemsVolumeFader, ChannelList.
 
 use leptos::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use wasm_bindgen::prelude::*;
 
 use crate::api::Channel;
@@ -512,6 +512,10 @@ pub(super) fn ChannelList(
     // keyed by (channel id, control).
     let (_guard_ids, set_guard_ids) = signal(HashMap::<StripKey, i32>::new());
 
+    // What is held or was let go just now: a strip takes the server's values
+    // again once neither its level nor its pan is (#190).
+    let held = StoredValue::new(HashSet::<StripKey>::new());
+
     // Throttle state signals — all Copy + Send + Sync for use in Callback::new closures.
     let (last_send_times, set_last_send_times) = signal(HashMap::<StripKey, f64>::new());
     let (pending_values, set_pending_values) = signal(HashMap::<StripKey, f32>::new());
@@ -591,6 +595,14 @@ pub(super) fn ChannelList(
                         });
                     };
 
+                    // Helper: the server's values leave the strip alone from now on.
+                    let hold = move |key: StripKey| {
+                        let _ = held.try_update_value(|held| held.insert(key));
+                        let _ = set_fader_touched.try_update(|t| {
+                            t.insert(id.to_string(), true);
+                        });
+                    };
+
                     // Helper: set a post-release guard timeout that clears
                     // fader_touched after POST_RELEASE_GUARD_MS.
                     let set_guard = move |key: StripKey| {
@@ -599,9 +611,15 @@ pub(super) fn ChannelList(
                             let _ = set_guard_ids.try_update(|ids| {
                                 ids.remove(&key);
                             });
-                            let _ = set_fader_touched.try_update(|t| {
-                                t.remove(id);
+                            let is_free = held.try_update_value(|held| {
+                                held.remove(&key);
+                                !held.contains(&(id, LEVEL)) && !held.contains(&(id, PAN))
                             });
+                            if is_free == Some(true) {
+                                let _ = set_fader_touched.try_update(|t| {
+                                    t.remove(id);
+                                });
+                            }
                         });
                         if let Some(w) = web_sys::window() && let Ok(t) =
                                 w.set_timeout_with_callback_and_timeout_and_arguments_0(
@@ -703,9 +721,7 @@ pub(super) fn ChannelList(
                         if !connected.get() {
                             return;
                         }
-                        let _ = set_fader_touched.try_update(|t| {
-                            t.insert(id.to_string(), true);
-                        });
+                        hold((id, PAN));
                         let _ = set_channels.try_update(|chs| {
                             if let Some(ch) = chs.iter_mut().find(|c| c.id == id) {
                                 ch.pan = new_pan;
@@ -797,9 +813,7 @@ pub(super) fn ChannelList(
                         if touching {
                             // Cancel any pending release guard
                             cancel_guard((id, LEVEL));
-                            let _ = set_fader_touched.try_update(|t| {
-                                t.insert(id.to_string(), true);
-                            });
+                            hold((id, LEVEL));
                         } else {
                             // Flush any pending throttled value immediately on release
                             let key = (id, LEVEL);

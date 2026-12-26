@@ -18,29 +18,51 @@ use leptos::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
+use wstack_look::Scale;
+
+use super::grip::{DoubleTap, Grip, Move, Press};
 
 /// Activation delay in milliseconds (matches fader.rs pattern)
 const ACTIVATION_DELAY_MS: u32 = 150;
 
-/// Maximum time between taps for double-tap detection (ms)
-const DOUBLE_TAP_MS: f64 = 300.0;
+/// Two taps that take a slider to its default, wherever on it they are
+const DOUBLE_TAP: DoubleTap = DoubleTap {
+    within_ms: 300.0,
+    within_px: f64::INFINITY,
+};
 
 /// The engine's sample rate (the curve is its response at this rate)
 const SAMPLE_RATE: f64 = 96_000.0;
 
+/// The curve's frequencies (Hz).
+const CURVE_HZ: Scale = Scale::octaves(20.0, 20_000.0);
+
 /// UI-fixed visual range for the freq slider (Hz), log scale.
-const UI_FREQ_MIN_HZ: f32 = 20.0;
-const UI_FREQ_MAX_HZ: f32 = 24000.0;
+const UI_FREQ_HZ: Scale = Scale::octaves(20.0, 24_000.0);
 
 /// UI-fixed visual range for the bw slider (octaves).
-const UI_BW_MIN_OCT: f32 = 0.01;
-const UI_BW_MAX_OCT: f32 = 4.00;
+const UI_BW_OCT: Scale = Scale::even(0.01, 4.0);
 
-/// UI-fixed visual range for the gain slider (dB). The engine's range goes down
+/// UI-fixed visual range for the gain slider and the curve (dB). The engine's range goes down
 /// to its off value (a notch), but musical gains live in ±12 — UI clamps
 /// display to this range so the slider isn't squashed into the far-right 10%.
-const UI_GAIN_MIN_DB: f32 = -12.0;
-const UI_GAIN_MAX_DB: f32 = 12.0;
+const UI_GAIN_DB: Scale = Scale::even(-12.0, 12.0);
+
+/// Where on `scale` a value stands, from 0 to 1; one past an end stands there.
+fn part_of(scale: Scale, value: f32) -> f32 {
+    scale.part(value.into()) as f32
+}
+
+/// The value at `part` of `scale`.
+fn value_at(scale: Scale, part: f32) -> f32 {
+    scale.value(part.into()) as f32
+}
+
+/// `value`, or the end of `scale` that it is past.
+fn within(scale: Scale, value: f32) -> f32 {
+    let (from, to) = scale.ends();
+    f64::from(value).clamp(from, to) as f32
+}
 
 /// EQ band data (mirrors iem_core::EqBand for frontend use)
 #[derive(Debug, Clone, PartialEq)]
@@ -68,17 +90,13 @@ fn band_color(band_type: &str) -> &'static str {
 
 /// Convert frequency in Hz to SVG x position (20Hz-20kHz log scale)
 fn freq_to_x(freq_hz: f32, width: f32) -> f32 {
-    let log_min = 20.0_f32.ln();
-    let log_max = 20000.0_f32.ln();
-    let log_freq = freq_hz.clamp(20.0, 20000.0).ln();
-    ((log_freq - log_min) / (log_max - log_min)) * width
+    part_of(CURVE_HZ, freq_hz) * width
 }
 
 /// Convert gain in dB to SVG y position (±12 dB range)
 fn gain_to_y(gain_db: f32, height: f32) -> f32 {
-    let clamped = gain_db.clamp(-12.0, 12.0);
     // +12 at top (y=0), -12 at bottom (y=height)
-    ((12.0 - clamped) / 24.0) * height
+    (1.0 - part_of(UI_GAIN_DB, gain_db)) * height
 }
 
 /// Display order for band types (professional EQ convention: filters first)
@@ -138,16 +156,14 @@ fn curve_db(bands: &[EqBandState], freq: f32) -> f32 {
 /// Generate the frequency response curve path as SVG "d" attribute.
 fn generate_curve_path(bands: &[EqBandState], width: f32, height: f32) -> String {
     let num_points = 200;
-    let log_min = 20.0_f32.ln();
-    let log_max = 20000.0_f32.ln();
     let params = engine_params(bands);
     let mut path = String::with_capacity(num_points * 20);
 
     for i in 0..=num_points {
-        let x = (i as f32 / num_points as f32) * width;
-        let log_freq = log_min + (i as f32 / num_points as f32) * (log_max - log_min);
-        let freq = log_freq.exp();
-        let total_gain = response_db(&params, SAMPLE_RATE, f64::from(freq)) as f32;
+        let part = i as f32 / num_points as f32;
+        let x = part * width;
+        let freq = CURVE_HZ.value(part.into());
+        let total_gain = response_db(&params, SAMPLE_RATE, freq) as f32;
         let y = gain_to_y(total_gain, height);
 
         if i == 0 {
@@ -257,7 +273,8 @@ pub fn EQModal(
     let local_state_created = RwSignal::new(false);
 
     // Track whether any slider is currently being dragged (guards against server echo)
-    let any_dragging = RwSignal::new(false);
+    // How many sliders are held
+    let dragging = RwSignal::new(0_u32);
 
     // Explicit trigger for curve + display updates. Incremented AFTER signal writes complete.
     // The Memo and display closures subscribe to THIS (not to individual band signals),
@@ -307,7 +324,7 @@ pub fn EQModal(
             wasm_bindgen_futures::spawn_local(async move {
                 let _ = local_state_created.try_set(true);
             });
-        } else if !any_dragging.try_get_untracked().unwrap_or(true) {
+        } else if dragging.try_get_untracked() == Some(0) {
             // Subsequent: sync values then trigger display update
             let locals = stored_locals.get_value();
             for local in locals.iter() {
@@ -571,18 +588,11 @@ pub fn EQModal(
                                             <label class="eq-param-label">"Freq"</label>
                                             <EqSlider
                                                 control="eq-freq"
-                                                value=Signal::derive(move || {
-                                                    let hz = freq_hz_sig.get().clamp(UI_FREQ_MIN_HZ, UI_FREQ_MAX_HZ);
-                                                    let log_min = UI_FREQ_MIN_HZ.ln();
-                                                    let log_max = UI_FREQ_MAX_HZ.ln();
-                                                    (hz.ln() - log_min) / (log_max - log_min)
-                                                })
+                                                value=Signal::derive(move || part_of(UI_FREQ_HZ, freq_hz_sig.get()))
                                                 on_change=Callback::new(move |v: f32| {
-                                                    let log_min = UI_FREQ_MIN_HZ.ln();
-                                                    let log_max = UI_FREQ_MAX_HZ.ln();
                                                     // Snap to UI display granularity — same lock-step
                                                     // sent/displayed/stored argument as gain_db (reaperiem#196).
-                                                    let hz = snap_hz((log_min + v * (log_max - log_min)).exp());
+                                                    let hz = snap_hz(value_at(UI_FREQ_HZ, v));
                                                     let now = js_sys::Date::now();
                                                     if now - last_send_freq.get_untracked() > 50.0 {
                                                         let _ = last_send_freq.try_set(now);
@@ -592,10 +602,13 @@ pub fn EQModal(
                                                     let _ = curve_trigger.try_update(|n| *n += 1);
                                                 })
                                                 on_drag_start=Callback::new(move |_: ()| {
-                                                    let _ = any_dragging.try_set(true);
+                                                    let _ = dragging.try_update(|n| *n += 1);
                                                 })
-                                                on_drag_end=Callback::new(move |_: ()| {
-                                                    let _ = any_dragging.try_set(false);
+                                                on_drag_end=Callback::new(move |is_changed: bool| {
+                                                    let _ = dragging.try_update(|n| *n = n.saturating_sub(1));
+                                                    if !is_changed {
+                                                        return;
+                                                    }
                                                     // Force-flush final value: 50 ms throttle in on_change
                                                     // can drop the last position. Without this, the engine
                                                     // stores a value from up to 50 ms before drag-end
@@ -611,7 +624,7 @@ pub fn EQModal(
                                             <span class="eq-param-value">
                                                 {move || {
                                                     curve_trigger.get();
-                                                    let hz = freq_hz_sig.get_untracked().clamp(UI_FREQ_MIN_HZ, UI_FREQ_MAX_HZ);
+                                                    let hz = within(UI_FREQ_HZ, freq_hz_sig.get_untracked());
                                                     format_freq(hz)
                                                 }}
                                             </span>
@@ -631,8 +644,7 @@ pub fn EQModal(
                                                     // (the engine's range reaches down to its off value, which would
                                                     // squash all musical gains into the far-right 10%
                                                     // of slider travel). Out-of-range values clamp.
-                                                    let db = gain_db_sig.get().clamp(UI_GAIN_MIN_DB, UI_GAIN_MAX_DB);
-                                                    (db - UI_GAIN_MIN_DB) / (UI_GAIN_MAX_DB - UI_GAIN_MIN_DB)
+                                                    part_of(UI_GAIN_DB, gain_db_sig.get())
                                                 })
                                                 on_change=Callback::new(move |v: f32| {
                                                     // Project slider position 0-1 to dB, then snap to UI
@@ -640,7 +652,7 @@ pub fn EQModal(
                                                     // displayed `{:.1}` rounds e.g. 2.04 → "+2.0 dB" while
                                                     // the engine receives 2.04, stores 2.04, and on
                                                     // reopen the display may round differently → drift.
-                                                    let db = snap_db(UI_GAIN_MIN_DB + v * (UI_GAIN_MAX_DB - UI_GAIN_MIN_DB));
+                                                    let db = snap_db(value_at(UI_GAIN_DB, v));
                                                     let now = js_sys::Date::now();
                                                     if now - last_send_gain.get_untracked() > 50.0 {
                                                         let _ = last_send_gain.try_set(now);
@@ -655,10 +667,13 @@ pub fn EQModal(
                                                     let _ = curve_trigger.try_update(|n| *n += 1);
                                                 })
                                                 on_drag_start=Callback::new(move |_: ()| {
-                                                    let _ = any_dragging.try_set(true);
+                                                    let _ = dragging.try_update(|n| *n += 1);
                                                 })
-                                                on_drag_end=Callback::new(move |_: ()| {
-                                                    let _ = any_dragging.try_set(false);
+                                                on_drag_end=Callback::new(move |is_changed: bool| {
+                                                    let _ = dragging.try_update(|n| *n = n.saturating_sub(1));
+                                                    if !is_changed {
+                                                        return;
+                                                    }
                                                     // Force-flush final value past the 50 ms throttle (reaperiem#196).
                                                     // Always send (no last_send_* check) — extra send is
                                                     // cheaper than missing the final position; a duplicate
@@ -674,7 +689,7 @@ pub fn EQModal(
                                                     curve_trigger.get();
                                                     // Clamp display to ±12 dB to match slider visual range —
                                                     // single source of truth for both thumb position and text.
-                                                    let db = gain_db_sig.get_untracked().clamp(UI_GAIN_MIN_DB, UI_GAIN_MAX_DB);
+                                                    let db = within(UI_GAIN_DB, gain_db_sig.get_untracked());
                                                     if db >= 0.0 { format!("+{:.1} dB", db) } else { format!("{:.1} dB", db) }
                                                 }}
                                             </span>
@@ -687,13 +702,10 @@ pub fn EQModal(
                                             <label class="eq-param-label">"BW"</label>
                                             <EqSlider
                                                 control="eq-bandwidth"
-                                                value=Signal::derive(move || {
-                                                    let oct = bw_oct_sig.get().clamp(UI_BW_MIN_OCT, UI_BW_MAX_OCT);
-                                                    (oct - UI_BW_MIN_OCT) / (UI_BW_MAX_OCT - UI_BW_MIN_OCT)
-                                                })
+                                                value=Signal::derive(move || part_of(UI_BW_OCT, bw_oct_sig.get()))
                                                 on_change=Callback::new(move |v: f32| {
                                                     // Snap to UI display granularity (0.01 oct).
-                                                    let oct = snap_oct(UI_BW_MIN_OCT + v * (UI_BW_MAX_OCT - UI_BW_MIN_OCT));
+                                                    let oct = snap_oct(value_at(UI_BW_OCT, v));
                                                     let now = js_sys::Date::now();
                                                     if now - last_send_bw.get_untracked() > 50.0 {
                                                         let _ = last_send_bw.try_set(now);
@@ -703,10 +715,13 @@ pub fn EQModal(
                                                     let _ = curve_trigger.try_update(|n| *n += 1);
                                                 })
                                                 on_drag_start=Callback::new(move |_: ()| {
-                                                    let _ = any_dragging.try_set(true);
+                                                    let _ = dragging.try_update(|n| *n += 1);
                                                 })
-                                                on_drag_end=Callback::new(move |_: ()| {
-                                                    let _ = any_dragging.try_set(false);
+                                                on_drag_end=Callback::new(move |is_changed: bool| {
+                                                    let _ = dragging.try_update(|n| *n = n.saturating_sub(1));
+                                                    if !is_changed {
+                                                        return;
+                                                    }
                                                     // Force-flush final value past the 50 ms throttle (reaperiem#196).
                                                     // Always send (no last_send_* check) — extra send is
                                                     // cheaper than missing the final position; a duplicate
@@ -720,7 +735,7 @@ pub fn EQModal(
                                             <span class="eq-param-value">
                                                 {move || {
                                                     curve_trigger.get();
-                                                    let oct = bw_oct_sig.get_untracked().clamp(UI_BW_MIN_OCT, UI_BW_MAX_OCT);
+                                                    let oct = within(UI_BW_OCT, bw_oct_sig.get_untracked());
                                                     format!("{:.2} oct", oct)
                                                 }}
                                             </span>
@@ -734,6 +749,16 @@ pub fn EQModal(
             </div>
         </div>
     }
+}
+
+/// A drag by `by` of the way of a slider that stands at `shown`: the new
+/// unrounded place, and what to set, if anything. Against an end nothing
+/// moves: the value may lie further out (a notch is far below -12 dB), and
+/// the end would be another one (#190).
+fn dragged(raw: f32, by: f32, shown: f32) -> (f32, Option<f32>) {
+    let raw = (raw + by).clamp(0.0, 1.0);
+    let new = (raw * 200.0).round() / 200.0; // 0.005 steps
+    (raw, (new != shown).then_some(new))
 }
 
 /// Touch-safe horizontal slider for EQ parameters.
@@ -759,8 +784,8 @@ fn EqSlider(
     on_change: Callback<f32>,
     /// Called when drag gesture starts (activation delay passed)
     on_drag_start: Callback<()>,
-    /// Called when drag gesture ends (touch/mouse up)
-    on_drag_end: Callback<()>,
+    /// Called when drag gesture ends (touch/mouse up): whether it set a value
+    on_drag_end: Callback<bool>,
     /// Additional CSS class for styling variants (e.g., "eq-slider-gain")
     #[prop(default = "")]
     css_class: &'static str,
@@ -779,14 +804,19 @@ fn EqSlider(
 
     let timeout_handle: Rc<RefCell<Option<gloo_timers::callback::Timeout>>> =
         Rc::new(RefCell::new(None));
-    let move_base_x: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
-    let touch_start_x: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
-    let touch_start_y: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
-    let drag_value: Rc<Cell<f32>> = Rc::new(Cell::new(value.get_untracked()));
+    // A slider that goes while the mouse button is down: its timer would call what is gone.
+    let hold = StoredValue::new_local(timeout_handle.clone());
+    on_cleanup(move || {
+        if let Some(hold) = hold.try_get_value() {
+            hold.borrow_mut().take();
+        }
+    });
+    // The finger on it, and the mouse's last x
+    let grip = Grip::new();
+    let mouse_x: Rc<Cell<f64>> = Rc::new(Cell::new(0.0));
+    let drag_value = StoredValue::new(value.get_untracked());
+    let is_changed = StoredValue::new(false);
     let last_touch_time: Rc<RefCell<f64>> = Rc::new(RefCell::new(0.0));
-
-    // Double-tap detection state
-    let last_tap_time: Rc<Cell<f64>> = Rc::new(Cell::new(0.0));
 
     let track_ref = NodeRef::<leptos::html::Div>::new();
 
@@ -794,32 +824,50 @@ fn EqSlider(
     let mouse_move_closure: crate::components::MouseCallbackSlot = Rc::new(RefCell::new(None));
     let mouse_up_closure: crate::components::MouseCallbackSlot = Rc::new(RefCell::new(None));
 
+    // --- Move by `px` of the track, from wherever it is ---
+    let drag_by = move |px: f64| {
+        let Some(track) = track_ref.get_untracked().filter(|_| px != 0.0) else {
+            return;
+        };
+        let by = (px / track.get_bounding_client_rect().width()) as f32;
+        let Some(raw) = drag_value.try_get_value() else {
+            return;
+        };
+        let (new_raw, new) = dragged(raw, by, local_value.get_untracked());
+        let _ = drag_value.try_set_value(new_raw);
+        if let Some(new) = new {
+            let _ = is_changed.try_set_value(true);
+            let _ = local_value.try_set(new);
+            on_change.run(new);
+        }
+    };
+
+    // --- Nothing holds it any more ---
+    let let_go = {
+        let timeout_handle = timeout_handle.clone();
+        move || {
+            *timeout_handle.borrow_mut() = None;
+            let was_active = is_activated.try_get_untracked().unwrap_or(false);
+            let _ = set_is_pending.try_set(false);
+            let _ = set_is_activated.try_set(false);
+            if was_active {
+                on_drag_end.run(is_changed.try_get_value().unwrap_or(false));
+            }
+        }
+    };
+
     // --- Rc clones for closures ---
     let timeout_ts = timeout_handle.clone();
     let timeout_tm = timeout_handle.clone();
-    let timeout_te = timeout_handle.clone();
     let timeout_md = timeout_handle;
 
-    let base_x_ts = move_base_x.clone();
-    let base_x_tm = move_base_x.clone();
-    let base_x_te = move_base_x.clone();
-    let base_x_md = move_base_x;
-
-    let start_x_ts = touch_start_x.clone();
-    let start_x_tm = touch_start_x;
-    let start_y_ts = touch_start_y.clone();
-    let start_y_tm = touch_start_y;
-
-    let drag_ts = drag_value.clone();
-    let drag_tm = drag_value.clone();
-    let drag_sync = drag_value.clone();
-    let drag_md = drag_value;
+    let let_go_ts = let_go.clone();
+    let let_go_te = let_go.clone();
+    let let_go_md = let_go;
 
     let last_touch_ts = last_touch_time.clone();
     let last_touch_te = last_touch_time.clone();
     let last_touch_md = last_touch_time;
-
-    let last_tap_ts = last_tap_time.clone();
 
     let mm_closure_md = mouse_move_closure.clone();
     let mu_closure_md = mouse_up_closure.clone();
@@ -829,7 +877,7 @@ fn EqSlider(
         let parent_val = value.get();
         if !is_activated.try_get_untracked().unwrap_or(true) {
             let _ = local_value.try_set(parent_val);
-            drag_sync.set(parent_val);
+            let _ = drag_value.try_set_value(parent_val);
         }
     });
 
@@ -838,28 +886,20 @@ fn EqSlider(
         let now = js_sys::Date::now();
         *last_touch_ts.borrow_mut() = now;
 
-        // Double-tap detection: if within DOUBLE_TAP_MS and default_value is set
-        if let Some(def) = default_value {
-            let prev_time = last_tap_ts.get();
-            if now - prev_time < DOUBLE_TAP_MS && prev_time > 0.0 && !is_activated.get_untracked() {
-                // Double-tap detected — reset to default
-                ev.prevent_default();
-                last_tap_ts.set(0.0);
-                let _ = local_value.try_set(def);
-                on_change.run(def);
-                return;
-            }
-            last_tap_ts.set(now);
+        let press = grip.press(&ev, now, default_value.map(|_| DOUBLE_TAP));
+        if press == Press::Second {
+            return;
+        }
+        let_go_ts();
+        if let (Press::Double, Some(def)) = (press, default_value) {
+            ev.prevent_default();
+            let _ = local_value.try_set(def);
+            on_change.run(def);
+            return;
         }
 
-        if let Some(touch) = ev.touches().get(0) {
-            let x = touch.client_x() as f64;
-            *start_x_ts.borrow_mut() = Some(x);
-            *start_y_ts.borrow_mut() = Some(touch.client_y() as f64);
-            *base_x_ts.borrow_mut() = Some(x);
-        }
-
-        drag_ts.set(local_value.get_untracked());
+        let _ = drag_value.try_set_value(local_value.get_untracked());
+        let _ = is_changed.try_set_value(false);
         let _ = set_is_pending.try_set(true);
 
         let timeout = gloo_timers::callback::Timeout::new(ACTIVATION_DELAY_MS, move || {
@@ -875,65 +915,25 @@ fn EqSlider(
         *timeout_ts.borrow_mut() = Some(timeout);
     };
 
-    let handle_touchmove = move |ev: web_sys::TouchEvent| {
-        if let Some(touch) = ev.touches().get(0) {
-            let current_x = touch.client_x() as f64;
-            let current_y = touch.client_y() as f64;
-
-            // Check if movement is mostly vertical (scrolling intent)
-            if let (Some(sx), Some(sy)) = (*start_x_tm.borrow(), *start_y_tm.borrow()) {
-                let dx = (current_x - sx).abs();
-                let dy = (current_y - sy).abs();
-                if dy > dx + 10.0 && !is_activated.get() {
-                    *timeout_tm.borrow_mut() = None;
-                    let _ = set_is_pending.try_set(false);
-                    return;
-                }
-            }
-
-            if !is_activated.get() {
-                *base_x_tm.borrow_mut() = Some(current_x);
-                return;
-            }
-
+    let handle_touchmove = move |ev: web_sys::TouchEvent| match grip
+        .moved(&ev, is_activated.try_get_untracked().unwrap_or(false))
+    {
+        Move::Other | Move::Early => {}
+        Move::Scroll => {
+            *timeout_tm.borrow_mut() = None;
+            let _ = set_is_pending.try_set(false);
+        }
+        Move::Drag { by, .. } => {
             ev.prevent_default();
-
-            if let Some(el) = track_ref.get() {
-                let base_opt = *base_x_tm.borrow();
-                if let Some(base_x) = base_opt {
-                    let rect = el.get_bounding_client_rect();
-                    let delta_x = current_x - base_x;
-                    let delta_ratio = delta_x / rect.width();
-                    let raw = drag_tm.get();
-                    let new_val = (raw + delta_ratio as f32).clamp(0.0, 1.0);
-                    drag_tm.set(new_val);
-                    let quantized = (new_val * 200.0).round() / 200.0; // 0.005 steps
-                    let _ = local_value.try_set(quantized);
-                    on_change.run(quantized);
-                    *base_x_tm.borrow_mut() = Some(current_x);
-                }
-            }
+            drag_by(by);
         }
     };
 
-    let handle_touchend = move |_ev: web_sys::TouchEvent| {
+    // touchend and touchcancel
+    let handle_touchend = move |ev: web_sys::TouchEvent| {
         *last_touch_te.borrow_mut() = js_sys::Date::now();
-        *timeout_te.borrow_mut() = None;
-        let was_active = is_activated.get_untracked();
-        let _ = set_is_pending.try_set(false);
-        let _ = set_is_activated.try_set(false);
-        *base_x_te.borrow_mut() = None;
-        if was_active {
-            on_drag_end.run(());
-        }
-    };
-
-    let handle_touchcancel = move |_ev: web_sys::TouchEvent| {
-        let was_active = is_activated.get_untracked();
-        let _ = set_is_pending.try_set(false);
-        let _ = set_is_activated.try_set(false);
-        if was_active {
-            on_drag_end.run(());
+        if grip.ended(&ev) {
+            let_go_te();
         }
     };
 
@@ -949,6 +949,7 @@ fn EqSlider(
 
         ev.prevent_default();
         ev.stop_propagation();
+        let_go_md();
 
         let document = web_sys::window().unwrap().document().unwrap();
         let doc_target: web_sys::EventTarget = document.clone().into();
@@ -963,8 +964,9 @@ fn EqSlider(
                 .remove_event_listener_with_callback("mouseup", old_uc.as_ref().unchecked_ref());
         }
 
-        drag_md.set(local_value.get_untracked());
-        *base_x_md.borrow_mut() = Some(ev.client_x() as f64);
+        let _ = drag_value.try_set_value(local_value.get_untracked());
+        let _ = is_changed.try_set_value(false);
+        mouse_x.set(ev.client_x() as f64);
         let _ = set_is_pending.try_set(true);
 
         let timeout = gloo_timers::callback::Timeout::new(ACTIVATION_DELAY_MS, move || {
@@ -974,37 +976,24 @@ fn EqSlider(
         });
         *timeout_md.borrow_mut() = Some(timeout);
 
-        let base_x_mm = base_x_md.clone();
-        let base_x_mu = base_x_md.clone();
-        let drag_mm = drag_md.clone();
+        let mouse_x = mouse_x.clone();
+        let release_mm = let_go_md.clone();
+        let release_mu = let_go_md.clone();
         let mm_cleanup = mm_closure_md.clone();
         let mu_cleanup = mu_closure_md.clone();
         let doc_cleanup = doc_target.clone();
-        let timeout_mu = timeout_md.clone();
 
-        let track_ref_move = track_ref;
         let mc = Closure::wrap(Box::new(move |ev: web_sys::MouseEvent| {
             let current_x = ev.client_x() as f64;
-
-            if !is_activated.get() {
-                *base_x_mm.borrow_mut() = Some(current_x);
+            let by = current_x - mouse_x.replace(current_x);
+            if !is_activated.try_get_untracked().unwrap_or(false) {
                 return;
             }
-
-            if let Some(el) = track_ref_move.get() {
-                let base_opt = *base_x_mm.borrow();
-                if let Some(base_x) = base_opt {
-                    let rect = el.get_bounding_client_rect();
-                    let delta_x = current_x - base_x;
-                    let delta_ratio = delta_x / rect.width();
-                    let raw = drag_mm.get();
-                    let new_val = (raw + delta_ratio as f32).clamp(0.0, 1.0);
-                    drag_mm.set(new_val);
-                    let quantized = (new_val * 200.0).round() / 200.0;
-                    let _ = local_value.try_set(quantized);
-                    on_change.run(quantized);
-                    *base_x_mm.borrow_mut() = Some(current_x);
-                }
+            // Let go where the page did not see it (see fader.rs).
+            if ev.buttons() & 1 == 0 {
+                release_mm();
+            } else {
+                drag_by(by);
             }
         }) as Box<dyn FnMut(web_sys::MouseEvent)>);
 
@@ -1013,11 +1002,7 @@ fn EqSlider(
         *mm_closure_md.borrow_mut() = Some(mc);
 
         let uc = Closure::wrap(Box::new(move |_ev: web_sys::MouseEvent| {
-            *timeout_mu.borrow_mut() = None;
-            let was_active = is_activated.get();
-            let _ = set_is_pending.try_set(false);
-            let _ = set_is_activated.try_set(false);
-            *base_x_mu.borrow_mut() = None;
+            release_mu();
 
             if let Some(mc) = mm_cleanup.borrow_mut().take() {
                 let _ = doc_cleanup
@@ -1027,10 +1012,6 @@ fn EqSlider(
             if let Some(uc) = mu_cleanup.borrow_mut().take() {
                 let _ = doc_cleanup
                     .remove_event_listener_with_callback("mouseup", uc.as_ref().unchecked_ref());
-            }
-
-            if was_active {
-                on_drag_end.run(());
             }
         }) as Box<dyn FnMut(web_sys::MouseEvent)>);
 
@@ -1062,8 +1043,8 @@ fn EqSlider(
             data-gesture=if default_value.is_some() { "double-tap" } else { "hold" }
             on:touchstart=handle_touchstart
             on:touchmove=handle_touchmove
-            on:touchend=handle_touchend
-            on:touchcancel=handle_touchcancel
+            on:touchend=handle_touchend.clone()
+            on:touchcancel=handle_touchend
             on:mousedown=handle_mousedown
             on:dblclick=handle_dblclick
         >
@@ -1083,6 +1064,53 @@ mod tests {
         assert!(!gain_switches_on("highpass"));
         for ty in ["lowshelf", "band", "highshelf"] {
             assert!(gain_switches_on(ty), "{ty}");
+        }
+    }
+
+    #[test]
+    fn a_slider_goes_from_end_to_end_of_its_values_and_no_further() {
+        for (scale, from, middle, to) in [
+            (UI_FREQ_HZ, 20.0, 692.82, 24_000.0),
+            (UI_GAIN_DB, -12.0, 0.0, 12.0),
+            (UI_BW_OCT, 0.01, 2.005, 4.0),
+        ] {
+            for (part, value) in [(0.0, from), (0.5, middle), (1.0, to)] {
+                assert!((value_at(scale, part) - value).abs() < 0.01, "{value}");
+                assert!((part_of(scale, value) - part).abs() < 0.0001, "{value}");
+            }
+            // The engine's own range is longer: a notch, a filter above hearing.
+            assert_eq!([-150.0, 90_000.0].map(|v| part_of(scale, v)), [0.0, 1.0]);
+            assert_eq!([-150.0, 90_000.0].map(|v| within(scale, v)), [from, to]);
+            assert_eq!(within(scale, middle), middle);
+        }
+    }
+
+    #[test]
+    fn a_drag_against_the_end_sets_nothing() {
+        for (end, against) in [(0.0, -0.4), (1.0, 0.4)] {
+            let (raw, new) = dragged(end, against, end);
+            assert_eq!((raw, new), (end, None));
+            // From there it goes the other way.
+            assert_eq!(dragged(raw, -against, end).1, Some((end - 0.4).abs()));
+        }
+        assert_eq!(dragged(0.9, 0.4, 0.9), (1.0, Some(1.0)));
+    }
+
+    #[test]
+    fn a_drag_goes_in_two_hundredths_of_the_way() {
+        assert_eq!(dragged(0.5, 0.002, 0.5), (0.502, None));
+        assert_eq!(dragged(0.502, 0.002, 0.5).1, Some(0.505));
+    }
+
+    #[test]
+    fn the_curve_ends_at_20_khz() {
+        for (hz, x) in [
+            (20.0, 0.0),
+            (200.0, 100.0),
+            (20_000.0, 300.0),
+            (24_000.0, 300.0),
+        ] {
+            assert!((freq_to_x(hz, 300.0) - x).abs() < 0.01, "{hz}");
         }
     }
 
@@ -1154,6 +1182,21 @@ mod tests {
 
     fn min(v: &[f32]) -> f32 {
         v.iter().copied().fold(f32::INFINITY, f32::min)
+    }
+
+    /// The curve goes over the whole width, in even steps.
+    #[test]
+    fn the_curve_is_drawn_from_side_to_side() {
+        let path = generate_curve_path(&[], 400.0, 300.0);
+        let xs: Vec<&str> = path
+            .split(' ')
+            .map(|point| point[1..].split(',').next().unwrap())
+            .collect();
+        assert_eq!(xs.len(), 201);
+        assert_eq!(
+            [xs[0], xs[1], xs[100], xs[200]],
+            ["0.0", "2.0", "200.0", "400.0"]
+        );
     }
 
     /// The curve is the engine's response: a peak reads its gain at its centre

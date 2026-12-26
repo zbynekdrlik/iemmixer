@@ -281,9 +281,9 @@ pub(crate) mod tests {
             SUBJECT,
         )
         .unwrap();
-        let header = iem_core::jwt::header_of(&jwt).unwrap();
+        let header = B64.decode(jwt.split('.').next().unwrap()).unwrap();
         assert_eq!(
-            serde_json::Value::Object(header),
+            serde_json::from_slice::<serde_json::Value>(&header).unwrap(),
             serde_json::json!({"typ": "JWT", "alg": "ES256"})
         );
         let (input, signature) = jwt.rsplit_once('.').unwrap();

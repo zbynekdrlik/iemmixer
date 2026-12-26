@@ -176,7 +176,7 @@ impl EngineHarness {
         let config_dir = tempfile::tempdir().expect("temp dir");
         let mut config = crate::site_view::tests::test_config();
         config.engine_pipe = self.pipe.clone();
-        config.jwt_secret = "h".repeat(24);
+        config.jwt_secret = crate::routes::api_tests::SECRET.into();
         let mut state = AppState::new(config, config_dir.path());
         state.engine = EngineClient::spawn(self.pipe.clone(), "test".into());
         #[cfg(feature = "audio")]

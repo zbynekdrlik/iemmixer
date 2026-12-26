@@ -51,19 +51,6 @@ pub enum BatchOperation {
     MuteAll,
 }
 
-/// Authentication token payload
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AuthClaims {
-    /// Subject (member ID or "engineer")
-    pub sub: String,
-    /// Is engineer (full access)
-    pub engineer: bool,
-    /// Expiration timestamp (Unix seconds)
-    pub exp: u64,
-    /// Issued at timestamp
-    pub iat: u64,
-}
-
 /// Per-member channel pins and hides (F8), by channel id.
 /// Stored server-side so preferences follow the member to any device
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -214,18 +201,6 @@ mod tests {
         let op: BatchOperation = serde_json::from_str("\"mute_all\"").unwrap();
         assert!(matches!(op, BatchOperation::MuteAll));
         assert!(serde_json::from_str::<BatchOperation>("\"reset\"").is_err());
-    }
-
-    #[test]
-    fn test_auth_claims() {
-        let claims = AuthClaims {
-            sub: "member3".to_string(),
-            engineer: false,
-            exp: 1234567890,
-            iat: 1234567800,
-        };
-        assert_eq!(claims.sub, "member3");
-        assert!(!claims.engineer);
     }
 
     #[test]

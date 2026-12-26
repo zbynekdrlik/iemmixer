@@ -398,7 +398,7 @@ jobs:
           test -f crates/iem-ui/dist/index.html
           ls crates/iem-ui/dist/*.wasm
           # X11: the listen limiter worklet ships with the page
-          test -f crates/iem-ui/dist/listen-limiter-worklet.js
+          ls crates/iem-ui/dist/snippets/wstack-listen-*/limiter.js
           # The app loader is ours (Trunk.toml pattern_script): every
           # placeholder filled in, and not Trunk's default top-level init.
           grep -q 'WebAssembly.compileStreaming' crates/iem-ui/dist/index.html
@@ -539,12 +539,12 @@ jobs:
         # this checkout's `git rev-parse --short HEAD`, read when the step
         # above built it (iem-core's build.rs), so the client expects the
         # same HEAD in full. Then 30 s in the box's mode (#10 decision,
-        # 2026-10-07): no PIN, the client signs its own engineer token with
+        # 2026-10-07): no PIN, the client makes its own engineer pass with
         # this server's own JWT secret (secrets/jwt_secret next to the site
-        # file), so a real server reads a token the client signed before any
+        # file), so a real server reads a pass the client made before any
         # box soak does. Then the live run's tokens (#10
-        # 2026-10-08: no band PIN in GitHub): `iem-soakclient token` mints an
-        # engineer and a member9 token from the same secret into new files
+        # 2026-10-08: no band PIN in GitHub): `iem-soakclient token` makes an
+        # engineer and a member9 pass (the login cookie's value) from the same secret into new files
         # (never printed; curl reads each header from a file, so no token is
         # on a command line either), and the real server takes the engineer
         # one at the engineer-only /api/audio/diagnostics (200) and refuses
@@ -586,7 +586,7 @@ jobs:
               || { echo "iem-soakclient token failed for the $who"; exit 1; }
             [ "$minted" = token-written ] || { echo "iem-soakclient token printed something else for the $who"; exit 1; }
             [ ! -s "$tokens/$who.err" ] || { echo "iem-soakclient token wrote to stderr for the $who"; exit 1; }
-            { printf 'Authorization: Bearer '; cat "$tokens/$who"; printf '\n'; } > "$tokens/$who.header"
+            { printf 'Cookie: iemmixer='; cat "$tokens/$who"; printf '\n'; } > "$tokens/$who.header"
           done
           engineer_code="$(curl -sS -o /dev/null -w '%{http_code}' -H "@$tokens/engineer.header" http://127.0.0.1:8080/api/audio/diagnostics)"
           member_code="$(curl -sS -o /dev/null -w '%{http_code}' -H "@$tokens/member.header" http://127.0.0.1:8080/api/audio/diagnostics)"
@@ -686,11 +686,13 @@ jobs:
       - name: Head version greater than main
         run: python3 scripts/check_version.py --base-ref origin/main
 
-  mutants-list:
-    name: mutants-list
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+  mutation-plan:
+    name: mutation-plan
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -701,13 +703,16 @@ jobs:
       - uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
         with:
           tool: cargo-mutants@27.1.0
-      - name: The next dev→main PR's mutants fit the shard matrix
+      - name: As many shards as the diff's mutants need
+        id: plan
         env:
-          # Mutants one shard tests within its 20-minute budget, setup included.
-          MUTANTS_PER_SHARD: "12"
+          # Mutants one shard tests within its 20-minute budget, setup included:
+          # 12 of iem-server took up to 17 minutes and left no time to look
+          # again at what a timeout caught.
+          MUTANTS_PER_SHARD: "8"
         run: |
           set -euo pipefail
-          git diff origin/main...HEAD -- '*.rs' > "$RUNNER_TEMP/pr.diff"
+          git diff "origin/${{ github.base_ref }}...HEAD" -- '*.rs' > "$RUNNER_TEMP/pr.diff"
           count=0
           if [ -s "$RUNNER_TEMP/pr.diff" ]; then
             cargo mutants --list --in-diff "$RUNNER_TEMP/pr.diff" \
@@ -715,19 +720,16 @@ jobs:
               --package iem-limiter-mga --package iem-engine-proto --package iem-audio-io --package iem-engine --package iem-soakclient --package iem-dante-dev > "$RUNNER_TEMP/mutants.txt"
             count="$(wc -l < "$RUNNER_TEMP/mutants.txt")"
           fi
-          [ "$(grep -cE '^ +shard: \[' .github/workflows/ci.yml)" -eq 1 ] \
-            || { echo "::error::expected exactly one shard matrix in ci.yml"; exit 1; }
-          commas="$(grep -E '^ +shard: \[' .github/workflows/ci.yml | tr -cd ',' | wc -c)"
-          shards=$((commas + 1))
           needed=$(( (count + MUTANTS_PER_SHARD - 1) / MUTANTS_PER_SHARD ))
-          echo "mutants in the dev→main diff: $count; shards: $shards; needed at <= $MUTANTS_PER_SHARD per shard: $needed"
-          [ "$needed" -le "$shards" ] \
-            || { echo "::error::$count mutants need $needed shards but the matrix has $shards: extend the shard list"; exit 1; }
+          # GitHub's limit of a matrix.
+          [ "$needed" -le 256 ] || { echo "::error::$count mutants need $needed shards, more than the 256 a matrix can have: split the release"; exit 1; }
+          echo "mutants in the diff: $count; shards at <= $MUTANTS_PER_SHARD each: $needed"
+          echo "shards=$(jq -cn --argjson n "$needed" '[range($n)]')" >> "$GITHUB_OUTPUT"
 
   mutation-warmup:
     name: mutation-warmup
-    if: github.event_name == 'pull_request'
-    needs: [test]
+    if: github.event_name == 'pull_request' && needs.mutation-plan.outputs.shards != '[]'
+    needs: [test, mutation-plan]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -766,20 +768,20 @@ jobs:
             exit 1
           fi
 
-  mutation:
+  mutation-shard:
     name: mutation shard ${{ matrix.shard }}
     if: github.event_name == 'pull_request'
-    needs: [mutation-warmup]
+    needs: [mutation-plan, mutation-warmup]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       # The account has about 40 machines for all its projects: 10 leave room
-      # for the others (zbynekdrlik/airuleset#1576); a run takes about an hour.
+      # for the others (zbynekdrlik/airuleset#1576).
       max-parallel: 10
       matrix:
-        # 0-based (cargo-mutants --shard k/n); the length is the shard count
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199]
+        # 0-based (cargo-mutants --shard k/n)
+        shard: ${{ fromJSON(needs.mutation-plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -830,3 +832,28 @@ jobs:
             --baseline=skip --timeout 120 --jobs 1 --copy-target=true "${packages[@]}" --all-features -- --all-targets || recheck=$?
           if [ "$status" -ne 0 ]; then exit "$status"; fi
           exit "$recheck"
+
+  # The one check of the mutation gate that `main` requires: the shards' names
+  # change with their number, and a skipped job would count as passed.
+  mutation:
+    name: mutation
+    if: always() && github.event_name == 'pull_request'
+    needs: [mutation-plan, mutation-warmup, mutation-shard]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every mutant of the diff was tested and caught
+        env:
+          PLAN: ${{ needs.mutation-plan.result }}
+          SHARDS: ${{ needs.mutation-plan.outputs.shards }}
+          WARMUP: ${{ needs.mutation-warmup.result }}
+          TESTED: ${{ needs.mutation-shard.result }}
+        run: |
+          set -euo pipefail
+          echo "plan $PLAN, shards ${SHARDS:-none}, warmup $WARMUP, shards' result $TESTED"
+          [ "$PLAN" = success ]
+          if [ "$SHARDS" = '[]' ]; then
+            echo "no mutants in the diff"
+          else
+            [ "$WARMUP" = success ] && [ "$TESTED" = success ]
+          fi

@@ -7,9 +7,11 @@ pub mod backup;
 pub mod band;
 #[cfg(feature = "config")]
 pub mod config;
-#[cfg(feature = "jwt")]
+#[cfg(feature = "vapid")]
 pub mod jwt;
 pub mod lineup;
+#[cfg(feature = "pass-key")]
+pub mod pass_key;
 #[cfg(feature = "config")]
 pub mod roster;
 pub mod tunnel;
@@ -26,7 +28,7 @@ pub use band::{MAX_PRESETS, MAX_SNAPSHOTS, PresetInfo, SnapshotInfo};
 pub use config::{Config, SiteInputMeta, SiteMember};
 pub use lineup::{LineupInfo, LineupRef, SwitchRequest};
 pub use types::{
-    ApiError, AuthClaims, BatchControlRequest, BatchOperation, Channel, Customization, MixerState,
+    ApiError, BatchControlRequest, BatchOperation, Channel, Customization, MixerState,
     is_valid_ui_pan, merge_or_replace_channels,
 };
 

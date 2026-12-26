@@ -25,7 +25,6 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use iem_core::AuthClaims;
 use iem_core::backup::MixerBackup;
 use iem_core::roster::{Lineup, Roster};
 use iem_engine_proto::{Cmd, MixState};
@@ -38,6 +37,7 @@ use crate::roster_watch::{
     end_solos, fit_recorded, note_running, running_for, running_of, soloed_changing, state_digest,
 };
 use crate::site_view::SiteView;
+use crate::view::Viewer;
 
 /// How long [`replay_when_synced`] waits between two tries.
 pub const REPLAY_RETRY: Duration = Duration::from_secs(2);
@@ -75,7 +75,7 @@ fn io(what: &str, e: std::io::Error) -> SwitchError {
 
 /// Whether `by` may switch the band: the engineer, or a leader of any
 /// lineup (§7).
-pub fn may_switch(roster: &Roster, by: &AuthClaims) -> bool {
+pub fn may_switch(roster: &Roster, by: &Viewer) -> bool {
     by.engineer || roster.leads_any(&by.sub)
 }
 
@@ -113,7 +113,7 @@ fn set_active_in_use(state: &AppState, id: &str) {
 }
 
 /// Makes `to` the band that plays (see the module docs).
-pub async fn switch_lineup(state: &AppState, to: &str, by: &AuthClaims) -> Result<(), SwitchError> {
+pub async fn switch_lineup(state: &AppState, to: &str, by: &Viewer) -> Result<(), SwitchError> {
     switch_lineup_from(state, to, by, crate::audit::Device::default()).await
 }
 
@@ -123,7 +123,7 @@ pub async fn switch_lineup(state: &AppState, to: &str, by: &AuthClaims) -> Resul
 pub async fn switch_lineup_from(
     state: &AppState,
     to: &str,
-    by: &AuthClaims,
+    by: &Viewer,
     device: crate::audit::Device,
 ) -> Result<(), SwitchError> {
     let roster = state.roster().ok_or(SwitchError::NotConfigured)?;
@@ -164,11 +164,7 @@ pub async fn switch_lineup_from(
         state.thaw();
     }
     if matches!(result, Ok(()) | Err(SwitchError::Pending(_))) {
-        let viewer = crate::view::Viewer {
-            sub: by.sub.clone(),
-            engineer: by.engineer,
-        };
-        let actor = crate::audit::Actor::http(state, &viewer, crate::audit::Via::Lineup, device);
+        let actor = crate::audit::Actor::http(state, by, crate::audit::Via::Lineup, device);
         state.audit_event(
             &actor,
             None,

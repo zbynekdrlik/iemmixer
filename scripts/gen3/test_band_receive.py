@@ -36,6 +36,8 @@ def archive(members: dict[str, bytes], links: tuple[str, ...] = ()) -> bytes:
 BAND = {
     "server/secrets/jwt_secret": b"zyxqw-new-jwt",
     "server/secrets/pin_hashes.json": b'{"members": {}}',
+    "server/secrets/pins.json": b"{}",
+    "server/secrets/logins.json": b"{}",
     "server/roster.toml": b"[[people]]\nid = 'member1'\n",
     "server/lineups/active.json": b'{"lineup": "zyxqw"}',
     "server/lineups/zyxqw/state.json": b"{}",
@@ -92,6 +94,19 @@ class ReceiveTests(unittest.TestCase):
         self.assertEqual(sorted(doc["kept"]), sorted([f"engine.before-{STAMP}", f".lineups.before-{STAMP}",
                                                        f"secrets/.jwt_secret.before-{STAMP}"]))
         self.assertEqual([p.name for p in self.root.rglob("*.incoming")], [])
+
+    def test_the_pins_of_a_backup_from_before_the_new_login_come_alone(self) -> None:
+        # The server takes them over at its start (#189): no pins.json of the box may stand beside them.
+        new = ("pins.json", "logins.json", "pin_hashes_carried.json")
+        for leaf in new:
+            (self.site / "secrets" / leaf).write_text("{}", encoding="utf-8")
+        older = {k: v for k, v in BAND.items() if Path(k).name not in new}
+        code, _, err = self.run_main(archive(older))
+        self.assertEqual(code, 0, err)
+        there = sorted(p.name for p in (self.site / "secrets").iterdir() if not p.name.startswith("."))
+        self.assertEqual(there, ["jwt_secret", "pin_hashes.json"])
+        for leaf in new:
+            self.assertTrue((self.site / "secrets" / f".{leaf}.before-{STAMP}").is_file())
 
     def test_a_second_run_in_the_same_second_keeps_both_old_versions(self) -> None:
         self.assertEqual(self.run_main(archive(BAND))[0], 0)

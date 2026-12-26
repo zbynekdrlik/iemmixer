@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
-import { expect, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type APIResponse, type BrowserContext, type Page } from "@playwright/test";
 
 // The live run's site values (#10; P6): every one comes from a LIVE_*
 // variable of `iempc gen3-gate live`, read on first use, so `--list` works without
 // any of them. A refusal names the variable, never its value, and no error
-// here carries a URL (a socket URL holds a token in its query).
+// here carries a URL (it names the band's host).
 
 export type Who = "engineer" | "member";
 
@@ -14,7 +14,7 @@ export type Box = {
   baseURL: string;
   /** The run's build: the 40-hex SHA the server runs. */
   sha: string;
-  /** Short-lived tokens the server's host minted for this run (`iem-soakclient token`). */
+  /** Short-lived passes (the login cookie's value, #189) the server's host made for this run (`iem-soakclient token`). */
   tokens: { engineer: string; member: string };
   /** The member whose page a member-side spec opens. */
   member: string;
@@ -31,7 +31,7 @@ export type Live = Box & {
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA = /^[0-9a-f]{40}$/;
-const JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const PASS = /^pass\.[0-9]+\.(?:[0-9a-f]{2})+\.[0-9a-f]{64}$/;
 const DECIMAL = /^-?[0-9]+(?:\.[0-9]+)?$/;
 /** The HIL ceiling (`iem-engine supervise`): a burst is never louder. */
 export const BURST_CEILING_DBFS = -20;
@@ -87,7 +87,7 @@ function tokensOf(name: string): Box["tokens"] {
     throw new Error(`${name} does not name a readable JSON file`);
   }
   const t = parsed as { engineer?: unknown; member?: unknown } | null;
-  const ok = (v: unknown): v is string => typeof v === "string" && JWT.test(v);
+  const ok = (v: unknown): v is string => typeof v === "string" && PASS.test(v);
   if (typeof t !== "object" || t === null || !ok(t.engineer) || !ok(t.member)) {
     throw new Error(`${name} does not hold {engineer, member} tokens`);
   }
@@ -171,10 +171,18 @@ export async function expectBuild(request: APIRequestContext): Promise<void> {
   if (!namesBuild(gitHash, sha)) throw new Error(`${NOT_THE_BUILD}: ${answer}`);
 }
 
-/** A stored login, as the UI keeps it (`iem_token`). */
+/** The name of the login's cookie over plain HTTP; with `__Host-` before it over HTTPS. */
+const COOKIE = "iemmixer";
+
+/** The header `Cookie` that carries the pass `token`; the server reads this name over HTTPS too. */
+export function cookieOf(token: string): string {
+  return `${COOKIE}=${token}`;
+}
+
+/** A login: the pass, and whose it is. */
 export type Auth = { token: string; member: string; engineer: boolean };
 
-/** The stored login of `who`. */
+/** The login of `who`. */
 function authOf(who: Who): Auth {
   const l = box();
   return who === "engineer"
@@ -182,8 +190,16 @@ function authOf(who: Who): Auth {
     : { token: l.tokens.member, member: l.member, engineer: false };
 }
 
+/** Puts the login `auth` into the browser as the server does (so that a logout there removes it). */
+export async function putCookie(context: BrowserContext, origin: string, auth: Auth): Promise<void> {
+  const secure = origin.startsWith("https:");
+  const name = secure ? `__Host-${COOKIE}` : COOKIE;
+  await context.addCookies([{ name, value: auth.token, url: origin, secure, httpOnly: true, sameSite: "Strict" }]);
+}
+
 /**
- * Stores `auth` on `origin` as the UI keeps a login, from `/api/version`: a
+ * Puts the login `auth` into the browser (`putCookie`), and
+ * marks the page as redirected once, from `/api/version` of `origin`: a
  * page of the origin that declares no manifest. The full Chromium's install
  * check fetches a manifest's icon once a page with one has loaded, and the
  * next navigation cuts that download; when its answer has begun (the
@@ -192,10 +208,8 @@ function authOf(who: Who): Auth {
  */
 export async function storeLogin(page: Page, origin: string, auth: Auth): Promise<void> {
   await navigate(page, new URL("/api/version", origin).toString(), "/api/version");
-  await page.evaluate((a) => {
-    localStorage.setItem("iem_token", JSON.stringify(a));
-    sessionStorage.setItem("iem_redirected", "1");
-  }, auth);
+  await page.evaluate(() => sessionStorage.setItem("iem_redirected", "1"));
+  await putCookie(page.context(), origin, auth);
 }
 
 /**
@@ -267,7 +281,7 @@ async function api(
 }
 
 /**
- * `method` `path` at `at.origin` with `at.token`; the request behind
+ * `method` `path` at `at.origin` with the pass `at.token`; the request behind
  * `apiGet` / `apiPost`, given its origin and token (the mock tests' seam).
  * A request that gets no answer fails with the method and the path only:
  * Playwright's own error text lists the URL and the request's headers.
@@ -283,7 +297,7 @@ export async function apiAt(
   try {
     response = await request.fetch(new URL(path, at.origin).toString(), {
       method,
-      headers: { Authorization: `Bearer ${at.token}` },
+      headers: { Cookie: cookieOf(at.token) },
       data,
       timeout: 15_000,
       maxRedirects: 0,

@@ -2,14 +2,16 @@
 //! On the band's public path the runner lost its sockets and the server
 //! logged no end of their sessions: the lost listen sessions streamed on for
 //! at least a minute and a half, each holding a listen tap, and a lost mixer
-//! session keeps its mix's solo from clearing. So the mixer and listen
-//! sessions ping their client every [`PING_EVERY`] ([`Keepalive`]) and end
-//! once they heard nothing from it (no command, no pong) for [`SILENT_FOR`],
-//! with [`CLOSE_SILENT`]; and every send of theirs gets at most
-//! [`SEND_WITHIN`] ([`send`]), so a client that reads nothing cannot hold a
-//! session inside a send, where no ping is looked at. Every browser, Node's
-//! `ws` and tungstenite answer a ping by themselves; the page's own watchdog
-//! ends a socket silent for 30 s from its side.
+//! session keeps its mix's solo from clearing. So the mixer sessions ping
+//! their client every [`PING_EVERY`] ([`Keepalive`]) and end once they heard
+//! nothing from it (no command, no pong) for [`SILENT_FOR`], with
+//! [`CLOSE_SILENT`]; and every send of theirs gets at most [`SEND_WITHIN`]
+//! ([`send`]), so a client that reads nothing cannot hold a session inside a
+//! send, where no ping is looked at. Every browser, Node's `ws` and
+//! tungstenite answer a ping by themselves; the page's own watchdog ends a
+//! socket silent for 30 s from its side. The listen sessions have wstack's
+//! clock for this (`listen_ws`, `wstack_listen::send::Line`) and only end
+//! with the close from here.
 
 use std::future::Future;
 use std::time::{Duration, Instant};

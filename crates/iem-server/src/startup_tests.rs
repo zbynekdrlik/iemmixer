@@ -16,7 +16,7 @@ async fn start_refuses_a_plaintext_pin_store() {
     let secrets_dir = dir.path().join(secrets::SECRETS_DIR);
     std::fs::create_dir_all(&secrets_dir).unwrap();
     std::fs::write(
-        secrets_dir.join(pin_store::PIN_HASHES_FILE),
+        secrets_dir.join(old_pins::PIN_HASHES_FILE),
         r#"{"members":{"member1":"1357"}}"#,
     )
     .unwrap();
@@ -33,7 +33,7 @@ async fn start_refuses_a_missing_pepper_next_to_pin_hashes() {
     let secrets_dir = dir.path().join(secrets::SECRETS_DIR);
     std::fs::create_dir_all(&secrets_dir).unwrap();
     std::fs::write(
-        secrets_dir.join(pin_store::PIN_HASHES_FILE),
+        secrets_dir.join(old_pins::PIN_HASHES_FILE),
         r#"{"engineer":"$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo"}"#,
     )
     .unwrap();

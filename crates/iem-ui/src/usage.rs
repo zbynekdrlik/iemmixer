@@ -10,8 +10,8 @@
 //! slider that a mouse or a key moves at once: that is its change.
 //!
 //! The events go to the server every 10 s, when a batch is full, when the
-//! page is hidden and before a logout (a mixer page's events need its
-//! token). A send that fails is dropped: this is statistics, never an error
+//! page is hidden and before a logout (a mixer page's events need the
+//! login). A send that fails is dropped: this is statistics, never an error
 //! to show. An automated browser (`navigator.webdriver`:
 //! Playwright, the live gate) records nothing.
 
@@ -184,15 +184,20 @@ fn record(control: String, kind: UsageKind) {
     }
 }
 
-/// Sends what waits. `keepalive`: the browser finishes it even when the page
-/// is being closed (a beacon would too, but carries no token).
+/// Sends what waits.
 pub fn flush() {
-    let token = crate::auth::get_token();
+    wasm_bindgen_futures::spawn_local(flushed());
+}
+
+/// [`flush`], until it is sent. The request leaves at the first poll, and
+/// `keepalive` lets the browser finish it even when the page is being closed.
+pub async fn flushed() {
+    let is_in = crate::auth::session().is_some();
     let now = js_sys::Date::now();
     let events: Vec<UsageEvent> = WAITING
         .take()
         .into_iter()
-        .filter(|w| token.is_some() || w.page.is_public())
+        .filter(|w| is_in || w.page.is_public())
         .map(|w| UsageEvent {
             age_ms: (now - w.at_ms).max(0.0) as u64,
             page: w.page,
@@ -203,19 +208,14 @@ pub fn flush() {
     if events.is_empty() {
         return;
     }
-    // Public pages need no token, and an ended one would lose their events.
-    let token = token.filter(|_| events.iter().any(|e| !e.page.is_public()));
-    if let Ok(request) = request(&events, token.as_deref())
+    if let Ok(request) = request(&events)
         && let Some(window) = web_sys::window()
     {
-        let sent = window.fetch_with_request(&request);
-        wasm_bindgen_futures::spawn_local(async move {
-            let _ = wasm_bindgen_futures::JsFuture::from(sent).await;
-        });
+        let _ = wasm_bindgen_futures::JsFuture::from(window.fetch_with_request(&request)).await;
     }
 }
 
-fn request(events: &[UsageEvent], token: Option<&str>) -> Result<web_sys::Request, JsValue> {
+fn request(events: &[UsageEvent]) -> Result<web_sys::Request, JsValue> {
     let body = serde_json::to_string(events).map_err(|e| JsValue::from(e.to_string()))?;
     let options = web_sys::RequestInit::new();
     options.set_method("POST");
@@ -223,10 +223,5 @@ fn request(events: &[UsageEvent], token: Option<&str>) -> Result<web_sys::Reques
     js_sys::Reflect::set(&options, &"keepalive".into(), &true.into())?;
     let request = web_sys::Request::new_with_str_and_init(PATH, &options)?;
     request.headers().set("Content-Type", "application/json")?;
-    if let Some(token) = token {
-        request
-            .headers()
-            .set("Authorization", &format!("Bearer {token}"))?;
-    }
     Ok(request)
 }

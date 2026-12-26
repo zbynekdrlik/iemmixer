@@ -9,6 +9,7 @@
 //! the pages' meters and the limiter counters; the band-activity banner and
 //! notice that read them were removed.
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -63,15 +64,13 @@ pub fn console_info(state: &AppState, site: &SiteView) -> ConsoleInfo {
             name: p.name,
         })
         .collect();
-    let stats = state.login_guard.stats();
     ConsoleInfo {
         inputs,
         limiters,
         pages,
         login: LoginFailures {
-            lan: stats.lan_failures,
-            tunnel: stats.tunnel_failures,
-            engineer_budget_trips: stats.engineer_budget_trips,
+            lan: state.refusals.lan.load(Ordering::Relaxed),
+            tunnel: state.refusals.tunnel.load(Ordering::Relaxed),
         },
     }
 }

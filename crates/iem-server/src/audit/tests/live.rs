@@ -8,7 +8,6 @@ use tokio::sync::mpsc;
 
 async fn live(h: &EngineHarness) -> (tempfile::TempDir, AppState, Router) {
     let (dir, state) = h.state().await;
-    state.config.write().await.jwt_secret = SECRET.into();
     let api = router(state.clone());
     (dir, state, api)
 }
@@ -157,7 +156,7 @@ async fn a_drag_is_one_entry_first_old_last_new() {
 async fn a_preset_load_and_a_history_restore_are_the_loaders() {
     let h = EngineHarness::start();
     let (_d, s, api) = live(&h).await;
-    let m6 = token("member6", false);
+    let m6 = pass("member6");
     let set = |db: f64| Cmd::SetLevel {
         mix: MixId::new("member6"),
         source: Source::Input(InputId::new("keys")),
@@ -202,7 +201,7 @@ async fn a_preset_load_and_a_history_restore_are_the_loaders() {
     assert_eq!(e.session, None);
 
     s.engine.request_applied(set(-30.0), None).await.unwrap();
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     let restore = format!("/api/snapshots/member6/{ts}/restore");
     let (status, _) = call(&api, Method::POST, &restore, Some(&eng), None).await;
     assert_eq!(status, StatusCode::OK);
@@ -223,7 +222,7 @@ async fn a_preset_load_and_a_history_restore_are_the_loaders() {
 async fn a_backup_restore_names_every_field_it_changed() {
     let h = EngineHarness::start();
     let (_d, s, api) = live(&h).await;
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     let (status, info) = call(&api, Method::POST, "/api/backups/capture", Some(&eng), None).await;
     assert_eq!(status, StatusCode::OK, "{info}");
     let name = info["filename"].as_str().unwrap().to_string();
@@ -260,7 +259,7 @@ async fn a_backup_restore_names_every_field_it_changed() {
 async fn mute_all_is_the_pages_login() {
     let h = EngineHarness::start();
     let (_d, s, api) = live(&h).await;
-    let m2 = token("member2", false);
+    let m2 = pass("member2");
     let body = Some(r#"{"operation":"mute_all"}"#);
     let (status, _) = call(
         &api,

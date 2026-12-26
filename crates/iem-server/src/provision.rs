@@ -7,10 +7,10 @@ use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 use iem_core::roster::{ROSTER_FILE, Roster};
+use wstack_login::PinError;
 
 use crate::pepper;
-use crate::pin_hash::{PinHasher, is_valid_pin_format};
-use crate::pin_store::{ENGINEER_ID, PinStore};
+use crate::pin_store::{ENGINEER_ID, PinStore, is_valid_pin_format};
 use crate::secrets::SECRETS_DIR;
 
 /// Whose PIN is being set.
@@ -115,14 +115,15 @@ pub fn site_roster(config_dir: &Path) -> Result<Option<Roster>, ProvisionError> 
 /// Hash `pin` with the installation's pepper and store it.
 pub fn store_pin(config_dir: &Path, target: &PinTarget, pin: &str) -> Result<(), ProvisionError> {
     let secrets_dir = config_dir.join(SECRETS_DIR);
-    let hasher = PinHasher::new(pepper::load_or_create(&secrets_dir)?);
-    let mut store = PinStore::load(&secrets_dir)?;
-    let phc = hasher.hash(pin);
-    match target {
-        PinTarget::Engineer => store.set_engineer_hash(phc)?,
-        PinTarget::Member(id) => store.set_member_hash(id, phc)?,
-    }
-    Ok(())
+    let store = PinStore::load(&secrets_dir, pepper::load_or_create(&secrets_dir)?)?;
+    let name = match target {
+        PinTarget::Engineer => ENGINEER_ID,
+        PinTarget::Member(id) => id,
+    };
+    store.set(name, pin).map_err(|e| match e {
+        PinError::File(e) => ProvisionError::Io(e),
+        other => ProvisionError::Invalid(other.to_string()),
+    })
 }
 
 /// The whole `pin set-…` command.
@@ -246,9 +247,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         store_pin(dir.path(), &PinTarget::Engineer, "2468").unwrap();
         let secrets = dir.path().join(SECRETS_DIR);
-        let hasher = PinHasher::new(pepper::load_or_create(&secrets).unwrap());
-        let store = PinStore::load(&secrets).unwrap();
-        assert!(hasher.verify("2468", store.engineer_hash().unwrap()));
+        let pepper = pepper::load_or_create(&secrets).unwrap();
+        let pins = wstack_login::Pins::new(&secrets, Some(pepper));
+        assert!(pins.is_of(ENGINEER_ID, "2468").unwrap());
     }
 
     #[test]
@@ -258,7 +259,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         store_pin(dir.path(), &PinTarget::Engineer, "2468").unwrap();
         let secrets = dir.path().join(SECRETS_DIR);
-        let hashes = secrets.join(crate::pin_store::PIN_HASHES_FILE);
+        let hashes = secrets.join(crate::pin_store::PINS_FILE);
         std::fs::remove_file(secrets.join(pepper::PEPPER_FILE)).unwrap();
         let before = std::fs::read(&hashes).unwrap();
         let err = store_pin(

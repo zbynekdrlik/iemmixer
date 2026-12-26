@@ -1,28 +1,26 @@
 //! `iem-soakclient token` (the #10 decision of 2026-10-08:
 //! no band PIN in GitHub for the live run either). On the server's box
-//! `iempc gen3-gate live` mints the run's engineer token and one
-//! member token with the server's own JWT secret (`--jwt-secret-file`, read
+//! `iempc gen3-gate live` makes the run's engineer pass and one
+//! member pass with the server's own JWT secret (`--jwt-secret-file`, read
 //! as [`read_secret`] reads it for the soak), valid for the run's length,
 //! and hands them to the browser specs. Nothing logs in.
 //!
-//! The token goes only to the `--out` file: a new file (an existing one is
+//! The pass goes only to the `--out` file: a new file (an existing one is
 //! never written through or replaced), owner-only where the platform allows
 //! it. Stdout gets the fixed word [`WRITTEN`]; stderr a usage message
-//! naming flags, or a fixed code ([`MintError::code`]). No token, secret,
+//! naming flags, or a fixed code ([`MintError::code`]). No pass, secret,
 //! path or member id is ever printed (P6).
 //!
-//! The server reads these tokens as it reads its login's
-//! (`iem_server::auth::extract_claims`: `iem_core::jwt`'s HS256 with the
-//! secret's bytes), so [`token`] is the one signing path:
-//! [`crate::engineer_token`], the soak's own, calls it too.
+//! What it writes is a pass of `wstack-login`, the value of the server's
+//! cookie (#189). The command keeps its name and its flags: they are a fixed
+//! line of `scripts/gen3/sudo-lines.txt`. [`pass`] is the one way a pass is
+//! made: [`crate::engineer_pass`], the soak's own, calls it too.
 
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use serde::Serialize;
+use std::time::Duration;
 
 use crate::{ENGINEER, Reason, Secret, read_secret, valid_member};
 
@@ -37,14 +35,14 @@ pub const USAGE: &str = "\
 iem-soakclient token --jwt-secret-file PATH --sub ID [--engineer]
                      --seconds N --out FILE
 
-Signs a token for ID with the server's JWT secret, valid for N seconds from
+Makes a pass for ID with the server's JWT secret, valid for N seconds from
 now, and writes it to FILE alone: a new file, owner-only where the platform
-allows it. It prints only token-written; the token never reaches stdout or
+allows it. It prints only token-written; the pass never reaches stdout or
 stderr. Nothing is sent anywhere.
 
   --jwt-secret-file PATH  the server's jwt_secret file
   --sub ID                engineer (with --engineer) or a member's id
-  --engineer              the engineer's token: --sub engineer, and only it
+  --engineer              the engineer's pass: --sub engineer, and only it
   --seconds N             60 to 7200
   --out FILE              must not exist yet";
 
@@ -53,10 +51,10 @@ stderr. Nothing is sent anywhere.
 pub struct TokenArgs {
     /// `--jwt-secret-file`: the server's `jwt_secret`.
     pub jwt_secret_file: PathBuf,
-    /// `--sub`: the token's subject, `engineer` or a member's id.
+    /// `--sub`: whose pass it is, `engineer` or a member's id.
     pub sub: String,
-    /// `--engineer`: the token's `engineer` claim; set exactly when `sub` is
-    /// `engineer`.
+    /// `--engineer`: set exactly when `sub` is `engineer`, so nobody makes
+    /// the engineer's pass by a slip.
     pub engineer: bool,
     /// `--seconds`, [`MIN_TOKEN_SECONDS`] to [`MAX_TOKEN_SECONDS`].
     pub seconds: u64,
@@ -142,49 +140,21 @@ pub fn parse_args(args: &[String]) -> Result<TokenArgs, String> {
     })
 }
 
-/// A token's claims: the server's `AuthClaims` (`iem_core`; the tests read
-/// the tokens back into it).
-#[derive(Serialize)]
-struct Claims<'a> {
-    sub: &'a str,
-    engineer: bool,
-    exp: u64,
-    iat: u64,
-}
-
-/// The token for `sub` as the server's login issues one
-/// (iem-server's `auth::issue_token`, private: `iem_core::jwt::encode_hs256`
-/// with the secret's bytes), issued at the Unix second `now` and valid for
-/// `seconds`.
-/// A token that cannot be signed with the secret is `secret-unreadable`
-/// (not seen with HS256).
-pub fn token(
-    secret: &Secret,
-    sub: &str,
-    engineer: bool,
-    now: u64,
-    seconds: u64,
-) -> Result<String, Reason> {
-    let claims = Claims {
-        sub,
-        engineer,
-        exp: now + seconds,
-        iat: now,
-    };
-    iem_core::jwt::encode_hs256(&claims, secret.0.as_bytes()).map_err(|_| Reason::SecretUnreadable)
+/// The pass for `sub`, as the server takes it (`iem_server::login`): it lasts
+/// `seconds` from now, two hours at most.
+pub fn pass(secret: &Secret, sub: &str, seconds: u64) -> Result<String, Reason> {
+    let key = iem_core::pass_key::pass_key(&secret.0).ok_or(Reason::SecretUnreadable)?;
+    Ok(wstack_login::pass(&key, sub, Duration::from_secs(seconds)))
 }
 
 /// Why `iem-soakclient token` wrote no token: a fixed code, never a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MintError {
     /// `--jwt-secret-file` is missing, unreadable, not UTF-8 or blank (as
-    /// for the soak, [`read_secret`]), or the token could not be signed.
+    /// for the soak, [`read_secret`]).
     SecretUnreadable,
     /// `--out` exists already, or could not be created or written.
     TokenUnwritable,
-    /// The system clock reads before 1970: a token from it would be over
-    /// before it is used, so none is written.
-    ClockUnreadable,
 }
 
 impl MintError {
@@ -192,28 +162,16 @@ impl MintError {
         match self {
             MintError::SecretUnreadable => "secret-unreadable",
             MintError::TokenUnwritable => "token-unwritable",
-            MintError::ClockUnreadable => "clock-unreadable",
         }
     }
 }
 
-/// The Unix second of `t`, the token's `iat`, as the server's clock reads
-/// it (`mixer_ws::claims_of`; the server runs on the same PC). A clock
-/// before 1970 is `clock-unreadable`, never a token over since 1970.
-pub fn unix_seconds(t: SystemTime) -> Result<u64, MintError> {
-    t.duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .map_err(|_| MintError::ClockUnreadable)
-}
-
-/// Reads the secret, signs the token at the Unix second `now` and writes
-/// it to `args.out` ([`write_token`]). The secret is read first: an
+/// Reads the secret, makes the pass and writes it to `args.out` ([`write_token`]). The secret is read first: an
 /// unreadable one creates no file.
-pub fn run(args: &TokenArgs, now: u64) -> Result<(), MintError> {
+pub fn run(args: &TokenArgs) -> Result<(), MintError> {
     let secret = read_secret(&args.jwt_secret_file).map_err(|_| MintError::SecretUnreadable)?;
-    let token = token(&secret, &args.sub, args.engineer, now, args.seconds)
-        .map_err(|_| MintError::SecretUnreadable)?;
-    write_token(&args.out, &token).map_err(|_| MintError::TokenUnwritable)
+    let pass = pass(&secret, &args.sub, args.seconds).map_err(|_| MintError::SecretUnreadable)?;
+    write_token(&args.out, &pass).map_err(|_| MintError::TokenUnwritable)
 }
 
 /// Writes `token` alone to `path`, a NEW file: one that exists (a symlink
@@ -244,11 +202,9 @@ pub fn write_token(path: &Path, token: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
-    use crate::tests::{SECRET, as_server, unix_now};
-    use crate::{TOKEN_MARGIN, engineer_token};
+    use crate::tests::{SECRET, as_server};
+    use crate::{PASS_MARGIN, engineer_pass};
 
     fn parse(list: &[&str]) -> Result<TokenArgs, String> {
         let list: Vec<String> = list.iter().map(|s| (*s).to_owned()).collect();
@@ -292,49 +248,28 @@ mod tests {
     }
 
     #[test]
-    fn a_member_token_reads_back_as_that_member_and_not_engineer() {
-        let now = unix_now();
-        let token = token(&secret(), "member9", false, now, 3_600).unwrap();
-        let claims = as_server(&token, SECRET).expect("the server reads it");
-        assert_eq!(claims.sub, "member9");
-        assert!(!claims.engineer);
-        assert_eq!(claims.iat, now);
-        assert_eq!(claims.exp, now + 3_600);
-        // HS256, the server's header; another secret is refused, and so
-        // is a token whose time is over.
-        let header = iem_core::jwt::header_of(&token).unwrap();
-        assert_eq!(header["alg"], "HS256");
-        assert!(as_server(&token, "another-synthetic-secret").is_none());
-        let old = token_at(now - 7_200, 60);
-        assert!(as_server(&old, SECRET).is_none());
-        // The browser puts it into a socket's query as it is.
-        let url_safe = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
-        assert!(token.bytes().all(url_safe), "{token}");
-    }
-
-    fn token_at(now: u64, seconds: u64) -> String {
-        token(&secret(), "member9", false, now, seconds).unwrap()
+    fn a_pass_is_its_persons_for_its_time() {
+        for sub in ["member9", ENGINEER] {
+            let made = pass(&secret(), sub, 3_600).unwrap();
+            let (name, left) = as_server(&made, SECRET).expect("the server takes it");
+            assert_eq!(name, sub);
+            assert!((3_590..=3_600).contains(&left), "{left}");
+            // Another secret's server does not.
+            assert_eq!(as_server(&made, "another-synthetic-secret"), None);
+            // It goes into a `Cookie` header as it is.
+            let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'.';
+            assert!(made.bytes().all(plain), "{made}");
+        }
     }
 
     #[test]
-    fn an_engineer_token_reads_back_as_the_engineer() {
-        let now = unix_now();
-        let token = token(&secret(), ENGINEER, true, now, 3_600).unwrap();
-        let claims = as_server(&token, SECRET).expect("the server reads it");
-        assert_eq!(claims.sub, "engineer");
-        assert!(claims.engineer);
-        assert_eq!(claims.iat, now);
-        assert_eq!(claims.exp, now + 3_600);
-        // The soak's own engineer token is this one, with the margin on
-        // top of the run's seconds: one signing path.
-        assert_eq!(
-            engineer_token(&secret(), now, 60),
-            mint_engineer(now, 60 + TOKEN_MARGIN)
-        );
-    }
-
-    fn mint_engineer(now: u64, seconds: u64) -> Result<String, crate::Reason> {
-        token(&secret(), ENGINEER, true, now, seconds)
+    fn the_soaks_own_pass_has_its_margin_up_to_two_hours() {
+        for (seconds, lasts) in [(60, 60 + PASS_MARGIN), (7_200, 7_200)] {
+            let made = engineer_pass(&secret(), seconds).unwrap();
+            let (name, left) = as_server(&made, SECRET).unwrap();
+            assert_eq!(name, ENGINEER);
+            assert!((lasts - 10..=lasts).contains(&left), "{left}");
+        }
     }
 
     #[test]
@@ -530,21 +465,16 @@ mod tests {
             seconds: 3_600,
             out: dir.path().join(out),
         };
-        let now = unix_now();
-        // The file holds the token alone, the same one `token` signs.
+        // The file holds the pass alone.
         let member = args("member9", false, "member.token");
-        assert_eq!(run(&member, now), Ok(()));
+        assert_eq!(run(&member), Ok(()));
         let written = std::fs::read_to_string(&member.out).unwrap();
-        assert_eq!(
-            Ok(written.clone()),
-            token(&secret(), "member9", false, now, 3_600)
-        );
-        let claims = as_server(&written, SECRET).unwrap();
-        assert_eq!((claims.sub.as_str(), claims.engineer), ("member9", false));
+        let name = |value: &str| as_server(value, SECRET).map(|(name, _)| name);
+        assert_eq!(name(&written).as_deref(), Some("member9"));
         let engineer = args(ENGINEER, true, "engineer.token");
-        assert_eq!(run(&engineer, now), Ok(()));
-        let claims = as_server(&std::fs::read_to_string(&engineer.out).unwrap(), SECRET);
-        assert_eq!(claims.map(|c| c.engineer), Some(true));
+        assert_eq!(run(&engineer), Ok(()));
+        let made = std::fs::read_to_string(&engineer.out).unwrap();
+        assert_eq!(name(&made).as_deref(), Some(ENGINEER));
         // Owner-only where the platform has modes.
         #[cfg(unix)]
         {
@@ -553,25 +483,25 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         // An existing file is never written through or replaced.
-        assert_eq!(run(&member, now + 1), Err(MintError::TokenUnwritable));
+        assert_eq!(run(&member), Err(MintError::TokenUnwritable));
         assert_eq!(std::fs::read_to_string(&member.out).unwrap(), written);
         // No directory for it: unwritable, nothing made.
         let nowhere = args("member9", false, "missing/member.token");
-        assert_eq!(run(&nowhere, now), Err(MintError::TokenUnwritable));
+        assert_eq!(run(&nowhere), Err(MintError::TokenUnwritable));
         assert!(!dir.path().join("missing").exists());
         // An unreadable secret: no file at all.
         let unread = TokenArgs {
             jwt_secret_file: dir.path().join("no_secret"),
             ..args("member9", false, "unread.token")
         };
-        assert_eq!(run(&unread, now), Err(MintError::SecretUnreadable));
+        assert_eq!(run(&unread), Err(MintError::SecretUnreadable));
         assert!(!unread.out.exists());
         std::fs::write(dir.path().join("blank"), " \n").unwrap();
         let blank = TokenArgs {
             jwt_secret_file: dir.path().join("blank"),
             ..args("member9", false, "blank.token")
         };
-        assert_eq!(run(&blank, now), Err(MintError::SecretUnreadable));
+        assert_eq!(run(&blank), Err(MintError::SecretUnreadable));
         assert!(!blank.out.exists());
     }
 
@@ -597,26 +527,16 @@ mod tests {
                 seconds: 60,
                 out,
             };
-            assert_eq!(run(&args, unix_now()), Err(MintError::TokenUnwritable));
+            assert_eq!(run(&args), Err(MintError::TokenUnwritable));
         }
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "zyxkept");
         assert!(!nowhere.exists());
     }
 
     #[test]
-    fn the_clock_gives_whole_unix_seconds_and_refuses_one_before_1970() {
-        let at = |s: u64, ms: u64| UNIX_EPOCH + Duration::from_secs(s) + Duration::from_millis(ms);
-        assert_eq!(unix_seconds(UNIX_EPOCH), Ok(0));
-        assert_eq!(unix_seconds(at(1_700_000_000, 999)), Ok(1_700_000_000));
-        let before = UNIX_EPOCH - Duration::from_secs(1);
-        assert_eq!(unix_seconds(before), Err(MintError::ClockUnreadable));
-    }
-
-    #[test]
     fn the_failures_are_fixed_codes() {
         assert_eq!(MintError::SecretUnreadable.code(), "secret-unreadable");
         assert_eq!(MintError::TokenUnwritable.code(), "token-unwritable");
-        assert_eq!(MintError::ClockUnreadable.code(), "clock-unreadable");
         assert_eq!(WRITTEN, "token-written");
         assert!(USAGE.starts_with("iem-soakclient token --jwt-secret-file"));
     }

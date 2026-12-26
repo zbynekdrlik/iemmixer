@@ -8,12 +8,15 @@ repository.workspace = true
 description = "iemmixer soak harness: one mixer socket and one listen socket on a member's mix, counted into a JSON summary"
 
 [dependencies]
-# On the box the client signs its own engineer token with the server's JWT
-# secret (#10 decision, 2026-10-07): the server's own HS256 (`iem_core::jwt`,
-# #74). The tests also pin this client's wire forms to the server's wire
+# On the box the client makes its own engineer pass with the server's JWT
+# secret (#10 decision, 2026-10-07), whose key the server derives alike
+# (`iem_core::pass_key`). The tests also pin this client's wire forms to the server's wire
 # types in iem-core (UI protocol, ClientMsg, ServerMsg, SiteLinks); the
 # client links no server crate. Without defaults, as iem-ui uses it.
-iem-core = { path = "../iem-core", default-features = false, features = ["jwt"] }
+iem-core = { path = "../iem-core", default-features = false, features = ["pass-key"] }
+# The pass itself and the login's addresses: what the server takes, from the
+# crate that takes it.
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.7.0", features = ["serve"] }
 # The listen frames are the server's Opus (X4); the server's own codec crate.
 opus = "0.4"
 serde = { version = "1.0", features = ["derive"] }

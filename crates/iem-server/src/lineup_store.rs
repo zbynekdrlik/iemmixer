@@ -410,7 +410,7 @@ pub fn migrate_legacy(
     config_dir: &Path,
     roster: &Roster,
     cfg: &Config,
-    pins: &mut PinStore,
+    pins: &PinStore,
 ) -> io::Result<MigrationReport> {
     migrate_with(config_dir, roster, cfg, pins, &|_| Ok(()))
 }
@@ -419,7 +419,7 @@ pub(crate) fn migrate_with(
     config_dir: &Path,
     roster: &Roster,
     cfg: &Config,
-    pins: &mut PinStore,
+    pins: &PinStore,
     fault: &dyn Fn(Step) -> io::Result<()>,
 ) -> io::Result<MigrationReport> {
     let mut report = MigrationReport::default();
@@ -541,7 +541,7 @@ pub(crate) fn migrate_with(
 /// (their files, photo and PIN hash deleted), then removes
 /// [`PENDING_FILE`]. Each step may run again, so a crash or a failed delete
 /// in it is finished by the next call. The ids removed.
-fn finish(config_dir: &Path, roster: &Roster, pins: &mut PinStore) -> io::Result<Vec<String>> {
+fn finish(config_dir: &Path, roster: &Roster, pins: &PinStore) -> io::Result<Vec<String>> {
     let path = config_dir.join(PENDING_FILE);
     let Some(text) = read_optional(&path)? else {
         return Ok(Vec::new());

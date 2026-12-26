@@ -11,7 +11,7 @@ use iem_engine_proto::{
 use serde_json::json;
 use tower::util::ServiceExt;
 
-use crate::routes::api_tests::{SECRET, app, call, router, token};
+use crate::routes::api_tests::{app, call, pass, router};
 
 fn level(mix: &str, input: &str, gain: Option<f64>, pan: Option<f64>) -> Cmd {
     Cmd::SetLevel {
@@ -722,9 +722,9 @@ async fn only_the_engineer_reads_the_log() {
         .now(entry("level/member3/keys/gain_db", json!(1), json!(2), 20));
     let (status, _) = read(&api, None, "").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _) = read(&api, Some(&token("member3", false)), "?person=member3").await;
+    let (status, _) = read(&api, Some(&pass("member3")), "?person=member3").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a member, even their own");
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     let (status, all) = read(&api, Some(&eng), "").await;
     assert_eq!(status, StatusCode::OK, "{all}");
     assert_eq!(

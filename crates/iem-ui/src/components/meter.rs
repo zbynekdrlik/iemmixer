@@ -1,5 +1,7 @@
 //! Stereo VU Meter component — two thin gradient bars with ballistics and peak hold
 //!
+//! How a level rises, falls (20 dB/s) and leaves its peak for 1.5 s is `wstack_look::Fall`.
+//!
 //! All meter animations run in a single shared `requestAnimationFrame` loop
 //! instead of per-component `setInterval` timers. This reduces ~1500 timer
 //! callbacks/sec (50 meters × 30fps) down to 1 RAF callback at display refresh rate.
@@ -8,102 +10,46 @@ use leptos::prelude::*;
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
+use wstack_look::{Fall, Scale, Shown};
 
-/// PPM-style decay rate: 20 dB/s (smooth analog VU feel)
-const DECAY_DB_PER_SEC: f32 = 20.0;
-/// Peak hold duration before decay starts (ms)
-const PEAK_HOLD_MS: f64 = 1500.0;
-/// Peak indicator decay rate: 20 dB/s
-const PEAK_DECAY_DB_PER_SEC: f32 = 20.0;
-/// Display floor — below this we show 0%
-const DISPLAY_FLOOR: f32 = 0.0001;
+/// The bar's way in dB.
+const WAY: Scale = Scale::even(-60.0, 6.0);
 
-/// Convert linear amplitude to percentage (0..100) using logarithmic scale.
-/// Maps -60 dB..+6 dB → 0%..100%.
-fn linear_to_pct(level: f32) -> f32 {
-    if level <= DISPLAY_FLOOR {
-        return 0.0;
-    }
-    let db = 20.0 * level.log10();
-    ((db + 60.0) / 66.0 * 100.0).clamp(0.0, 100.0)
+/// A linear amplitude in dB; silence is −∞.
+fn decibels(level: f32) -> f64 {
+    20.0 * f64::from(level).log10()
 }
 
-/// Decay factor for a given time step (in seconds).
-fn decay_factor_for(dt_s: f32) -> f32 {
-    10.0_f32.powf(-DECAY_DB_PER_SEC * dt_s / 20.0)
-}
-
-/// Peak decay factor for a given time step (in seconds).
-fn peak_decay_factor_for(dt_s: f32) -> f32 {
-    10.0_f32.powf(-PEAK_DECAY_DB_PER_SEC * dt_s / 20.0)
-}
-
-/// Apply ballistic smoothing for one tick.
-/// Returns new display level given current display and target.
-fn ballistic_tick(display: f32, target: f32, decay: f32) -> f32 {
-    if target > display {
-        // Instant attack
-        target
-    } else {
-        // Smooth decay
-        let decayed = display * decay;
-        if decayed < DISPLAY_FLOOR {
-            0.0
-        } else {
-            decayed
-        }
-    }
-}
-
-/// Apply peak hold logic for one tick.
-/// Returns (new_peak_level, new_hold_remaining_ms).
-fn peak_hold_tick(
-    peak: f32,
-    hold_remaining: f64,
-    target: f32,
-    peak_decay: f32,
-    tick_ms: f64,
-) -> (f32, f64) {
-    if target > peak {
-        // New peak — reset hold timer
-        (target, PEAK_HOLD_MS)
-    } else if hold_remaining > 0.0 {
-        // Holding — keep peak level, count down timer
-        (peak, (hold_remaining - tick_ms).max(0.0))
-    } else {
-        // Hold expired — decay peak
-        let decayed = peak * peak_decay;
-        let new_peak = if decayed < DISPLAY_FLOOR {
-            0.0
-        } else {
-            decayed
-        };
-        (new_peak, 0.0)
-    }
+/// Where a level stands on the bar, in percent.
+fn percent(db: f64) -> f64 {
+    WAY.part(db) * 100.0
 }
 
 // ── Shared animation loop (single RAF for all meters) ───────────────────
 
-/// State for one registered meter channel (L or R).
-struct MeterChannel {
-    display: f32,
-    peak: f32,
-    hold_remaining: f64,
+/// One registered bar (L or R).
+struct Bar {
+    /// Read the input level from this signal (get_untracked)
+    level: Signal<f32>,
+    /// Write what is to be seen back to this signal
+    shown: RwSignal<Shown>,
+    fall: Fall,
+}
+
+impl Bar {
+    /// The next picture, `ms` after the last one.
+    fn turn(&mut self, ms: f64) {
+        let level = self.level.try_get_untracked().unwrap_or(0.0);
+        let new = self.fall.step(decibels(level), ms);
+        if self.shown.try_get_untracked().is_some_and(|old| old != new) {
+            let _ = self.shown.try_set(new);
+        }
+    }
 }
 
 /// One registered meter (L+R pair).
 struct MeterEntry {
-    /// Read input levels from these signals (get_untracked)
-    level_l: Signal<f32>,
-    level_r: Signal<f32>,
-    /// Write smoothed display values back to these signals
-    set_display_l: WriteSignal<f32>,
-    set_display_r: WriteSignal<f32>,
-    set_peak_l: WriteSignal<f32>,
-    set_peak_r: WriteSignal<f32>,
-    /// Internal ballistic state (not reactive — mutated in RAF callback)
-    left: MeterChannel,
-    right: MeterChannel,
+    bars: [Bar; 2],
     /// Unique ID for unregistration
     id: usize,
 }
@@ -118,41 +64,14 @@ thread_local! {
 
 /// Register a meter and ensure the shared RAF loop is running.
 /// Returns an ID for later unregistration.
-fn register_meter(
-    level_l: Signal<f32>,
-    level_r: Signal<f32>,
-    set_display_l: WriteSignal<f32>,
-    set_display_r: WriteSignal<f32>,
-    set_peak_l: WriteSignal<f32>,
-    set_peak_r: WriteSignal<f32>,
-) -> usize {
+fn register_meter(bars: [Bar; 2]) -> usize {
     let id = NEXT_ID.with(|n| {
         let id = n.get();
         n.set(id + 1);
         id
     });
 
-    REGISTRY.with(|reg| {
-        reg.borrow_mut().push(MeterEntry {
-            level_l,
-            level_r,
-            set_display_l,
-            set_display_r,
-            set_peak_l,
-            set_peak_r,
-            left: MeterChannel {
-                display: 0.0,
-                peak: 0.0,
-                hold_remaining: 0.0,
-            },
-            right: MeterChannel {
-                display: 0.0,
-                peak: 0.0,
-                hold_remaining: 0.0,
-            },
-            id,
-        });
-    });
+    REGISTRY.with(|reg| reg.borrow_mut().push(MeterEntry { bars, id }));
 
     ensure_raf_running();
     id
@@ -220,46 +139,11 @@ fn tick_all_meters() {
         t.set(now);
         (now - prev).clamp(1.0, 100.0) // clamp to avoid huge jumps
     });
-    let dt_s = dt_ms as f32 / 1000.0;
-
-    let decay = decay_factor_for(dt_s);
-    let p_decay = peak_decay_factor_for(dt_s);
-
     REGISTRY.with(|reg| {
         for entry in reg.borrow_mut().iter_mut() {
-            let target_l = entry.level_l.try_get_untracked().unwrap_or(0.0);
-            let target_r = entry.level_r.try_get_untracked().unwrap_or(0.0);
-
-            // Ballistic smoothing for bar levels
-            entry.left.display = ballistic_tick(entry.left.display, target_l, decay);
-            entry.right.display = ballistic_tick(entry.right.display, target_r, decay);
-
-            // Peak hold logic
-            let (new_peak_l, new_hold_l) = peak_hold_tick(
-                entry.left.peak,
-                entry.left.hold_remaining,
-                target_l,
-                p_decay,
-                dt_ms,
-            );
-            entry.left.peak = new_peak_l;
-            entry.left.hold_remaining = new_hold_l;
-
-            let (new_peak_r, new_hold_r) = peak_hold_tick(
-                entry.right.peak,
-                entry.right.hold_remaining,
-                target_r,
-                p_decay,
-                dt_ms,
-            );
-            entry.right.peak = new_peak_r;
-            entry.right.hold_remaining = new_hold_r;
-
-            // Write display values to signals (batched — all in one frame)
-            entry.set_display_l.try_set(entry.left.display);
-            entry.set_display_r.try_set(entry.right.display);
-            entry.set_peak_l.try_set(entry.left.peak);
-            entry.set_peak_r.try_set(entry.right.peak);
+            for bar in &mut entry.bars {
+                bar.turn(dt_ms);
+            }
         }
     });
 
@@ -275,44 +159,35 @@ pub fn Meter(
     /// Right channel peak level (0.0 to 1.0+)
     level_r: Signal<f32>,
 ) -> impl IntoView {
-    // Smoothed display values for L and R bars
-    let (display_l, set_display_l) = signal(0.0_f32);
-    let (display_r, set_display_r) = signal(0.0_f32);
-    // Peak hold values
-    let (peak_l, set_peak_l) = signal(0.0_f32);
-    let (peak_r, set_peak_r) = signal(0.0_f32);
+    // Nothing to see yet
+    let floor = WAY.ends().0;
+    let bars = [level_l, level_r].map(|level| Bar {
+        level,
+        shown: RwSignal::new(Shown {
+            level: floor,
+            top: floor,
+        }),
+        fall: Fall::new(floor),
+    });
+    let shown = [bars[0].shown, bars[1].shown];
 
     // Register with the shared animation loop
-    let meter_id = register_meter(
-        level_l,
-        level_r,
-        set_display_l,
-        set_display_r,
-        set_peak_l,
-        set_peak_r,
-    );
-
+    let meter_id = register_meter(bars);
     on_cleanup(move || {
         unregister_meter(meter_id);
     });
 
-    // Derived percentage signals for rendering
-    let bar_l_pct = move || linear_to_pct(display_l.get());
-    let bar_r_pct = move || linear_to_pct(display_r.get());
-    let peak_l_pct = move || linear_to_pct(peak_l.get());
-    let peak_r_pct = move || linear_to_pct(peak_r.get());
-
-    view! {
-        <div class="meter-stereo">
+    let drawn = shown.map(|shown| {
+        view! {
             <div class="meter-bar">
                 <div
                     class="meter-fill"
-                    style=move || format!("width:{}%", bar_l_pct())
+                    style=move || format!("width:{}%", percent(shown.get().level))
                 />
                 <div
                     class="meter-peak"
                     style=move || {
-                        let pct = peak_l_pct();
+                        let pct = percent(shown.get().top);
                         if pct < 0.5 {
                             "display:none".to_string()
                         } else {
@@ -321,158 +196,101 @@ pub fn Meter(
                     }
                 />
             </div>
-            <div class="meter-bar">
-                <div
-                    class="meter-fill"
-                    style=move || format!("width:{}%", bar_r_pct())
-                />
-                <div
-                    class="meter-peak"
-                    style=move || {
-                        let pct = peak_r_pct();
-                        if pct < 0.5 {
-                            "display:none".to_string()
-                        } else {
-                            format!("left:{}%", pct)
-                        }
-                    }
-                />
-            </div>
-        </div>
-    }
+        }
+    });
+    view! { <div class="meter-stereo">{drawn}</div> }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Target tick interval for ballistic math (~30fps)
+    /// A picture at ~30 fps
     const TICK_MS: f64 = 33.0;
 
-    /// Decay factor per 33ms tick.
-    fn decay_factor() -> f32 {
-        decay_factor_for(TICK_MS as f32 / 1000.0)
+    /// A meter at `level` (linear), as the band sees it.
+    fn at(level: f32) -> Fall {
+        let mut fall = Fall::new(WAY.ends().0);
+        fall.step(decibels(level), TICK_MS);
+        fall
     }
 
-    /// Peak decay factor per 33ms tick.
-    fn peak_decay_factor() -> f32 {
-        peak_decay_factor_for(TICK_MS as f32 / 1000.0)
-    }
-
-    #[test]
-    fn test_instant_attack() {
-        // New peak should jump immediately to target
-        let result = ballistic_tick(0.0, 0.8, decay_factor());
-        assert!(
-            (result - 0.8).abs() < 0.001,
-            "Attack should be instant: got {}",
-            result
-        );
+    /// What it shows after `ticks` pictures more at `level`.
+    fn after(fall: &mut Fall, level: f32, ticks: u32) -> Shown {
+        (0..ticks).fold(fall.step(decibels(level), 0.0), |_, _| {
+            fall.step(decibels(level), TICK_MS)
+        })
     }
 
     #[test]
-    fn test_smooth_decay() {
-        // When target drops, display should decay gradually, not jump
-        let display = 0.8;
-        let target = 0.0;
-        let result = ballistic_tick(display, target, decay_factor());
-        assert!(
-            result < display,
-            "Display should decrease: {} should be < {}",
-            result,
-            display
-        );
-        assert!(
-            result > 0.0,
-            "Display should not drop to 0 in one tick: got {}",
-            result
-        );
-        // Verify it's close to display * decay_factor
-        let expected = display * decay_factor();
-        assert!(
-            (result - expected).abs() < 0.001,
-            "Expected ~{}, got {}",
-            expected,
-            result
-        );
+    fn a_level_rises_at_once() {
+        let shown = after(&mut at(0.0), 0.8, 1);
+        assert!((shown.level - decibels(0.8)).abs() < 1e-9);
+        assert_eq!(shown.level, shown.top);
     }
 
     #[test]
-    fn test_peak_hold() {
-        // Initial peak capture
-        let (peak, hold) = peak_hold_tick(0.0, 0.0, 0.5, peak_decay_factor(), TICK_MS);
-        assert!((peak - 0.5).abs() < 0.001, "Peak should capture 0.5");
-        assert!(
-            (hold - PEAK_HOLD_MS).abs() < 0.1,
-            "Hold timer should reset to {}",
-            PEAK_HOLD_MS
-        );
-
-        // During hold period — peak should stay, timer counts down
-        let (peak2, hold2) =
-            peak_hold_tick(0.5, PEAK_HOLD_MS - 100.0, 0.0, peak_decay_factor(), TICK_MS);
-        assert!(
-            (peak2 - 0.5).abs() < 0.001,
-            "Peak should hold during hold period"
-        );
-        assert!(hold2 < PEAK_HOLD_MS - 100.0, "Timer should count down");
-
-        // After hold expires — peak should decay
-        let (peak3, _) = peak_hold_tick(0.5, 0.0, 0.0, peak_decay_factor(), TICK_MS);
-        assert!(peak3 < 0.5, "Peak should decay after hold expires");
-        assert!(peak3 > 0.0, "Peak should not drop to 0 in one tick");
+    fn it_falls_20_db_a_second_to_nothing() {
+        let mut fall = at(1.0);
+        let second = after(&mut fall, 0.0, 30); // 990 ms
+        assert!((second.level - -19.8).abs() < 1e-6, "{second:?}");
+        assert_eq!(percent(after(&mut fall, 0.0, 70).level), 0.0);
     }
 
     #[test]
-    fn test_silence_floor() {
-        // Very small values should display as 0%
-        assert_eq!(linear_to_pct(0.0), 0.0);
-        assert_eq!(linear_to_pct(0.00001), 0.0);
-        assert_eq!(linear_to_pct(DISPLAY_FLOOR), 0.0);
+    fn its_peak_stays_for_a_second_and_a_half_and_falls_then() {
+        let mut fall = at(1.0);
+        assert_eq!(after(&mut fall, 0.0, 45).top, 0.0); // 1485 ms
+        let later = after(&mut fall, 0.0, 30).top; // 2475 ms
+        assert!((later - -19.5).abs() < 1e-6, "{later}");
     }
 
     #[test]
-    fn test_full_scale() {
-        // 1.0 linear (0 dB) should be near 90.9% (60/66 * 100)
-        let pct = linear_to_pct(1.0);
-        assert!(
-            (pct - 90.9).abs() < 1.0,
-            "1.0 linear (0 dB) should be ~90.9%, got {}",
-            pct
-        );
-    }
-
-    #[test]
-    fn test_clipping_caps_at_100() {
-        // Values above +6 dB should cap at 100%
-        let pct = linear_to_pct(2.0); // +6 dB
-        assert_eq!(pct, 100.0, "+6 dB should be 100%");
-    }
-
-    #[test]
-    fn test_decay_converges_to_zero() {
-        // After many ticks of silence, display should reach 0
-        let mut display = 1.0;
-        let decay = decay_factor();
-        for _ in 0..200 {
-            display = ballistic_tick(display, 0.0, decay);
+    fn a_steady_level_stands_still() {
+        let mut fall = at(0.5);
+        let first = after(&mut fall, 0.5, 1);
+        for _ in 0..100 {
+            assert_eq!(after(&mut fall, 0.5, 1), first);
         }
-        assert_eq!(display, 0.0, "Should converge to 0 after ~6 seconds");
     }
 
     #[test]
-    fn test_decay_factor_scales_with_dt() {
-        // Larger dt should produce more decay (smaller factor)
-        let short = decay_factor_for(0.016); // ~60fps
-        let long = decay_factor_for(0.033); // ~30fps
-        assert!(
-            short > long,
-            "Shorter dt should decay less: {} vs {}",
-            short,
-            long
-        );
-        // Both should be between 0 and 1
-        assert!(short > 0.0 && short < 1.0);
-        assert!(long > 0.0 && long < 1.0);
+    fn a_bar_shows_its_level() {
+        let component = Owner::new();
+        component.with(|| {
+            let level = RwSignal::new(1.0_f32);
+            let nothing = Shown {
+                level: -60.0,
+                top: -60.0,
+            };
+            let mut bar = Bar {
+                level: level.into(),
+                shown: RwSignal::new(nothing),
+                fall: Fall::new(-60.0),
+            };
+            bar.turn(TICK_MS);
+            assert_eq!(bar.shown.get_untracked().level, 0.0);
+            let _ = level.try_set(0.0);
+            bar.turn(500.0);
+            let shown = bar.shown.get_untracked();
+            assert_eq!((shown.level, shown.top), (-10.0, 0.0));
+        });
+    }
+
+    #[test]
+    fn silence_and_what_is_no_number_show_nothing() {
+        for nothing in [0.0, 0.00001, 0.001, -1.0, f32::NAN] {
+            let shown = after(&mut at(0.0), nothing, 1);
+            assert!(percent(shown.level) < 1e-3, "{nothing}");
+        }
+    }
+
+    #[test]
+    fn the_way_goes_from_minus_60_to_6_db() {
+        // 0 dB is at 60/66 of it.
+        assert!((percent(decibels(1.0)) - 90.909).abs() < 0.001);
+        assert_eq!(percent(decibels(2.0)), 100.0, "+6 dB");
+        assert_eq!(percent(decibels(10.0)), 100.0);
+        assert_eq!(percent(-60.0), 0.0);
     }
 }

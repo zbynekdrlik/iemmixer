@@ -89,7 +89,7 @@ test.describe("Service Worker — PWA with hashed asset caching", () => {
       "/",
       "/index.html",
       "/sw.js",
-      "/audio_player.js",
+      "/snippets/wstack-listen-ae0d19a3a9310e9f/player.js",
       "/talkback.js",
       "/talkback-worklet.js",
       "/manifest.json",

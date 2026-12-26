@@ -6,7 +6,6 @@ use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
 
-use crate::auth::get_token;
 use crate::components::confirm_dialog::ConfirmDialog;
 
 /// Snapshot info from the API
@@ -72,11 +71,9 @@ fn format_relative(ts: i64) -> String {
 
 /// Fetch snapshots from API
 async fn fetch_snapshots(member_id: &str) -> Result<Vec<SnapshotInfo>, String> {
-    let token = get_token().ok_or("Not authenticated")?;
     let url = format!("/api/snapshots/{}", member_id);
 
     let resp = gloo_net::http::Request::get(&url)
-        .header("Authorization", &format!("Bearer {}", token))
         .send()
         .await
         .map_err(|e| format!("Network error: {}", e))?;
@@ -90,7 +87,6 @@ async fn fetch_snapshots(member_id: &str) -> Result<Vec<SnapshotInfo>, String> {
 
 /// Create a manual snapshot
 async fn create_snapshot(member_id: &str, label: Option<String>) -> Result<(), String> {
-    let token = get_token().ok_or("Not authenticated")?;
     let url = format!("/api/snapshots/{}", member_id);
 
     #[derive(Serialize)]
@@ -99,7 +95,6 @@ async fn create_snapshot(member_id: &str, label: Option<String>) -> Result<(), S
     }
 
     let resp = gloo_net::http::Request::post(&url)
-        .header("Authorization", &format!("Bearer {}", token))
         .json(&CreateReq { label })
         .map_err(|e| format!("Request error: {}", e))?
         .send()
@@ -115,11 +110,9 @@ async fn create_snapshot(member_id: &str, label: Option<String>) -> Result<(), S
 
 /// Delete a snapshot
 async fn delete_snapshot(member_id: &str, timestamp: i64) -> Result<(), String> {
-    let token = get_token().ok_or("Not authenticated")?;
     let url = format!("/api/snapshots/{}/{}", member_id, timestamp);
 
     let resp = gloo_net::http::Request::delete(&url)
-        .header("Authorization", &format!("Bearer {}", token))
         .send()
         .await
         .map_err(|e| format!("Network error: {}", e))?;
@@ -133,11 +126,9 @@ async fn delete_snapshot(member_id: &str, timestamp: i64) -> Result<(), String> 
 
 /// Restore a snapshot
 async fn restore_snapshot(member_id: &str, timestamp: i64) -> Result<(), String> {
-    let token = get_token().ok_or("Not authenticated")?;
     let url = format!("/api/snapshots/{}/{}/restore", member_id, timestamp);
 
     let resp = gloo_net::http::Request::post(&url)
-        .header("Authorization", &format!("Bearer {}", token))
         .send()
         .await
         .map_err(|_| "Chyba siete — snapshot sa nedal obnoviť.".to_string())?;
@@ -151,7 +142,6 @@ async fn restore_snapshot(member_id: &str, timestamp: i64) -> Result<(), String>
 
 /// Pin a snapshot (protects it from the 50-snapshot prune). (reaperiem#206)
 async fn pin_snapshot(member_id: &str, timestamp: i64, label: String) -> Result<(), String> {
-    let token = get_token().ok_or("Not authenticated")?;
     let url = format!("/api/snapshots/{}/{}/pin", member_id, timestamp);
 
     #[derive(Serialize)]
@@ -160,7 +150,6 @@ async fn pin_snapshot(member_id: &str, timestamp: i64, label: String) -> Result<
     }
 
     let resp = gloo_net::http::Request::post(&url)
-        .header("Authorization", &format!("Bearer {}", token))
         .json(&PinReq { label })
         .map_err(|e| format!("Request error: {}", e))?
         .send()
@@ -176,11 +165,9 @@ async fn pin_snapshot(member_id: &str, timestamp: i64, label: String) -> Result<
 
 /// Unpin a snapshot. (reaperiem#206)
 async fn unpin_snapshot(member_id: &str, timestamp: i64) -> Result<(), String> {
-    let token = get_token().ok_or("Not authenticated")?;
     let url = format!("/api/snapshots/{}/{}/unpin", member_id, timestamp);
 
     let resp = gloo_net::http::Request::post(&url)
-        .header("Authorization", &format!("Bearer {}", token))
         .send()
         .await
         .map_err(|_| "Chyba siete — snapshot sa nedal odopnúť.".to_string())?;

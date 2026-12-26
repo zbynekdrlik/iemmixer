@@ -1,7 +1,7 @@
 import { createServer, Server } from "node:http";
 import type { WebSocketRoute } from "@playwright/test";
 import { test, expect, Page } from "./support/fixtures";
-import { login } from "./support/session";
+import { login, putIn } from "./support/session";
 
 // Internet access (the Cloudflare tunnel, reaperiem#202): the server polls
 // cloudflared's /ready every 30 s and pushes TunnelStatus (also
@@ -75,12 +75,10 @@ async function openAt(
   opts: { engineer?: boolean; path?: string; origin?: string } = {},
 ): Promise<void> {
   const origin = opts.origin ?? "";
-  const auth = await login(page, member, opts.engineer ?? false);
+  const auth = await login(member, opts.engineer ?? false);
   await page.goto(`${origin}/`);
-  await page.evaluate((a) => {
-    localStorage.setItem("iem_token", JSON.stringify(a));
-    sessionStorage.setItem("iem_redirected", "1");
-  }, auth);
+  await page.evaluate(() => sessionStorage.setItem("iem_redirected", "1"));
+  await putIn(page, auth, opts.origin);
   await page.goto(`${origin}/${opts.path ?? member}`);
   await expect(page.getByTestId("global-volume-fader")).toBeVisible({ timeout: 15_000 });
 }

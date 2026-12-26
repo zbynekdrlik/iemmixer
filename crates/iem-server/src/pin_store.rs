@@ -1,481 +1,228 @@
-//! Argon2id PIN hashes: `<secrets>/pin_hashes.json`.
-//! Never plaintext: every stored value must be an argon2id PHC string, and a
-//! file that holds anything else is a load error instead of being ignored.
+//! Whose PIN is whose: `wstack_login::Pins` in `<config dir>/secrets/`
+//! (`pins.json`, a name → argon2id hash), where the engineer is one name
+//! among the others ([`ENGINEER_ID`]). For one release each change also goes
+//! to the files of the servers before it ([`crate::old_pins`], #189).
 
-use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use wstack_login::{PEPPER, PinError, Pins};
 
-/// File name inside the secrets directory.
-pub const PIN_HASHES_FILE: &str = "pin_hashes.json";
+use crate::old_pins;
+
+/// The PINs' file inside the secrets directory.
+pub const PINS_FILE: &str = "pins.json";
 /// Member id of the engineer; its PIN is the engineer PIN.
 pub const ENGINEER_ID: &str = "engineer";
+/// PIN length: the login's keypad sends at the fourth digit.
+pub const PIN_LEN: usize = 4;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct PinFile {
-    #[serde(default)]
-    engineer: Option<String>,
-    #[serde(default)]
-    members: BTreeMap<String, String>,
-    /// Hashes an older server kept for the people it archived (#58
-    /// decision 6, overruled by the owner on 2026-10-24: a removed person is
-    /// removed, not archived), member id → hash. Read only to be deleted
-    /// ([`PinStore::drop_archived`]): never a login, counted nowhere and
-    /// never written back.
-    #[serde(default, skip_serializing)]
-    archived: BTreeMap<String, String>,
+/// Whether `pin` is exactly [`PIN_LEN`] ASCII digits.
+pub fn is_valid_pin_format(pin: &str) -> bool {
+    pin.len() == PIN_LEN && pin.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Engineer and member PIN hashes, persisted atomically.
+/// The PINs, to set and to remove them. The login looks at them by itself
+/// (`wstack_login::Login`), so a change counts at once and ends the logins
+/// made with the PIN before.
 #[derive(Debug)]
 pub struct PinStore {
-    file: PinFile,
-    path: PathBuf,
-}
-
-fn check_phc(owner: &str, phc: &str) -> io::Result<()> {
-    if phc.starts_with("$argon2id$") {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("the PIN entry for {owner} is not an argon2id hash"),
-        ))
-    }
-}
-
-fn check_member(member_id: &str) -> io::Result<()> {
-    iem_core::config::validate_member_id(member_id)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    if member_id == ENGINEER_ID {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the engineer PIN is stored with set_engineer_hash",
-        ));
-    }
-    Ok(())
+    pins: Pins,
+    dir: PathBuf,
 }
 
 impl PinStore {
-    /// Load from `secrets_dir` (empty when the file does not exist yet).
-    pub fn load(secrets_dir: &Path) -> io::Result<Self> {
-        let path = secrets_dir.join(PIN_HASHES_FILE);
-        let file = match std::fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str::<PinFile>(&text).map_err(|e| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{}: {e}", path.display()),
-                )
-            })?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => PinFile::default(),
-            Err(e) => return Err(e),
-        };
-        if let Some(phc) = &file.engineer {
-            check_phc(ENGINEER_ID, phc)?;
-        }
-        // Never plaintext, the hashes an older server archived included: a
-        // file holding anything else is an error, never read as nobody.
-        for (member, phc) in file.members.iter().chain(&file.archived) {
-            check_phc(member, phc)?;
-        }
-        Ok(Self { file, path })
-    }
-
-    /// Deletes a member's hash (#58: a person the
-    /// roster removes is removed, nothing of theirs kept). `false` when
-    /// there is none (nothing is written).
-    pub fn remove_member(&mut self, member_id: &str) -> io::Result<bool> {
-        check_member(member_id)?;
-        let Some(old) = self.file.members.remove(member_id) else {
-            return Ok(false);
-        };
-        if let Err(e) = self.save() {
-            self.file.members.insert(member_id.to_string(), old);
-            return Err(e);
-        }
-        Ok(true)
-    }
-
-    /// Deletes the hashes an older server archived (#58: a removed person
-    /// is removed); their ids, in id order. Nothing is written when there
-    /// are none; a write that fails keeps them for the next try.
-    pub fn drop_archived(&mut self) -> io::Result<Vec<String>> {
-        if self.file.archived.is_empty() {
-            return Ok(Vec::new());
-        }
-        let kept = std::mem::take(&mut self.file.archived);
-        if let Err(e) = self.save() {
-            self.file.archived = kept;
-            return Err(e);
-        }
-        let ids: Vec<String> = kept.into_keys().collect();
-        tracing::info!(people = ?ids, "the PIN hashes an older server archived are deleted");
-        Ok(ids)
-    }
-
-    pub fn engineer_hash(&self) -> Option<&str> {
-        self.file.engineer.as_deref()
-    }
-
-    pub fn member_hash(&self, member_id: &str) -> Option<&str> {
-        self.file.members.get(member_id).map(String::as_str)
-    }
-
-    /// Every member with a live PIN hash (not the engineer), in id order.
-    pub fn member_ids(&self) -> Vec<String> {
-        self.file.members.keys().cloned().collect()
-    }
-
-    /// Whether any PIN hash (engineer or member) is stored: a new pepper
-    /// would void each of them. The hashes an older server archived count
-    /// for nothing: none of them is ever checked again.
-    pub fn has_hashes(&self) -> bool {
-        self.file.engineer.is_some() || !self.file.members.is_empty()
-    }
-
-    pub fn set_engineer_hash(&mut self, phc: String) -> io::Result<()> {
-        check_phc(ENGINEER_ID, &phc)?;
-        let old = self.file.engineer.replace(phc);
-        self.save().inspect_err(|_| self.file.engineer = old)
-    }
-
-    pub fn set_member_hash(&mut self, member_id: &str, phc: String) -> io::Result<()> {
-        check_member(member_id)?;
-        check_phc(member_id, &phc)?;
-        let old = self.file.members.insert(member_id.to_string(), phc);
-        self.save().inspect_err(|_| match old {
-            Some(old) => {
-                self.file.members.insert(member_id.to_string(), old);
-            }
-            None => {
-                self.file.members.remove(member_id);
-            }
+    /// Those of `secrets_dir`, once the files of an older server are carried
+    /// over ([`old_pins::carry`]). A file that cannot be read, or that holds
+    /// anything but argon2id hashes, is an error.
+    pub fn load(secrets_dir: &Path, pepper: [u8; PEPPER]) -> io::Result<Self> {
+        old_pins::carry(secrets_dir)?;
+        let pins = Pins::new(secrets_dir, Some(pepper));
+        pins.names()?;
+        Ok(Self {
+            pins,
+            dir: secrets_dir.to_path_buf(),
         })
     }
 
-    fn save(&self) -> io::Result<()> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
+    /// Makes `pin` the one of `name` (a member's id or [`ENGINEER_ID`]).
+    pub fn set(&self, name: &str, pin: &str) -> Result<(), PinError> {
+        iem_core::config::validate_member_id(name)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        if !is_valid_pin_format(pin) {
+            return Err(PinError::Digits);
         }
-        let json = serde_json::to_string_pretty(&self.file).map_err(io::Error::other)?;
-        crate::secrets::replace_private(&self.path, json.as_bytes())
+        self.pins.set(name, pin)?;
+        old_pins::hand_back(&self.dir);
+        Ok(())
+    }
+
+    /// Deletes a member's PIN (#58: a person the roster removes is removed,
+    /// nothing of theirs kept). `false` when there is none (nothing is
+    /// written).
+    pub fn remove_member(&self, member_id: &str) -> io::Result<bool> {
+        iem_core::config::validate_member_id(member_id)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        if member_id == ENGINEER_ID {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the engineer is no member to remove",
+            ));
+        }
+        if !self.has(member_id)? {
+            return Ok(false);
+        }
+        let was = self.pins.remove(member_id)?;
+        old_pins::hand_back(&self.dir);
+        Ok(was)
+    }
+
+    /// Whether `name` has a PIN.
+    pub fn has(&self, name: &str) -> io::Result<bool> {
+        Ok(self.pins.names()?.iter().any(|n| n == name))
+    }
+
+    /// Every member with a PIN (not the engineer), in id order.
+    pub fn member_ids(&self) -> io::Result<Vec<String>> {
+        let mut names = self.pins.names()?;
+        names.retain(|n| n != ENGINEER_ID);
+        Ok(names)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::pin_hash::{PEPPER_LEN, PinHasher};
 
-    fn hasher() -> PinHasher {
-        PinHasher::for_tests([1u8; PEPPER_LEN])
-    }
+    /// The pepper of the tests that make a store by themselves.
+    pub(crate) const PEPPER_1: [u8; PEPPER] = [1; PEPPER];
 
-    #[test]
-    fn an_empty_directory_has_no_hashes() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = PinStore::load(dir.path()).unwrap();
-        assert!(store.engineer_hash().is_none());
-        assert!(store.member_hash("member1").is_none());
-    }
-
-    #[test]
-    fn has_hashes_counts_the_engineer_and_the_members() {
-        let h = hasher();
-        let empty = tempfile::tempdir().unwrap();
-        assert!(!PinStore::load(empty.path()).unwrap().has_hashes());
-
-        let engineer = tempfile::tempdir().unwrap();
-        let mut store = PinStore::load(engineer.path()).unwrap();
-        store.set_engineer_hash(h.hash("2468")).unwrap();
-        assert!(store.has_hashes());
-
-        let member = tempfile::tempdir().unwrap();
-        let mut store = PinStore::load(member.path()).unwrap();
-        store.set_member_hash("member1", h.hash("1357")).unwrap();
-        assert!(store.has_hashes());
-    }
-
-    #[test]
-    fn hashes_survive_a_reload_and_never_contain_the_pin() {
-        let dir = tempfile::tempdir().unwrap();
-        let h = hasher();
-        {
-            let mut store = PinStore::load(dir.path()).unwrap();
-            store.set_engineer_hash(h.hash("2468")).unwrap();
-            store.set_member_hash("member1", h.hash("1357")).unwrap();
+    impl PinStore {
+        /// Whether `pin` is the one of `name`.
+        pub(crate) fn is_of(&self, name: &str, pin: &str) -> bool {
+            self.pins.is_of(name, pin).unwrap()
         }
-        let store = PinStore::load(dir.path()).unwrap();
-        assert!(h.verify("2468", store.engineer_hash().unwrap()));
-        assert!(h.verify("1357", store.member_hash("member1").unwrap()));
-        let text = std::fs::read_to_string(dir.path().join(PIN_HASHES_FILE)).unwrap();
+    }
+
+    fn store(dir: &Path) -> PinStore {
+        PinStore::load(dir, PEPPER_1).unwrap()
+    }
+
+    fn is_of(dir: &Path, name: &str, pin: &str) -> bool {
+        Pins::new(dir, Some(PEPPER_1)).is_of(name, pin).unwrap()
+    }
+
+    #[test]
+    fn an_empty_directory_has_no_pins() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        assert!(!store.has(ENGINEER_ID).unwrap());
+        assert_eq!(store.member_ids().unwrap(), Vec::<String>::new());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn pins_survive_a_reload_and_are_never_in_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        store(dir.path()).set(ENGINEER_ID, "2468").unwrap();
+        store(dir.path()).set("member2", "8642").unwrap();
+        store(dir.path()).set("member1", "1357").unwrap();
+        let again = store(dir.path());
+        assert!(again.has(ENGINEER_ID).unwrap());
+        assert_eq!(again.member_ids().unwrap(), ["member1", "member2"]);
+        assert!(is_of(dir.path(), ENGINEER_ID, "2468"));
+        assert!(is_of(dir.path(), "member1", "1357"));
+        assert!(!is_of(dir.path(), "member1", "2468"));
+        let text = std::fs::read_to_string(dir.path().join(PINS_FILE)).unwrap();
         assert!(!text.contains("\"2468\"") && !text.contains("\"1357\""));
     }
 
-    /// The hashes are a secret like the others: a change through the web
-    /// leaves the file owner-only, also when it was not before.
-    #[cfg(unix)]
     #[test]
-    fn a_saved_store_is_owner_only() {
-        use std::os::unix::fs::PermissionsExt;
+    fn a_pin_is_exactly_four_ascii_digits_of_a_valid_name() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(PIN_HASHES_FILE);
-        std::fs::write(&path, "{}").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let mut store = PinStore::load(dir.path()).unwrap();
-        store
-            .set_member_hash("member1", hasher().hash("1357"))
-            .unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-        assert!(
-            hasher().verify(
-                "1357",
-                PinStore::load(dir.path())
-                    .unwrap()
-                    .member_hash("member1")
-                    .unwrap()
-            )
-        );
-    }
-
-    /// A change the disk refused is no change: the old PIN still logs in,
-    /// now and after a restart, and the new one does neither.
-    #[test]
-    fn a_failed_save_keeps_the_old_hash_in_memory() {
-        let dir = tempfile::tempdir().unwrap();
-        let h = hasher();
-        let mut store = PinStore::load(dir.path()).unwrap();
-        store.set_engineer_hash(h.hash("2468")).unwrap();
-        store.set_member_hash("member1", h.hash("1357")).unwrap();
-        // The write's temporary file cannot be made: a directory is there.
-        let tmp = dir.path().join(PIN_HASHES_FILE).with_extension("new");
-        std::fs::create_dir(&tmp).unwrap();
-        assert!(store.set_member_hash("member1", h.hash("8642")).is_err());
-        assert!(store.set_member_hash("member2", h.hash("8642")).is_err());
-        assert!(store.set_engineer_hash(h.hash("8642")).is_err());
-        assert!(h.verify("1357", store.member_hash("member1").unwrap()));
-        assert_eq!(store.member_hash("member2"), None);
-        assert!(h.verify("2468", store.engineer_hash().unwrap()));
-        assert!(!store.remove_member("member1").is_ok_and(|gone| gone));
-        assert!(h.verify("1357", store.member_hash("member1").unwrap()));
-    }
-
-    #[test]
-    fn a_plaintext_value_is_a_load_error() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join(PIN_HASHES_FILE),
-            r#"{"members":{"member1":"1357"}}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            PinStore::load(dir.path()).unwrap_err().kind(),
-            io::ErrorKind::InvalidData
-        );
-    }
-
-    #[test]
-    fn corrupt_json_is_a_load_error() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(PIN_HASHES_FILE), "{not json").unwrap();
-        assert_eq!(
-            PinStore::load(dir.path()).unwrap_err().kind(),
-            io::ErrorKind::InvalidData
-        );
-    }
-
-    #[test]
-    fn an_unreadable_store_is_a_load_error_not_an_empty_store() {
-        // Only a missing file means "no PINs yet".
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join(PIN_HASHES_FILE)).unwrap();
-        assert!(PinStore::load(dir.path()).is_err());
-    }
-
-    #[test]
-    fn the_predecessor_plaintext_file_is_never_read() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("pins.json"), r#"{"member1":"1357"}"#).unwrap();
-        assert!(
-            PinStore::load(dir.path())
-                .unwrap()
-                .member_hash("member1")
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn the_engineer_is_not_a_member_entry() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = PinStore::load(dir.path()).unwrap();
-        let err = store
-            .set_member_hash(ENGINEER_ID, hasher().hash("2468"))
-            .unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-    }
-
-    #[test]
-    fn member_ids_are_validated() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = PinStore::load(dir.path()).unwrap();
-        assert!(
-            store
-                .set_member_hash("../x", hasher().hash("2468"))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn non_phc_values_are_refused_on_write() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = PinStore::load(dir.path()).unwrap();
-        assert!(
-            store
-                .set_member_hash("member1", "1357".to_string())
-                .is_err()
-        );
-        assert!(store.set_engineer_hash("2468".to_string()).is_err());
-        assert!(!dir.path().join(PIN_HASHES_FILE).exists());
-    }
-
-    /// A file written before the importer went holds `imported`: it loads,
-    /// and the next save drops the list.
-    #[test]
-    fn a_file_with_the_old_import_marks_loads_and_loses_them_on_save() {
-        let dir = tempfile::tempdir().unwrap();
-        let h = hasher();
-        let text = format!(
-            r#"{{"members":{{"member1":"{}"}},"imported":["member1"]}}"#,
-            h.hash("1357")
-        );
-        std::fs::write(dir.path().join(PIN_HASHES_FILE), text).unwrap();
-        let mut store = PinStore::load(dir.path()).unwrap();
-        assert!(store.member_hash("member1").is_some());
-        store.set_member_hash("member2", h.hash("2468")).unwrap();
-        let saved = std::fs::read_to_string(dir.path().join(PIN_HASHES_FILE)).unwrap();
-        assert!(!saved.contains("imported"), "{saved}");
-    }
-
-    /// #58, the owner's ruling (2026-10-24): a removed person is removed,
-    /// not archived. The `archived` hashes an older server kept are no
-    /// login, never written back and count for nothing: the pepper may be
-    /// made anew beside them, since no hash of theirs is checked again.
-    #[test]
-    fn an_older_files_archived_hashes_are_no_login_and_never_written_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let h = hasher();
-        let text = format!(
-            r#"{{"members":{{"member1":"{}"}},"archived":{{"member2":"{}"}}}}"#,
-            h.hash("1357"),
-            h.hash("2468")
-        );
-        std::fs::write(dir.path().join(PIN_HASHES_FILE), text).unwrap();
-        let mut store = PinStore::load(dir.path()).unwrap();
-        assert!(store.member_hash("member1").is_some());
-        assert_eq!(store.member_hash("member2"), None, "no login");
-        assert_eq!(store.member_ids(), ["member1"]);
-        store.set_member_hash("member3", h.hash("8642")).unwrap();
-        let written = std::fs::read_to_string(dir.path().join(PIN_HASHES_FILE)).unwrap();
-        assert!(!written.contains("archived"), "{written}");
-        assert!(!written.contains("member2"), "{written}");
-        let only = format!(r#"{{"archived":{{"member2":"{}"}}}}"#, h.hash("2468"));
-        std::fs::write(dir.path().join(PIN_HASHES_FILE), only).unwrap();
-        assert!(!PinStore::load(dir.path()).unwrap().has_hashes());
-    }
-
-    /// #58: the roster's watcher removes whoever holds a live PIN and is no
-    /// person any more.
-    #[test]
-    fn member_ids_are_the_live_member_hashes() {
-        let dir = tempfile::tempdir().unwrap();
-        let h = hasher();
-        let mut store = PinStore::load(dir.path()).unwrap();
-        assert!(store.member_ids().is_empty());
-        store.set_engineer_hash(h.hash("2468")).unwrap();
-        for id in ["member2", "member1", "member3"] {
-            store.set_member_hash(id, h.hash("1357")).unwrap();
+        let store = store(dir.path());
+        for bad in ["", "123", "12345", "12a4", " 123", "１２３４"] {
+            assert!(matches!(store.set("member1", bad), Err(PinError::Digits)));
         }
-        assert_eq!(store.member_ids(), ["member1", "member2", "member3"]);
+        assert!(store.set("../x", "2468").is_err());
+        assert!(!dir.path().join(PINS_FILE).exists(), "nothing written");
+        for ok in ["0000", "2468", "9999"] {
+            store.set("member1", ok).unwrap();
+        }
     }
 
-    /// #58: a removed member's hash is deleted and stay
-    /// deleted; a member without a hash writes nothing; the engineer and a
-    /// bad id are refused.
+    /// #58: a removed member's PIN is deleted and stays deleted; a member
+    /// without one writes nothing; the engineer and a bad id are refused.
     #[test]
-    fn remove_member_deletes_the_hash() {
+    fn remove_member_deletes_the_pin() {
         let dir = tempfile::tempdir().unwrap();
-        let h = hasher();
-        let mut store = PinStore::load(dir.path()).unwrap();
-        store.set_member_hash("member1", h.hash("1357")).unwrap();
-        store.set_member_hash("member2", h.hash("2468")).unwrap();
-        assert!(store.remove_member("member1").unwrap());
-        assert_eq!(store.member_hash("member1"), None);
-        let store = PinStore::load(dir.path()).unwrap();
-        assert_eq!(store.member_hash("member1"), None, "after a reload too");
-        assert!(h.verify("2468", store.member_hash("member2").unwrap()));
-        let text = std::fs::read_to_string(dir.path().join(PIN_HASHES_FILE)).unwrap();
-        assert!(!text.contains("member1"), "{text}");
-        let mut store = store;
-        std::fs::remove_file(dir.path().join(PIN_HASHES_FILE)).unwrap();
-        assert!(!store.remove_member("member3").unwrap());
-        assert!(
-            !dir.path().join(PIN_HASHES_FILE).exists(),
-            "nothing written"
-        );
+        let one = store(dir.path());
+        one.set("member1", "1357").unwrap();
+        one.set("member2", "2468").unwrap();
+        assert!(one.remove_member("member1").unwrap());
+        assert_eq!(store(dir.path()).member_ids().unwrap(), ["member2"]);
+        for file in [PINS_FILE, old_pins::PIN_HASHES_FILE] {
+            let text = std::fs::read_to_string(dir.path().join(file)).unwrap();
+            assert!(!text.contains("member1"), "{file}: {text}");
+        }
+        let before = std::fs::read(dir.path().join(PINS_FILE)).unwrap();
+        assert!(!one.remove_member("member3").unwrap());
+        assert_eq!(std::fs::read(dir.path().join(PINS_FILE)).unwrap(), before);
         for bad in [ENGINEER_ID, "../x"] {
-            let err = store.remove_member(bad).unwrap_err();
+            let err = one.remove_member(bad).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{bad}");
         }
     }
 
-    /// #58: the hashes an older server archived are deleted once, their
-    /// ids named; a write that fails keeps them for the next try, and with
-    /// none nothing is written.
+    /// Never plaintext, never guessed empty: only a missing file means "no
+    /// PINs yet".
     #[test]
-    fn drop_archived_deletes_an_older_servers_hashes_once() {
+    fn what_holds_no_hashes_is_a_load_error() {
+        for text in [r#"{"member1":"1357"}"#, "{not json", ""] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(PINS_FILE), text).unwrap();
+            let err = PinStore::load(dir.path(), PEPPER_1).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{text}");
+            assert!(!err.to_string().contains("1357"), "{err}");
+        }
         let dir = tempfile::tempdir().unwrap();
-        let h = hasher();
-        let text = format!(
-            r#"{{"members":{{"member1":"{}"}},"archived":{{"member3":"{}","member2":"{}"}}}}"#,
-            h.hash("1357"),
-            h.hash("2468"),
-            h.hash("8642")
-        );
-        let file = dir.path().join(PIN_HASHES_FILE);
-        std::fs::write(&file, &text).unwrap();
-        let mut store = PinStore::load(dir.path()).unwrap();
-        // The write's temporary file cannot be made: a directory is there.
-        let tmp = file.with_extension("new");
-        std::fs::create_dir(&tmp).unwrap();
-        assert!(store.drop_archived().is_err());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "unchanged");
-        std::fs::remove_dir(tmp).unwrap();
-        assert_eq!(store.drop_archived().unwrap(), ["member2", "member3"]);
-        let written = std::fs::read_to_string(&file).unwrap();
-        assert!(!written.contains("archived"), "{written}");
-        assert!(!written.contains("member2") && !written.contains("member3"));
-        assert!(h.verify("1357", store.member_hash("member1").unwrap()));
-        std::fs::remove_file(&file).unwrap();
-        assert_eq!(store.drop_archived().unwrap(), Vec::<String>::new());
-        assert!(!file.exists(), "nothing written");
+        std::fs::create_dir(dir.path().join(PINS_FILE)).unwrap();
+        assert!(PinStore::load(dir.path(), PEPPER_1).is_err());
     }
 
-    /// Never plaintext, also in the hashes an older server archived: such a
-    /// file is a load error, never read as nobody.
+    /// The PIN is changed even when the older servers' files cannot be
+    /// written now; the next change brings both there.
     #[test]
-    fn an_older_files_archived_hash_must_be_argon2id() {
+    fn a_change_the_old_files_missed_reaches_them_with_the_next() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join(PIN_HASHES_FILE),
-            r#"{"archived":{"member1":"1357"}}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            PinStore::load(dir.path()).unwrap_err().kind(),
-            io::ErrorKind::InvalidData
-        );
+        let store = store(dir.path());
+        store.set("member1", "1357").unwrap();
+        let blocked = dir.path().join("token_floor.new");
+        std::fs::create_dir(&blocked).unwrap();
+        let old = dir.path().join(old_pins::PIN_HASHES_FILE);
+        let before = std::fs::read_to_string(&old).unwrap();
+        store.set("member1", "2468").unwrap();
+        assert!(is_of(dir.path(), "member1", "2468"));
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), before);
+        std::fs::remove_dir(&blocked).unwrap();
+        store.set("member2", "8642").unwrap();
+        let after = std::fs::read_to_string(&old).unwrap();
+        assert!(after.contains("member2") && after != before);
+        assert!(is_of(dir.path(), "member1", "2468"));
+    }
+
+    /// Changes go one way while the server runs: what the older servers'
+    /// files say is news only at a start, also when a write there was cut
+    /// short between two changes of one PIN.
+    #[test]
+    fn two_changes_in_a_row_end_at_the_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        store.set("member1", "1111").unwrap();
+        let blocked = dir.path().join("pin_hashes_carried.new");
+        std::fs::create_dir(&blocked).unwrap();
+        store.set("member1", "2222").unwrap();
+        store.set("member1", "3333").unwrap();
+        assert!(is_of(dir.path(), "member1", "3333"));
     }
 }

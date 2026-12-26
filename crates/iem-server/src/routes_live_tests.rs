@@ -9,12 +9,11 @@ use iem_engine_proto::{Cmd, InputId, MixId, Source};
 
 use crate::AppState;
 use crate::engine::testkit::EngineHarness;
-use crate::routes::api_tests::{SECRET, call, router, token};
+use crate::routes::api_tests::{call, pass, router};
 
-/// A state connected to `h`'s engine and its API (tokens from [`token`]).
+/// A state connected to `h`'s engine and its API (passes from [`pass`]).
 async fn live(h: &EngineHarness) -> (tempfile::TempDir, AppState, Router) {
     let (dir, state) = h.state().await;
-    state.config.write().await.jwt_secret = SECRET.into();
     let app = router(state.clone());
     (dir, state, app)
 }
@@ -53,7 +52,7 @@ fn set_send(mix: &str, input: &str, gain_db: f64, pan: f64) -> Cmd {
 async fn a_backup_is_captured_listed_previewed_and_restored() {
     let h = EngineHarness::start();
     let (dir, s, app) = live(&h).await;
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     s.engine
         .request_applied(set_input("keys", 4.0, false), None)
         .await
@@ -115,7 +114,7 @@ async fn a_backup_is_captured_listed_previewed_and_restored() {
 async fn a_capture_answers_with_its_backup_and_never_overwrites_one() {
     let h = EngineHarness::start();
     let (_dir, s, app) = live(&h).await;
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     let now = || crate::backup_store::utc_now_ms();
     let t0 = now();
     let capture = "/api/backups/capture";
@@ -195,7 +194,7 @@ async fn a_capture_answers_with_its_backup_and_never_overwrites_one() {
 async fn a_stale_backups_restore_names_what_it_skipped() {
     let h = EngineHarness::start();
     let (_dir, s, app) = live(&h).await;
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     let (status, info) = call(&app, Method::POST, "/api/backups/capture", Some(&eng), None).await;
     assert_eq!(status, StatusCode::OK, "{info}");
     // The backup of an older site: an input, a mix and a member that are
@@ -253,7 +252,7 @@ async fn a_stale_backups_restore_names_what_it_skipped() {
 async fn a_restore_keeps_what_the_backup_does_not_have() {
     let h = EngineHarness::start();
     let (_dir, s, app) = live(&h).await;
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     let keys = InputId::new("keys");
     // keys away from its defaults: its strip and its level in two mixes.
     for cmd in [
@@ -331,7 +330,7 @@ async fn a_restore_keeps_what_the_backup_does_not_have() {
 async fn a_backup_restores_a_muted_input_as_muted() {
     let h = EngineHarness::start();
     let (_dir, s, app) = live(&h).await;
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     let (m3, mic1) = (MixId::new("member3"), Source::Input(InputId::new("mic1")));
     let level_mute = |muted: bool| Cmd::SetLevel {
         mix: m3.clone(),
@@ -395,7 +394,7 @@ async fn a_backup_restores_a_muted_input_as_muted() {
 async fn restore_is_isolated(a: &str, b: &str) {
     let h = EngineHarness::start();
     let (_d, s, app) = live(&h).await;
-    let ta = token(a, false);
+    let ta = pass(a);
     let (keys, mic2) = (
         Source::Input(InputId::new("keys")),
         Source::Input(InputId::new("mic2")),
@@ -472,7 +471,7 @@ async fn a_restore_leaves_other_mixes_untouched() {
 async fn a_preset_is_saved_listed_loaded_and_deleted() {
     let h = EngineHarness::start();
     let (_d, s, app) = live(&h).await;
-    let m6 = token("member6", false);
+    let m6 = pass("member6");
     let (mix, keys) = (MixId::new("member6"), Source::Input(InputId::new("keys")));
     s.engine
         .request_applied(set_level("member6", "keys", -6.0), None)
@@ -521,7 +520,7 @@ async fn a_preset_is_saved_listed_loaded_and_deleted() {
 async fn a_history_entry_is_taken_pinned_unpinned_and_deleted() {
     let h = EngineHarness::start();
     let (_d, s, app) = live(&h).await;
-    let m6 = token("member6", false);
+    let m6 = pass("member6");
     let label = Some(r#"{"label":"soundcheck"}"#);
     let (status, created) = call(
         &app,
@@ -597,7 +596,7 @@ async fn a_roster_restore_writes_youth_back_and_says_so() {
     let h = EngineHarness::start();
     let (dir, s, app) = live(&h).await;
     *s.roster.write().unwrap() = Some(crate::roster_state::tests::test_roster("main"));
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     let store = LineupStore::new(dir.path());
     let mic1 = || vec![Source::Input(InputId::new("mic1"))];
     let mut youth = MixerBackup::new("t".into(), 1, Default::default());

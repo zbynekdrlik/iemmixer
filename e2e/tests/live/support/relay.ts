@@ -44,6 +44,8 @@ export class Relay {
 
   /** A message the server sent the page on `path`. */
   observe(path: string, data: Buffer, binary: boolean): void {
+    // The listen socket's empty text of every second says only that the server is there.
+    if (!binary && data.length === 0) return;
     if (binary) {
       this.binaries.set(path, (this.binaries.get(path) ?? 0) + 1);
       return;
@@ -106,7 +108,7 @@ export class Relay {
    * that opened or failed. `side` is the page's close, tracked since the
    * route began (a close during the build check means no real socket).
    */
-  async pipe(route: WebSocketRoute, path: string, url: string, side: PageSide): Promise<void> {
+  async pipe(route: WebSocketRoute, path: string, url: string, cookie: string, side: PageSide): Promise<void> {
     if (side.gone || this.ending) return;
     let failed = false;
     const fail = (why: string) => {
@@ -115,7 +117,7 @@ export class Relay {
       this.failures.push(why);
       void route.close(CLOSE);
     };
-    const { ws: real, opened } = liveSocket(url, named(path));
+    const { ws: real, opened } = liveSocket(url, cookie, named(path));
     const wire = new Wire(real);
     this.sockets.add(real);
     // Until the open, an error or a close is liveSocket's (it closes the
@@ -201,7 +203,10 @@ export async function relaySockets(page: Page, opts: { hil?: boolean } = {}): Pr
         return;
       }
       if (path === "/ws/audio" && opts.hil) url.searchParams.set("hil", "1");
-      await relay.pipe(route, path, url.toString(), side);
+      // The page's own login: the browser would send it with this socket.
+      const cookies = await page.context().cookies(box().baseURL);
+      const cookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+      await relay.pipe(route, path, url.toString(), cookie, side);
     } catch {
       // A handler that throws would surface Playwright's own text (the URL).
       relay.failures.push(`${named(path)} could not be relayed`);

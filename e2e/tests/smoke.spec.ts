@@ -1,5 +1,6 @@
 import { ENGINEER_PIN, MEMBER_PIN } from "./support/pins";
 import { test, expect } from "./support/fixtures";
+import { tryLogin } from "./support/session";
 
 
 test.describe("Smoke Tests - Must All Pass", () => {
@@ -58,7 +59,7 @@ test.describe("Smoke Tests - Must All Pass", () => {
   });
 
   test("unknown routes return the app (SPA fallback)", async ({ page }) => {
-    // One segment is a member route to the router; without a token the app
+    // One segment is a member route to the router; without a login the app
     // takes it to the login.
     const single = await page.goto("/unknown-route-12345");
     expect(single?.status()).toBe(200);
@@ -94,7 +95,7 @@ test.describe("Smoke Tests - Must All Pass", () => {
   });
 
   test("non-hashed assets have no-cache headers", async ({ request }) => {
-    // audio_player.js (in snippets/) has no content hash in filename
+    // player.js (in snippets/) has no content hash in filename
     // and must NOT be long-cached — stale CDN cache causes SRI failures
     const swResp = await request.get("/sw.js");
     expect(swResp.headers()["cache-control"]).toContain("no-cache");
@@ -306,44 +307,29 @@ test.describe("PWA Support - Issue #19", () => {
   });
 });
 
-test.describe("Auth & Token Expiry - Issue #38", () => {
-  test("engineer token has 7-day expiry", async ({ request }) => {
-    // Login with engineer PIN (<PIN>)
-    const response = await request.post("/api/auth", {
-      data: { member: "member1", pin: ENGINEER_PIN },
+test.describe("The login's cookie - Issue #38", () => {
+  for (const [who, pin, name] of [
+    ["the engineer", ENGINEER_PIN, "engineer"],
+    ["a member", MEMBER_PIN, "member1"],
+  ]) {
+    test(`${who} stays in for a year, by a cookie no script reads`, async ({ request }) => {
+      const response = await tryLogin(request, "member1", pin);
+      expect(response.status()).toBe(200);
+      expect(await response.json()).toBe(name);
+      const cookies = response.headersArray().filter((h) => h.name.toLowerCase() === "set-cookie");
+      const cookie = cookies.map((h) => h.value).find((v) => v.startsWith("iemmixer="));
+      expect(cookie).toMatch(/^iemmixer=[^;]+; Path=\/; HttpOnly; SameSite=Strict; Max-Age=31536000$/);
     });
-    expect(response.status()).toBe(200);
-
-    const data = await response.json();
-    expect(data.engineer).toBe(true);
-    expect(data.expires_in).toBe(7 * 24 * 60 * 60); // 7 days in seconds
-  });
-
-  test("member token has 7-day expiry", async ({ request }) => {
-    // Login with default member PIN (<PIN>)
-    const response = await request.post("/api/auth", {
-      data: { member: "member1", pin: MEMBER_PIN },
-    });
-    expect(response.status()).toBe(200);
-
-    const data = await response.json();
-    expect(data.engineer).toBe(false);
-    expect(data.expires_in).toBe(7 * 24 * 60 * 60); // 7 days in seconds
-  });
+  }
 });
 
 test.describe("Snapshot History - Issue #46", () => {
   test("snapshot API returns list", async ({ request }) => {
-    // Login first to get token
-    const loginResp = await request.post("/api/auth", {
-      data: { member: "member1", pin: MEMBER_PIN },
-    });
-    const { token } = await loginResp.json();
+    // Login first: the cookie stays in `request`
+    expect((await tryLogin(request, "member1", MEMBER_PIN)).status()).toBe(200);
 
     // Get snapshots list
-    const response = await request.get("/api/snapshots/member1", {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const response = await request.get("/api/snapshots/member1");
     expect(response.status()).toBe(200);
 
     const data = await response.json();
@@ -351,15 +337,11 @@ test.describe("Snapshot History - Issue #46", () => {
   });
 
   test("can create manual snapshot", async ({ request }) => {
-    // Login first to get token
-    const loginResp = await request.post("/api/auth", {
-      data: { member: "member1", pin: MEMBER_PIN },
-    });
-    const { token } = await loginResp.json();
+    // Login first: the cookie stays in `request`
+    expect((await tryLogin(request, "member1", MEMBER_PIN)).status()).toBe(200);
 
     // Create snapshot
     const response = await request.post("/api/snapshots/member1", {
-      headers: { Authorization: `Bearer ${token}` },
       data: { label: "test-snapshot" },
     });
 

@@ -2,10 +2,8 @@
 
 use super::*;
 
-use crate::pin_store::{ENGINEER_ID, PIN_HASHES_FILE};
-
-/// A PHC string of the right kind (the store checks the prefix only).
-const PHC: &str = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo";
+use crate::pin_store::tests::PEPPER_1;
+use crate::pin_store::{ENGINEER_ID, PINS_FILE};
 
 fn lineup_file(dir: &Path, lineup: &str, kind: &str, id: &str) -> PathBuf {
     dir.join(LINEUPS_DIR)
@@ -20,7 +18,7 @@ fn write(path: &Path, text: &str) {
 }
 
 fn store(dir: &Path) -> PinStore {
-    PinStore::load(&dir.join("secrets")).unwrap()
+    PinStore::load(&dir.join("secrets"), PEPPER_1).unwrap()
 }
 
 /// Every file under `dir` with its bytes.
@@ -65,18 +63,23 @@ fn a_removal_deletes_the_pin_hash_the_photo_and_every_lineups_files() {
     let photos = PhotoStore::new(d);
     photos.save("member5", b"member5's photo").unwrap();
     photos.save("member6", b"member6's photo").unwrap();
-    let mut pins = store(d);
-    pins.set_member_hash("member5", PHC.into()).unwrap();
-    pins.set_member_hash("member6", PHC.into()).unwrap();
+    let pins = store(d);
+    pins.set("member5", "1357").unwrap();
+    pins.set("member6", "1357").unwrap();
 
-    assert!(remove_person(d, &mut pins, "member5").unwrap());
+    assert!(remove_person(d, &pins, "member5").unwrap());
     for f in &files {
         assert!(!f.exists(), "{}", f.display());
     }
     assert!(!photos.exists("member5"));
-    assert_eq!(pins.member_hash("member5"), None);
+    assert!(!pins.has("member5").unwrap());
     // Nothing of theirs is kept anywhere under the config directory.
+    // For one release their id stays beside the second from which an older
+    // server takes tokens again (`old_pins`).
     for (path, bytes) in all_files(d) {
+        if path.ends_with(crate::old_pins::TOKEN_FLOOR_FILE) {
+            continue;
+        }
         for theirs in ["member5's data", "member5's photo", "\"member5\""] {
             assert!(!holds(&bytes, theirs), "{}: {theirs}", path.display());
         }
@@ -85,9 +88,9 @@ fn a_removal_deletes_the_pin_hash_the_photo_and_every_lineups_files() {
     assert_eq!(fs::read_to_string(other).unwrap(), "member6's");
     assert_eq!(fs::read_to_string(stray).unwrap(), "stray");
     assert_eq!(photos.load("member6").unwrap(), b"member6's photo");
-    assert_eq!(pins.member_hash("member6"), Some(PHC));
+    assert!(pins.is_of("member6", "1357"));
     // Again: nothing of theirs is left.
-    assert!(!remove_person(d, &mut pins, "member5").unwrap());
+    assert!(!remove_person(d, &pins, "member5").unwrap());
 }
 
 /// A PIN hash alone, a photo alone or files alone each make a removal;
@@ -96,20 +99,20 @@ fn a_removal_deletes_the_pin_hash_the_photo_and_every_lineups_files() {
 fn any_part_alone_is_a_removal_and_nothing_is_none() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let mut pins = store(d);
-    pins.set_member_hash("member4", PHC.into()).unwrap();
+    let pins = store(d);
+    pins.set("member4", "1357").unwrap();
     PhotoStore::new(d).save("member5", b"jpeg").unwrap();
     write(&lineup_file(d, "youth", "presets", "member6"), "member6's");
     for id in ["member4", "member5", "member6"] {
-        assert!(remove_person(d, &mut pins, id).unwrap(), "{id}");
+        assert!(remove_person(d, &pins, id).unwrap(), "{id}");
     }
-    assert_eq!(pins.member_hash("member4"), None);
+    assert!(!pins.has("member4").unwrap());
     assert!(!PhotoStore::new(d).exists("member5"));
     assert!(!lineup_file(d, "youth", "presets", "member6").exists());
     // Nobody: no PIN, no photo, no file, not even a lineups directory.
     let bare = tempfile::tempdir().unwrap();
-    let mut none = store(bare.path());
-    assert!(!remove_person(bare.path(), &mut none, "member7").unwrap());
+    let none = store(bare.path());
+    assert!(!remove_person(bare.path(), &none, "member7").unwrap());
     assert!(!bare.path().join("secrets").exists(), "no PIN file written");
     assert!(!bare.path().join(LINEUPS_DIR).exists());
 }
@@ -121,17 +124,17 @@ fn any_part_alone_is_a_removal_and_nothing_is_none() {
 fn what_cannot_be_deleted_is_an_error_and_the_rest_goes() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let mut pins = store(d);
-    pins.set_member_hash("member5", PHC.into()).unwrap();
+    let pins = store(d);
+    pins.set("member5", "1357").unwrap();
     // A directory where member5's presets file of main is.
     let blocked = lineup_file(d, "main", "presets", "member5");
     write(&blocked.join("inside"), "in the way");
     let rest = lineup_file(d, "youth", "snapshots", "member5");
     write(&rest, "member5's");
     PhotoStore::new(d).save("member5", b"jpeg").unwrap();
-    let err = remove_person(d, &mut pins, "member5").unwrap_err();
+    let err = remove_person(d, &pins, "member5").unwrap_err();
     assert!(!err.to_string().contains(&*d.to_string_lossy()), "{err}");
-    assert_eq!(pins.member_hash("member5"), None, "no login");
+    assert!(!pins.has("member5").unwrap(), "no login");
     assert!(!rest.exists());
     assert!(!PhotoStore::new(d).exists("member5"));
     assert!(blocked.exists());
@@ -139,32 +142,32 @@ fn what_cannot_be_deleted_is_an_error_and_the_rest_goes() {
     write(&d.join("photos").join("member6.jpg").join("inside"), "x");
     let theirs = lineup_file(d, "main", "snapshots", "member6");
     write(&theirs, "member6's");
-    assert!(remove_person(d, &mut pins, "member6").is_err());
+    assert!(remove_person(d, &pins, "member6").is_err());
     assert!(!theirs.exists());
     // A lineups folder that cannot be read is an error, never nobody.
     let odd = tempfile::tempdir().unwrap();
     write(&odd.path().join(LINEUPS_DIR), "a file");
-    let mut none = store(odd.path());
-    assert!(remove_person(odd.path(), &mut none, "member7").is_err());
+    let none = store(odd.path());
+    assert!(remove_person(odd.path(), &none, "member7").is_err());
 }
 
 #[test]
 fn the_engineer_and_bad_ids_are_refused_before_anything_goes() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let mut pins = store(d);
-    pins.set_engineer_hash(PHC.into()).unwrap();
+    let pins = store(d);
+    pins.set(ENGINEER_ID, "1357").unwrap();
     let engineers = lineup_file(d, "main", "presets", ENGINEER_ID);
     write(&engineers, "the engineer's");
     PhotoStore::new(d).save(ENGINEER_ID, b"jpeg").unwrap();
     for bad in [ENGINEER_ID, "../x", ""] {
-        let err = remove_person(d, &mut pins, bad).unwrap_err();
+        let err = remove_person(d, &pins, bad).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{bad}");
     }
-    assert_eq!(pins.engineer_hash(), Some(PHC));
+    assert!(pins.is_of(ENGINEER_ID, "1357"));
     assert_eq!(fs::read_to_string(engineers).unwrap(), "the engineer's");
     assert!(PhotoStore::new(d).exists(ENGINEER_ID));
-    assert!(d.join("secrets").join(PIN_HASHES_FILE).exists());
+    assert!(d.join("secrets").join(PINS_FILE).exists());
 }
 
 /// #58 review: the ids that still hold a photo or a lineup's file, lower-case
@@ -197,9 +200,9 @@ fn held_ids_names_the_ids_on_disk_and_fails_on_what_cannot_be_read() {
 fn an_id_that_is_no_lower_case_person_id_deletes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let mut pins = store(d);
-    pins.set_member_hash("Member3", PHC.into()).unwrap();
-    pins.set_member_hash("member3", PHC.into()).unwrap();
+    let pins = store(d);
+    pins.set("Member3", "1357").unwrap();
+    pins.set("member3", "1357").unwrap();
     // On NTFS each pair is one file.
     let files = [
         lineup_file(d, "main", "presets", "Member3"),
@@ -211,11 +214,11 @@ fn an_id_that_is_no_lower_case_person_id_deletes_nothing() {
     let photos = PhotoStore::new(d);
     photos.save("Member3", b"jpeg").unwrap();
     photos.save("member3", b"jpeg").unwrap();
-    let err = remove_person(d, &mut pins, "Member3").unwrap_err();
+    let err = remove_person(d, &pins, "Member3").unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     assert!(!err.to_string().contains("Member3"), "{err}");
-    assert_eq!(pins.member_hash("Member3"), Some(PHC), "not even the hash");
-    assert_eq!(pins.member_hash("member3"), Some(PHC));
+    assert!(pins.is_of("Member3", "1357"), "not even the hash");
+    assert!(pins.is_of("member3", "1357"));
     for f in &files {
         assert_eq!(fs::read_to_string(f).unwrap(), "member3's");
     }

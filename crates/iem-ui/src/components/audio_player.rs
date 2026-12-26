@@ -1,304 +1,488 @@
-//! Listen button component for engineer audio monitoring
+//! The engineer's Listen button: hears a mix in the browser over `/ws/audio`.
 //!
-//! Opens a separate WebSocket to /ws/audio for binary Opus frame streaming.
-//! Uses JS interop (audio_player.js) for WebCodecs decoding and Web Audio playback.
+//! The player, its limiter and the rules of when it plays are wstack's
+//! (`wstack_listen`). Ours is what `/ws/audio` says (`ListenStart` with whose
+//! mix, `AudioStatus`), the boost of the settings, and the button.
 
+use std::future::poll_fn;
+use std::time::Duration;
+
+use futures_channel::oneshot;
+use futures_util::future::{Either, select};
+use futures_util::{SinkExt, StreamExt};
+use gloo_net::websocket::{Message, State, WebSocketError, futures::WebSocket};
+use gloo_timers::future::TimeoutFuture;
+use iem_core::{ClientMsg, ServerMsg};
 use leptos::prelude::*;
-use wasm_bindgen::prelude::*;
+use leptos::task::spawn_local;
+use wstack_listen::play::{self, Stats};
+use wstack_listen::rules::{AGAIN_MS, Act, Can, Listen, OPENING_MS, Phase, SILENT_MS};
 
 use crate::components::settings_modal::UserSettings;
 
-// JS interop functions from audio_player.js
-#[wasm_bindgen(module = "/audio_player.js")]
-extern "C" {
-    #[wasm_bindgen(js_name = "initAudioPlayer")]
-    fn init_audio_player();
+/// A sound that is away for less is not told (reaperiem#186): most losses of
+/// a connection are over by then.
+const TOLD_AFTER_MS: f64 = 3000.0;
+/// How often the button looks how the playing goes.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// The server's close code of a login that is over (`mixer_ws::CLOSE_SIGNED_OUT`).
+const SIGNED_OUT: u16 = 4004;
 
-    #[wasm_bindgen(js_name = "feedOpusFrame")]
-    fn feed_opus_frame(data: &[u8]);
-
-    #[wasm_bindgen(js_name = "stopAudioPlayer")]
-    fn stop_audio_player();
-
-    #[wasm_bindgen(js_name = "isAudioSupported")]
-    fn is_audio_supported() -> bool;
-
-    #[wasm_bindgen(js_name = "setListenGain")]
-    pub fn set_listen_gain(db: f32);
-
-    #[wasm_bindgen(js_name = "getStreamStats")]
-    fn get_stream_stats() -> JsValue;
+/// The listen boost of the settings, in dB; it holds for the next listening too.
+pub fn set_listen_gain(db: f32) {
+    play::set_gain(linear(db));
 }
 
-/// Audio listening states
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum ListenState {
+fn linear(db: f32) -> f64 {
+    10f64.powf(f64::from(db) / 20.0)
+}
+
+/// What the button shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
     Idle,
+    Connecting,
     Listening,
     Reconnecting,
     NoSource,
+    /// The browser stopped the sound (a call, a locked screen) until a touch.
+    Stopped,
+    /// The player cannot play, as when the server was updated under the open page.
+    Fault,
     Unsupported,
 }
 
-/// Stream quality stats from JS audio player
-#[derive(Debug, Clone, Default)]
-struct StreamStats {
-    dropouts: u32,
-    buffer_ms: u32,
-    quality: String,
-}
-
-fn poll_stream_stats() -> StreamStats {
-    let val = get_stream_stats();
-    let dropouts = js_sys::Reflect::get(&val, &"dropouts".into())
-        .ok()
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0) as u32;
-    let buffer_ms = js_sys::Reflect::get(&val, &"bufferMs".into())
-        .ok()
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0) as u32;
-    let quality = js_sys::Reflect::get(&val, &"quality".into())
-        .ok()
-        .and_then(|v| v.as_string())
-        .unwrap_or_else(|| "good".to_string());
-    StreamStats {
-        dropouts,
-        buffer_ms,
-        quality,
+/// The look of `phase`: `heard` whether there was a sound since the press,
+/// `quiet_ms` the time since the newest packet, or since the press.
+fn look_of(phase: &Phase, heard: bool, quiet_ms: f64) -> Look {
+    match phase {
+        Phase::Off | Phase::Ended(_) | Phase::NoServer => Look::Idle,
+        Phase::TooOld | Phase::NotSecure => Look::Unsupported,
+        // Playing too: its server may be there and hold the packets back, as
+        // while the way to this page is full.
+        Phase::Opening | Phase::Lost | Phase::Playing if quiet_ms >= TOLD_AFTER_MS => {
+            Look::Reconnecting
+        }
+        Phase::Opening | Phase::Lost if !heard => Look::Connecting,
+        Phase::Opening | Phase::Lost | Phase::Playing => Look::Listening,
+        Phase::Silent(_) => Look::NoSource,
+        Phase::Stopped => Look::Stopped,
+        Phase::Fault => Look::Fault,
     }
 }
 
-/// Listen button for engineer audio monitoring
-///
-/// Opens a separate WebSocket connection to /ws/audio when activated.
-/// Receives binary Opus frames and plays them via Web Audio API.
-/// `member_id` specifies whose mix to listen to (e.g., "oldmember1", "engineer").
+/// What a press of the button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Press {
+    /// Begins, or ends.
+    Toggle,
+    /// Ends and begins: there is no sound, and whoever presses wants one. A
+    /// new `ListenStart` can get what the last one did not.
+    Anew,
+    /// Loads the page: the player's limiter has another address in each version.
+    Reload,
+    /// Nothing: what was asked for came while the finger was down.
+    Done,
+}
+
+/// What a press does in `phase`; `seen` is what the button showed when the
+/// finger came down. A touch alone can bring the sound back before its click
+/// is there, and that click must not end it.
+fn press_of(phase: &Phase, seen: Option<Look>) -> Press {
+    match phase {
+        Phase::Silent(_) | Phase::Stopped => Press::Anew,
+        Phase::Fault => Press::Reload,
+        Phase::Opening | Phase::Playing | Phase::Lost
+            if matches!(seen, Some(Look::NoSource | Look::Stopped)) =>
+        {
+            Press::Done
+        }
+        _ => Press::Toggle,
+    }
+}
+
+/// What a text of the server says to the button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Said {
+    /// There is nothing to hear.
+    NoSource,
+    /// Whose mix it is.
+    Target(String),
+    /// Nothing new: it is there (an empty text every second), or a burst of
+    /// the live gate's probe begins.
+    Nothing,
+}
+
+fn said(text: &str) -> Said {
+    match serde_json::from_str(text) {
+        Ok(ServerMsg::AudioStatus { status, .. }) if status == "no_source" => Said::NoSource,
+        Ok(ServerMsg::AudioStatus {
+            target: Some(target),
+            ..
+        }) => Said::Target(target),
+        _ => Said::Nothing,
+    }
+}
+
+/// How well it plays, as the stats' CSS class.
+fn quality(stats: &Stats) -> &'static str {
+    let rate = f64::from(stats.dropouts) / f64::from(stats.packets.max(1));
+    if stats.since.is_some_and(|ms| ms > 2000.0) || rate > 0.05 {
+        "poor"
+    } else if rate > 0.01 {
+        "degraded"
+    } else {
+        "good"
+    }
+}
+
+/// "🔊", and whose mix it is unless it is the engineer's own.
+fn listening_text(target: &str) -> String {
+    let mut name = target.chars();
+    match name.next() {
+        Some(first) if target != "engineer" => {
+            let name: String = first.to_uppercase().chain(name).collect();
+            format!("\u{1F50A} {name}")
+        }
+        _ => "\u{1F50A}".to_string(),
+    }
+}
+
+fn address() -> Option<String> {
+    let page = window().location();
+    let scheme = match page.protocol().ok()?.as_str() {
+        "https:" => "wss",
+        _ => "ws",
+    };
+    Some(format!("{scheme}://{}/ws/audio", page.host().ok()?))
+}
+
+/// Tells the server `cmd`. A connection that is over is told nothing: the
+/// browser would only complain, and what ended it is read next.
+async fn tell(socket: &mut WebSocket, cmd: &ClientMsg) {
+    if matches!(socket.state(), State::Open) {
+        let text = serde_json::to_string(cmd).unwrap_or_default();
+        let _ = socket.send(Message::Text(text)).await;
+    }
+}
+
+/// How a connection ended.
+enum Over {
+    /// The page ended it.
+    Asked,
+    /// The server did: the login is over.
+    SignedOut,
+    Lost,
+}
+
+/// One button's listening. Everything here may outlive the button by a
+/// moment, so every signal is touched with `try_` only (reaperiem#153).
+#[derive(Clone, Copy)]
+struct Hearing {
+    /// Whose mix.
+    member: StoredValue<String>,
+    rules: RwSignal<Listen>,
+    /// Ends the open connection.
+    line: StoredValue<Option<oneshot::Sender<()>>>,
+    /// When the newest packet came, or the button was pressed.
+    fed: StoredValue<f64>,
+    heard: StoredValue<bool>,
+    target: RwSignal<String>,
+    look: RwSignal<Look>,
+    /// The look when the finger came down.
+    seen: StoredValue<Option<Look>>,
+    stats: RwSignal<Option<Stats>>,
+}
+
+impl Hearing {
+    fn new(member: String) -> Self {
+        // A browser without WebCodecs, or a page without https.
+        let look = match play::can() {
+            Can::Play => Look::Idle,
+            Can::NotSecure | Can::TooOld => Look::Unsupported,
+        };
+        Self {
+            member: StoredValue::new(member),
+            rules: RwSignal::default(),
+            line: StoredValue::new(None),
+            fed: StoredValue::new(0.0),
+            heard: StoredValue::new(false),
+            target: RwSignal::default(),
+            look: RwSignal::new(look),
+            seen: StoredValue::new(None),
+            stats: RwSignal::new(None),
+        }
+    }
+
+    /// Changes the rules, and tells the console when it stands otherwise.
+    /// Fifty packets come in a second: the button is drawn anew only for a change.
+    fn change<T>(self, change: impl FnOnce(&mut Listen) -> T) -> Option<T> {
+        let done = self.rules.try_maybe_update(|rules| {
+            let before = rules.clone();
+            let done = change(rules);
+            if rules.phase() != before.phase() {
+                let line = format!("[listen] {:?} -> {:?}", before.phase(), rules.phase());
+                web_sys::console::log_1(&line.into());
+            }
+            (*rules != before, done)
+        });
+        self.show();
+        done
+    }
+
+    fn show(self) {
+        let quiet = js_sys::Date::now() - self.fed.try_get_value().unwrap_or_default();
+        let heard = self.heard.try_get_value().unwrap_or_default();
+        let look = self
+            .rules
+            .try_with_untracked(|rules| look_of(rules.phase(), heard, quiet));
+        self.look.try_maybe_update(|shown| {
+            let look = look
+                .filter(|_| *shown != Look::Unsupported)
+                .unwrap_or(*shown);
+            (std::mem::replace(shown, look) != look, ())
+        });
+    }
+
+    /// `is_touch`: a pointer did it, and not the keyboard.
+    fn press(self, is_touch: bool) {
+        let seen = self.seen.try_update_value(Option::take).flatten();
+        let seen = seen.filter(|_| is_touch);
+        let press = self
+            .rules
+            .try_with_untracked(|rules| press_of(rules.phase(), seen));
+        match press {
+            Some(Press::Toggle) => self.toggle(),
+            Some(Press::Anew) => {
+                self.toggle();
+                self.toggle();
+            }
+            Some(Press::Reload) => {
+                let _ = window().location().reload();
+            }
+            Some(Press::Done) | None => {}
+        }
+    }
+
+    fn toggle(self) {
+        self.fed.try_set_value(js_sys::Date::now());
+        self.heard.try_set_value(false);
+        set_listen_gain(UserSettings::load("engineer").listen_boost_db);
+        let acts = self.change(|rules| {
+            let acts = rules.press(play::can());
+            // A server that is not there yet, during an update for example,
+            // is waited for like one that is gone: never given up.
+            if rules.is_on() {
+                rules.opened();
+            }
+            acts
+        });
+        self.act(acts.unwrap_or_default());
+    }
+
+    fn act(self, acts: Vec<Act>) {
+        for act in acts {
+            match act {
+                Act::Play => play::start(),
+                Act::Silence => {
+                    play::stop();
+                    self.stats.try_set(None);
+                }
+                Act::Open => self.open(),
+                Act::OpenAgain(turn) => spawn_local(async move {
+                    TimeoutFuture::new(AGAIN_MS).await;
+                    let due = self.rules.try_with_untracked(|rules| rules.is_due(turn));
+                    if due.unwrap_or_default() {
+                        self.open();
+                    }
+                }),
+                Act::Close => self.close(),
+            }
+        }
+    }
+
+    fn close(self) {
+        if let Some(Some(line)) = self.line.try_update_value(Option::take) {
+            let _ = line.send(());
+        }
+    }
+
+    /// The button goes away, and with it its signals: none is touched, since
+    /// what draws from one would run once more without it.
+    fn leave(self) {
+        self.close();
+        play::stop();
+    }
+
+    fn open(self) {
+        let (line, end) = oneshot::channel();
+        self.line.try_set_value(Some(line));
+        spawn_local(async move {
+            let acts = match self.follow(end).await {
+                Over::Asked => None,
+                Over::SignedOut => self.change(|rules| rules.ended("signed out".into())),
+                Over::Lost => self.change(Listen::closed),
+            };
+            self.act(acts.unwrap_or_default());
+        });
+    }
+
+    /// One connection, from its opening to its end.
+    async fn follow(self, mut end: oneshot::Receiver<()>) -> Over {
+        let Some(member_id) = self.member.try_get_value() else {
+            return Over::Asked;
+        };
+        // Ended before it began, as by two presses at once.
+        if !matches!(end.try_recv(), Ok(None)) {
+            return Over::Asked;
+        }
+        let Some(Ok(mut socket)) = address().map(|address| WebSocket::open(&address)) else {
+            return Over::Lost;
+        };
+        // Until it is open, or failed. An end waits for that too: a browser
+        // complains about a connection that is closed while it is made.
+        let ready = poll_fn(|cx| socket.poll_ready_unpin(cx));
+        let is_late = matches!(
+            select(ready, TimeoutFuture::new(OPENING_MS)).await,
+            Either::Right(_)
+        );
+        if !matches!(end.try_recv(), Ok(None)) {
+            return Over::Asked;
+        }
+        if is_late {
+            return Over::Lost;
+        }
+        tell(&mut socket, &ClientMsg::ListenStart { member_id }).await;
+        let mut most = OPENING_MS;
+        loop {
+            let next = select(select(socket.next(), &mut end), TimeoutFuture::new(most)).await;
+            let message = match next {
+                Either::Left((Either::Left((Some(Ok(message)), _)), _)) => message,
+                Either::Left((Either::Left((Some(Err(why)), _)), _)) => {
+                    return match why {
+                        WebSocketError::ConnectionClose(close) if close.code == SIGNED_OUT => {
+                            Over::SignedOut
+                        }
+                        _ => Over::Lost,
+                    };
+                }
+                Either::Left((Either::Right(_), _)) => {
+                    tell(&mut socket, &ClientMsg::ListenStop).await;
+                    return Over::Asked;
+                }
+                // The connection's end, or a silence: a browser is not always
+                // told that a connection is dead.
+                _ => return Over::Lost,
+            };
+            most = SILENT_MS;
+            self.take(message);
+        }
+    }
+
+    fn take(self, message: Message) {
+        match message {
+            Message::Bytes(packet) => {
+                play::feed(&packet);
+                self.fed.try_set_value(js_sys::Date::now());
+                self.change(|rules| {
+                    rules.opened();
+                    rules.packet(play::player());
+                    if *rules.phase() == Phase::Playing {
+                        self.heard.try_set_value(true);
+                    }
+                });
+            }
+            Message::Text(text) => {
+                let said = said(&text);
+                if let Said::Target(target) = &said {
+                    self.target.try_set(target.clone());
+                }
+                self.change(|rules| {
+                    rules.opened();
+                    if said == Said::NoSource {
+                        rules.told("no source".into());
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// The Listen button. `member_id`: whose mix (`"engineer"`: the engineer's own).
 #[component]
-pub fn ListenButton(
-    /// Which member's mix to listen to
-    member_id: String,
-) -> impl IntoView {
-    let member_id = member_id.clone();
-    let (state, set_state) = signal(ListenState::Idle);
-    let (ws, set_ws) = signal(Option::<web_sys::WebSocket>::None);
-    let (listen_target, set_listen_target) = signal(String::new());
-    let (stream_stats, set_stream_stats) = signal(StreamStats::default());
-    let (reconnect_interval, set_reconnect_interval) = signal(Option::<i32>::None);
-    // Flag to distinguish user-initiated stop from unexpected disconnect.
-    // When true, on_close should NOT trigger auto-reconnect.
-    let (intentional_stop, set_intentional_stop) = signal(false);
-
-    // Check browser support on mount
-    Effect::new(move || {
-        if !is_audio_supported() {
-            let _ = set_state.try_set(ListenState::Unsupported);
+pub fn ListenButton(member_id: String) -> impl IntoView {
+    let hearing = Hearing::new(member_id);
+    let tick = move || {
+        // Nothing while it is off: then nobody draws it.
+        if let Some(stats) = play::stats() {
+            hearing.stats.try_set(Some(stats));
         }
+        hearing.show();
+    };
+    let looks = set_interval_with_handle(tick, LOOK_EVERY).ok();
+    // A browser that stopped the sound (a call, a locked screen, a page in
+    // the background) may let it go on when the page is seen or touched.
+    let touches = ["visibilitychange", "pointerup"]
+        .map(|event| window_event_listener_untyped(event, |_| play::resume()));
+    let down = window_event_listener(leptos::ev::pointerdown, move |_| {
+        hearing.seen.try_set_value(hearing.look.try_get_untracked());
     });
-
-    // Poll stream stats every 500ms while listening.
-    // Uses raw JS setInterval to get an i32 handle (Send+Sync) for on_cleanup,
-    // since gloo_timers::Interval contains non-Send closures.
-    let (stats_interval, set_stats_interval) = signal(Option::<i32>::None);
-    let stats_closure_effect: crate::components::CallbackSlot =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
-    Effect::new(move || {
-        let current_state = state.get();
-
-        // Clear previous interval if any. Double-Option: outer guards the
-        // signal disposal race (scope may be gone when effect re-runs
-        // during teardown); inner is the signal's own `Option<i32>`.
-        if let Some(Some(id)) = stats_interval.try_get_untracked() {
-            if let Some(w) = web_sys::window() {
-                w.clear_interval_with_handle(id);
-            }
-            let _ = set_stats_interval.try_set(None);
-        }
-        // Drop old closure (prevents leak)
-        stats_closure_effect.borrow_mut().take();
-
-        if current_state == ListenState::Listening {
-            // try_update defends against the disposal race where the 500ms
-            // tick fires between on_cleanup running and the interval actually
-            // being cancelled by the browser. reaperiem#153
-            let closure = Closure::wrap(Box::new(move || {
-                let _ = set_stream_stats.try_set(poll_stream_stats());
-            }) as Box<dyn FnMut()>);
-            let id = web_sys::window()
-                .unwrap()
-                .set_interval_with_callback_and_timeout_and_arguments_0(
-                    closure.as_ref().unchecked_ref(),
-                    500,
-                )
-                .unwrap();
-            // Store closure to keep it alive (and allow cleanup on re-run)
-            *stats_closure_effect.borrow_mut() = Some(closure);
-            let _ = set_stats_interval.try_set(Some(id));
-        }
-    });
-
-    // Auto-reconnect: when state becomes Reconnecting, start exponential backoff
-    let member_id_reconnect = member_id.clone();
-    let reconnect_closure_effect: crate::components::CallbackSlot =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
-    Effect::new(move || {
-        let current_state = state.get();
-
-        // Clear existing reconnect timer if state changed away from Reconnecting
-        if current_state != ListenState::Reconnecting {
-            // Double-Option: outer = disposal guard, inner = signal value.
-            if let Some(Some(id)) = reconnect_interval.try_get_untracked() {
-                if let Some(w) = web_sys::window() {
-                    w.clear_interval_with_handle(id);
-                }
-                let _ = set_reconnect_interval.try_set(None);
-            }
-            return;
-        }
-
-        // Already have a reconnect timer running. On disposal we treat
-        // the signal as "no timer", so `flatten()` collapses the outer
-        // None into an inner None and the is_some() check stays correct.
-        if reconnect_interval.try_get_untracked().flatten().is_some() {
-            return;
-        }
-
-        // Start reconnection with exponential backoff (1s, 2s, 4s, 8s cap)
-        let backoff = std::rc::Rc::new(std::cell::Cell::new(1000u32));
-        let member_id_inner = member_id_reconnect.clone();
-        let closure = Closure::wrap(Box::new(move || {
-            let current_backoff = backoff.get();
-            web_sys::console::log_1(
-                &format!("[audio] Reconnect attempt (backoff {}ms)", current_backoff).into(),
-            );
-
-            // Try to reconnect
-            start_listening(
-                set_state,
-                set_ws,
-                set_listen_target,
-                member_id_inner.clone(),
-                intentional_stop,
-                set_intentional_stop,
-            );
-
-            // Increase backoff for next attempt (cap at 8s)
-            let next = (current_backoff * 2).min(8000);
-            backoff.set(next);
-        }) as Box<dyn FnMut()>);
-
-        // Use the initial backoff for the first attempt
-        let id = web_sys::window()
-            .unwrap()
-            .set_interval_with_callback_and_timeout_and_arguments_0(
-                closure.as_ref().unchecked_ref(),
-                2000, // Check every 2s, backoff controls actual attempt timing
-            )
-            .unwrap();
-        // Store closure to keep it alive (and allow cleanup on re-run)
-        *reconnect_closure_effect.borrow_mut() = Some(closure);
-        let _ = set_reconnect_interval.try_set(Some(id));
-    });
-
-    // Cleanup on unmount
-    // Note: stats_closure_ref and reconnect_closure_ref are Rc<RefCell<>> (not Send),
-    // so they can't be captured in on_cleanup. They are dropped naturally when the
-    // component scope drops. The Effects already clean them up on re-run.
     on_cleanup(move || {
-        if let Some(id) = stats_interval.get_untracked()
-            && let Some(w) = web_sys::window()
-        {
-            w.clear_interval_with_handle(id);
+        if let Some(looks) = looks {
+            looks.clear();
         }
-        if let Some(id) = reconnect_interval.get_untracked()
-            && let Some(w) = web_sys::window()
-        {
-            w.clear_interval_with_handle(id);
+        for touch in touches {
+            touch.remove();
         }
-        let _ = set_intentional_stop.try_set(true);
-        if let Some(ws) = ws.get_untracked() {
-            let _ = ws.close();
-        }
-        stop_audio_player();
+        down.remove();
+        hearing.leave();
     });
 
-    let member_id_toggle = member_id.clone();
-    let toggle = move |_: web_sys::MouseEvent| {
-        if state.get() == ListenState::Unsupported {
-            return;
-        }
-
-        if state.get() == ListenState::Idle || state.get() == ListenState::NoSource {
-            // Start listening
-            start_listening(
-                set_state,
-                set_ws,
-                set_listen_target,
-                member_id_toggle.clone(),
-                intentional_stop,
-                set_intentional_stop,
-            );
-        } else {
-            // Stop listening (also cancels reconnection)
-            if let Some(id) = reconnect_interval.get_untracked() {
-                if let Some(w) = web_sys::window() {
-                    w.clear_interval_with_handle(id);
-                }
-                let _ = set_reconnect_interval.try_set(None);
-            }
-            stop_listening(ws, set_state, set_ws, set_intentional_stop);
-            let _ = set_listen_target.try_set(String::new());
-            let _ = set_stream_stats.try_set(StreamStats::default());
-        }
+    // A change of the last moment may draw the button after its signals went.
+    let look = move || hearing.look.try_get().unwrap_or(Look::Idle);
+    let class = move || {
+        let look = match look() {
+            Look::Idle => "",
+            Look::Connecting => " connecting",
+            Look::Listening => " listening",
+            Look::Reconnecting => " reconnecting",
+            Look::NoSource => " no-source",
+            Look::Stopped => " stopped",
+            Look::Fault => " fault",
+            Look::Unsupported => " unsupported",
+        };
+        format!("toolbar-btn toolbar-btn-listen{look}")
     };
-
-    let btn_class = move || match state.get() {
-        ListenState::Idle => "toolbar-btn toolbar-btn-listen",
-        ListenState::Listening => "toolbar-btn toolbar-btn-listen listening",
-        ListenState::Reconnecting => "toolbar-btn toolbar-btn-listen reconnecting",
-        ListenState::NoSource => "toolbar-btn toolbar-btn-listen no-source",
-        ListenState::Unsupported => "toolbar-btn toolbar-btn-listen unsupported",
+    let text = move || match look() {
+        Look::Idle => "\u{1F50A} Listen".to_string(),
+        Look::Connecting => "\u{1F50A} Connecting...".to_string(),
+        Look::Listening => listening_text(&hearing.target.try_get().unwrap_or_default()),
+        Look::Reconnecting => "\u{1F50A} Reconnecting...".to_string(),
+        Look::NoSource => "\u{1F50A} No Source".to_string(),
+        Look::Stopped => "\u{1F507} Tap to Hear".to_string(),
+        Look::Fault => "\u{1F507} Reload Page".to_string(),
+        Look::Unsupported => "\u{1F507} Unsupported".to_string(),
     };
-
-    let btn_text = move || match state.get() {
-        ListenState::Idle => "\u{1F50A} Listen".to_string(),
-        ListenState::Listening => {
-            let target = listen_target.get();
-            if target.is_empty() || target == "engineer" {
-                "\u{1F50A}".to_string()
-            } else {
-                let mut chars = target.chars();
-                let cap: String = match chars.next() {
-                    None => String::new(),
-                    Some(c) => c.to_uppercase().chain(chars).collect(),
-                };
-                format!("\u{1F50A} {}", cap)
-            }
-        }
-        ListenState::Reconnecting => "\u{1F50A} Reconnecting...".to_string(),
-        ListenState::NoSource => "\u{1F50A} No Source".to_string(),
-        ListenState::Unsupported => "\u{1F507} Unsupported".to_string(),
-    };
-
     let stats_class = move || {
-        let stats = stream_stats.get();
-        format!("stream-stats {}", stats.quality)
+        let stats = hearing.stats.try_get().flatten();
+        let quality = stats.as_ref().map_or("good", quality);
+        format!("stream-stats {quality}")
     };
-
     let stats_text = move || {
-        let stats = stream_stats.get();
-        format!("{} drops | buf {}ms", stats.dropouts, stats.buffer_ms)
+        let now = hearing.stats.try_get().flatten();
+        let (dropouts, store) = now.map_or((0, 0.0), |now| (now.dropouts, now.store));
+        format!("{dropouts} drops | buf {store:.0}ms")
     };
 
     view! {
         <button
             data-control="listen"
-            class=btn_class
-            on:click=toggle
-            disabled=move || state.get() == ListenState::Unsupported
+            class=class
+            on:click=move |click| hearing.press(click.detail() > 0)
+            disabled=move || look() == Look::Unsupported
         >
-            {btn_text}
-            <Show when=move || state.get() == ListenState::Listening>
+            {text}
+            <Show when=move || look() == Look::Listening>
                 <span class=stats_class data-testid="stream-stats">
                     {stats_text}
                 </span>
@@ -307,240 +491,130 @@ pub fn ListenButton(
     }
 }
 
-/// Opus frames logged to the console: the first three, then every 200th.
-fn logs_frame(count: u32) -> bool {
-    count < 3 || count.is_multiple_of(200)
-}
-
-/// Listen state for an `AudioStatus` from the server (`None`: unknown status,
-/// the state stays as it is).
-fn listen_state_for(status: &str) -> Option<ListenState> {
-    match status {
-        "listening" => Some(ListenState::Listening),
-        "no_source" => Some(ListenState::NoSource),
-        "stopped" => Some(ListenState::Idle),
-        _ => None,
-    }
-}
-
-fn start_listening(
-    set_state: WriteSignal<ListenState>,
-    set_ws: WriteSignal<Option<web_sys::WebSocket>>,
-    set_listen_target: WriteSignal<String>,
-    member_id: String,
-    intentional_stop: ReadSignal<bool>,
-    set_intentional_stop: WriteSignal<bool>,
-) {
-    // Build WebSocket URL
-    let auth = match crate::auth::get_auth() {
-        Some(a) => a,
-        None => return,
-    };
-
-    let location = web_sys::window().unwrap().location();
-    let protocol = location.protocol().unwrap_or_default();
-    let host = location.host().unwrap_or_default();
-    let ws_protocol = if protocol == "https:" { "wss:" } else { "ws:" };
-    let url = format!("{}//{}/ws/audio?token={}", ws_protocol, host, auth.token);
-
-    // Init audio player NOW — in the click handler's call stack.
-    // Mobile browsers require AudioContext to be created from a user gesture.
-    // If we wait for the async on_open callback, the context will be suspended
-    // and resume() won't work (it's also not a user gesture).
-    init_audio_player();
-
-    // Apply saved listen boost from engineer settings
-    let settings = UserSettings::load("engineer");
-    set_listen_gain(settings.listen_boost_db);
-
-    let socket = match web_sys::WebSocket::new(&url) {
-        Ok(s) => s,
-        Err(e) => {
-            web_sys::console::error_1(&format!("Audio WS connect failed: {:?}", e).into());
-            return;
-        }
-    };
-    socket.set_binary_type(web_sys::BinaryType::Arraybuffer);
-
-    // reaperiem#186: Debounce ListenState::Reconnecting — 3s after WS close. If the
-    // new socket opens before the timer fires, on_open drops the Timeout and
-    // the user never sees the "Reconnecting" text for transient blips.
-    // Mirrors the 3s debounce on the mixer banner (lifecycle.rs::debounced_disconnect).
-    let _reconnecting_timeout: std::rc::Rc<
-        std::cell::RefCell<Option<gloo_timers::callback::Timeout>>,
-    > = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let reconnecting_timeout_open = _reconnecting_timeout.clone();
-    let reconnecting_timeout_close = _reconnecting_timeout.clone();
-
-    // On open: send ListenStart with member_id (audio player already initialized above)
-    let member_id_open = member_id.clone();
-    let on_open = Closure::wrap(Box::new(move |_: web_sys::Event| {
-        // reaperiem#186: socket reopened — cancel any pending "Reconnecting" timer.
-        *reconnecting_timeout_open.borrow_mut() = None;
-
-        // Send ListenStart command with target member
-        let cmd = serde_json::to_string(&iem_core::ClientMsg::ListenStart {
-            member_id: member_id_open.clone(),
-        })
-        .unwrap_or_default();
-        if let Some(w) = web_sys::window()
-            && let Ok(ws_val) = js_sys::Reflect::get(&w, &"__iem_audio_ws".into())
-            && let Some(ws) = ws_val.dyn_ref::<web_sys::WebSocket>()
-        {
-            let _ = ws.send_with_str(&cmd);
-        }
-    }) as Box<dyn FnMut(_)>);
-
-    // On message: handle text (status) and binary (Opus frames)
-    let set_state_msg = set_state;
-    let frame_counter = std::cell::Cell::new(0u32);
-    // Track whether we've already set Listening state to avoid re-triggering
-    // the stats polling Effect on every binary frame (~50/sec). Leptos signals
-    // always notify subscribers even when the value hasn't changed, which would
-    // destroy and recreate the 500ms polling interval before it ever fires.
-    let is_listening = std::cell::Cell::new(false);
-    // All signal writes in this WS callback use try_update — the WebSocket
-    // (and therefore this closure) can outlive the component if the socket is
-    // still open when ListenButton unmounts, and a late frame would panic on
-    // a disposed signal. See reaperiem#153 follow-up.
-    let on_message = Closure::wrap(Box::new(move |event: web_sys::MessageEvent| {
-        // Binary message = Opus frame
-        if let Ok(buf) = event.data().dyn_into::<js_sys::ArrayBuffer>() {
-            let array = js_sys::Uint8Array::new(&buf);
-            let raw_len = array.length();
-            let data = array.to_vec();
-            let count = frame_counter.get();
-            if logs_frame(count) {
-                web_sys::console::log_1(
-                    &format!(
-                        "[audio-ws] #{} arraybuf={}B vec={}B",
-                        count,
-                        raw_len,
-                        data.len()
-                    )
-                    .into(),
-                );
-            }
-            frame_counter.set(count + 1);
-            feed_opus_frame(&data);
-            if !is_listening.get() {
-                let _ = set_state_msg.try_set(ListenState::Listening);
-                is_listening.set(true);
-            }
-            return;
-        }
-
-        // Text message = status update
-        if let Some(text) = event.data().as_string()
-            && let Ok(msg) = serde_json::from_str::<iem_core::ServerMsg>(&text)
-            && let iem_core::ServerMsg::AudioStatus { status, target } = msg
-        {
-            if let Some(t) = target {
-                let _ = set_listen_target.try_set(t);
-            }
-            if let Some(next) = listen_state_for(&status) {
-                let _ = set_state_msg.try_set(next);
-                is_listening.set(next == ListenState::Listening);
-            }
-        }
-    }) as Box<dyn FnMut(_)>);
-
-    // On close: reconnect only if this was NOT a user-initiated stop.
-    // When the user clicks stop, stop_listening() sets intentional_stop=true
-    // BEFORE calling socket.close(), so on_close sees the flag and stays Idle.
-    let set_state_close = set_state;
-    let set_ws_close = set_ws;
-    // All signal writes use try_update — same disposal-race reason as on_message. reaperiem#153
-    let on_close = Closure::wrap(Box::new(move |_: web_sys::Event| {
-        let _ = set_ws_close.try_set(None);
-        let intentional = intentional_stop.try_get_untracked().unwrap_or(false);
-        if intentional {
-            // User clicked stop — stay in Idle, don't reconnect
-            web_sys::console::log_1(&"[audio] WebSocket closed (user stopped)".into());
-            let _ = set_intentional_stop.try_set(false);
-            let _ = set_state_close.try_set(ListenState::Idle);
-            // Cancel any pending Reconnecting transition (defensive — should
-            // already have been cancelled by on_open of the prior socket).
-            *reconnecting_timeout_close.borrow_mut() = None;
-        } else {
-            // Unexpected disconnect — schedule "Reconnecting" UI after 3s.
-            // If a new socket opens before then, on_open drops this Timeout
-            // and the user never sees the flash. (reaperiem#186)
-            web_sys::console::log_1(&"[audio] WebSocket closed — will reconnect".into());
-            // Don't stop audio player — keep AudioContext alive for seamless resume.
-            let set_state_for_timer = set_state_close;
-            let new_timeout = gloo_timers::callback::Timeout::new(3000, move || {
-                let _ = set_state_for_timer.try_set(ListenState::Reconnecting);
-            });
-            *reconnecting_timeout_close.borrow_mut() = Some(new_timeout);
-        }
-    }) as Box<dyn FnMut(_)>);
-
-    // On error: log only — let on_close handle reconnection
-    let on_error = Closure::wrap(Box::new(move |_: web_sys::Event| {
-        web_sys::console::error_1(&"[audio] WebSocket error".into());
-    }) as Box<dyn FnMut(_)>);
-
-    // Store WS ref globally BEFORE registering on_open callback.
-    // on_open reads window.__iem_audio_ws to send ListenStart.
-    // If set_onopen fires synchronously before this assignment, ListenStart is never sent.
-    if let Some(w) = web_sys::window() {
-        let _ = js_sys::Reflect::set(&w, &"__iem_audio_ws".into(), &socket);
-    }
-
-    socket.set_onopen(Some(on_open.as_ref().unchecked_ref()));
-    socket.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
-    socket.set_onclose(Some(on_close.as_ref().unchecked_ref()));
-    socket.set_onerror(Some(on_error.as_ref().unchecked_ref()));
-    on_open.forget();
-    on_message.forget();
-    on_close.forget();
-    on_error.forget();
-
-    // try_update because start_listening is called from the reconnect
-    // interval closure which can outlive the component. If ListenButton is
-    // unmounted between reconnect attempts, set_ws is disposed here. reaperiem#153
-    let _ = set_ws.try_set(Some(socket.clone()));
-    // Do NOT set ListenState::Listening here — wait for the first binary frame
-    // to arrive in on_message (line 149). Setting it prematurely makes the UI
-    // show "Listening..." even when the WS fails to connect or ListenStart
-    // is never sent. The on_message handler already sets Listening on first frame.
-}
-
-fn stop_listening(
-    ws: ReadSignal<Option<web_sys::WebSocket>>,
-    set_state: WriteSignal<ListenState>,
-    set_ws: WriteSignal<Option<web_sys::WebSocket>>,
-    set_intentional_stop: WriteSignal<bool>,
-) {
-    // Set the flag BEFORE closing — on_close checks this to avoid auto-reconnect
-    let _ = set_intentional_stop.try_set(true);
-    if let Some(socket) = ws.get_untracked() {
-        // Send ListenStop command before closing
-        let cmd = serde_json::to_string(&iem_core::ClientMsg::ListenStop).unwrap_or_default();
-        let _ = socket.send_with_str(&cmd);
-        let _ = socket.close();
-    }
-    stop_audio_player();
-    let _ = set_ws.try_set(None);
-    let _ = set_state.try_set(ListenState::Idle);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_first_three_frames_and_every_200th_are_logged() {
-        let logged: Vec<u32> = (0..=400).filter(|&n| logs_frame(n)).collect();
-        assert_eq!(logged, [0, 1, 2, 200, 400]);
+    fn the_button_shows_where_the_listening_stands() {
+        for (phase, look) in [
+            (Phase::Off, Look::Idle),
+            (Phase::Ended("signed out".into()), Look::Idle),
+            (Phase::NoServer, Look::Idle),
+            (Phase::TooOld, Look::Unsupported),
+            (Phase::NotSecure, Look::Unsupported),
+            (Phase::Silent("no source".into()), Look::NoSource),
+            (Phase::Stopped, Look::Stopped),
+            (Phase::Fault, Look::Fault),
+        ] {
+            for quiet in [0.0, TOLD_AFTER_MS] {
+                assert_eq!(look_of(&phase, true, quiet), look, "{phase:?} {quiet}");
+            }
+        }
+    }
+
+    /// reaperiem#186: a short loss is not shown.
+    #[test]
+    fn a_lost_connection_is_told_after_three_seconds_without_a_sound() {
+        assert_eq!(look_of(&Phase::Playing, false, 2_999.0), Look::Listening);
+        for phase in [Phase::Opening, Phase::Lost, Phase::Playing] {
+            assert_eq!(look_of(&phase, true, 0.0), Look::Listening);
+            assert_eq!(look_of(&phase, true, 2_999.0), Look::Listening);
+            assert_eq!(look_of(&phase, true, 3_000.0), Look::Reconnecting);
+        }
+        for phase in [Phase::Opening, Phase::Lost] {
+            assert_eq!(look_of(&phase, false, 2_999.0), Look::Connecting);
+            assert_eq!(look_of(&phase, false, 3_000.0), Look::Reconnecting);
+        }
     }
 
     #[test]
-    fn audio_status_maps_to_the_listen_state() {
-        assert_eq!(listen_state_for("listening"), Some(ListenState::Listening));
-        assert_eq!(listen_state_for("no_source"), Some(ListenState::NoSource));
-        assert_eq!(listen_state_for("stopped"), Some(ListenState::Idle));
-        assert_eq!(listen_state_for("buffering"), None);
+    fn a_press_without_a_sound_begins_anew_and_else_ends() {
+        for seen in [
+            None,
+            Some(Look::Stopped),
+            Some(Look::NoSource),
+            Some(Look::Listening),
+        ] {
+            let silent = Phase::Silent("no source".into());
+            assert_eq!(press_of(&silent, seen), Press::Anew);
+            assert_eq!(press_of(&Phase::Stopped, seen), Press::Anew);
+            assert_eq!(press_of(&Phase::Fault, seen), Press::Reload);
+            assert_eq!(press_of(&Phase::Off, seen), Press::Toggle);
+        }
+        for phase in [Phase::Opening, Phase::Playing, Phase::Lost] {
+            for seen in [None, Some(Look::Listening), Some(Look::Reconnecting)] {
+                assert_eq!(press_of(&phase, seen), Press::Toggle, "{phase:?}");
+            }
+        }
+    }
+
+    /// A touch is `pointerup` first, which brings a stopped sound back, and
+    /// then the click.
+    #[test]
+    fn a_press_never_ends_the_sound_it_brought_back() {
+        for phase in [Phase::Opening, Phase::Playing, Phase::Lost] {
+            for seen in [Look::Stopped, Look::NoSource] {
+                assert_eq!(press_of(&phase, Some(seen)), Press::Done, "{phase:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_server_says() {
+        let status = |status: &str, target: Option<&str>| {
+            let target = target.map(str::to_string);
+            let status = status.to_string();
+            said(&serde_json::to_string(&ServerMsg::AudioStatus { status, target }).unwrap())
+        };
+        assert_eq!(status("no_source", None), Said::NoSource);
+        assert_eq!(
+            status("listening", Some("member1")),
+            Said::Target("member1".into())
+        );
+        assert_eq!(status("stopped", None), Said::Nothing);
+        assert_eq!(status("buffering", None), Said::Nothing);
+        assert_eq!(said(""), Said::Nothing, "every second: it is there");
+        assert_eq!(said("not json"), Said::Nothing);
+    }
+
+    #[test]
+    fn the_boost_is_in_decibels() {
+        assert_eq!(linear(0.0), 1.0);
+        assert!((linear(20.0) - 10.0).abs() < 1e-9);
+        assert!((linear(24.0) - 15.849).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_quality_follows_the_dropouts_and_a_silence() {
+        let stats = |dropouts, since| Stats {
+            packets: 1000,
+            played: 1000,
+            dropouts,
+            store: 80.0,
+            ahead: 60.0,
+            since,
+            level: -20.0,
+            gain: 1.0,
+            error: None,
+        };
+        assert_eq!(quality(&stats(0, Some(20.0))), "good");
+        assert_eq!(quality(&stats(10, Some(2_000.0))), "good");
+        assert_eq!(quality(&stats(11, Some(20.0))), "degraded");
+        assert_eq!(quality(&stats(50, Some(20.0))), "degraded");
+        assert_eq!(quality(&stats(51, Some(20.0))), "poor");
+        assert_eq!(quality(&stats(0, Some(2_001.0))), "poor");
+        let first = Stats {
+            packets: 0,
+            ..stats(0, None)
+        };
+        assert_eq!(quality(&first), "good");
+    }
+
+    #[test]
+    fn the_button_names_another_ones_mix() {
+        assert_eq!(listening_text(""), "\u{1F50A}");
+        assert_eq!(listening_text("engineer"), "\u{1F50A}");
+        assert_eq!(listening_text("member8"), "\u{1F50A} Member8");
     }
 }
