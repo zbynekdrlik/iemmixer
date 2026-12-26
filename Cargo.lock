@@ -787,6 +787,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7cd812cc2bc1d69d4764bd80df88b4317eaef9e773c75226407d9bc0876b211c"
 dependencies = [
  "powerfmt",
+ "serde_core",
 ]
 
 [[package]]
@@ -1581,7 +1582,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "system-configuration",
  "tokio",
  "tower-service",
@@ -1945,7 +1946,9 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.18",
+ "time",
  "tokio",
+ "x509-parser",
 ]
 
 [[package]]
@@ -5058,8 +5061,8 @@ checksum = "9edde0db4769d2dc68579893f2306b26c6ecfbe0ef499b013d731b7b9247e0b9"
 
 [[package]]
 name = "wstack-https"
-version = "0.7.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.7.0#b19f6ac8565278e0d10769ba4cd949f26e9365ee"
+version = "0.10.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.10.0#92ec0b44187e224d7b22bc6dd8906b2a6e23e290"
 dependencies = [
  "axum",
  "axum-server",
@@ -5080,8 +5083,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-listen"
-version = "0.7.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.7.0#b19f6ac8565278e0d10769ba4cd949f26e9365ee"
+version = "0.10.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.10.0#92ec0b44187e224d7b22bc6dd8906b2a6e23e290"
 dependencies = [
  "js-sys",
  "opus",
@@ -5092,8 +5095,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-login"
-version = "0.7.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.7.0#b19f6ac8565278e0d10769ba4cd949f26e9365ee"
+version = "0.10.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.10.0#92ec0b44187e224d7b22bc6dd8906b2a6e23e290"
 dependencies = [
  "argon2",
  "axum",
@@ -5110,8 +5113,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-look"
-version = "0.7.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.7.0#b19f6ac8565278e0d10769ba4cd949f26e9365ee"
+version = "0.10.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.10.0#92ec0b44187e224d7b22bc6dd8906b2a6e23e290"
 
 [[package]]
 name = "x509-parser"
