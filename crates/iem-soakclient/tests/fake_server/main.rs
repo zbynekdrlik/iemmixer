@@ -68,6 +68,9 @@ struct Script {
     /// The mixer socket sends `Hello` and `State`, then nothing, and stays
     /// open (it still reads the client).
     stall_mixer: bool,
+    /// `ListenStart` gets `no_source`, and then only what every listen socket
+    /// gets ([`beat`]).
+    refuse_listen: bool,
     /// Once the listen socket hears the client's `ListenStop`, it reads
     /// nothing more and holds the connection for `WAIT`: the client's Close
     /// is never answered.
@@ -87,6 +90,7 @@ impl Default for Script {
             close_not_drop: false,
             refuse_upgrades: false,
             stall_mixer: false,
+            refuse_listen: false,
             deaf_after_stop: false,
             secret: None,
         }
@@ -398,9 +402,19 @@ fn mixer_stream(ws: &mut Ws, stall: bool, report: &Report) {
     stream(ws, "mixer", report, false, || Some(Message::text(meters)));
 }
 
+/// What a listen socket gets every second besides the sound: a ping and an
+/// empty text.
+fn beat(k: usize) -> Message {
+    match k % 2 {
+        0 => Message::Ping(vec![0; 8].into()),
+        _ => Message::text(""),
+    }
+}
+
 /// Waits for `ListenStart` on member9, answers `listening`, then sends one
 /// Opus packet of silence every 20 ms until the client is gone (a
-/// `drop_listen_after` script cuts it short: a drop, or a Close).
+/// `drop_listen_after` script cuts it short: a drop, or a Close), and a
+/// [`beat`] after every fifth.
 fn listen_stream(ws: &mut Ws, script: &Script, report: &Report) {
     loop {
         match ws.read() {
@@ -409,15 +423,27 @@ fn listen_stream(ws: &mut Ws, script: &Script, report: &Report) {
             Err(_) => return,
         }
     }
-    let listening = r#"{"event":"AudioStatus","data":{"status":"listening","target":"member9"}}"#;
-    if ws.send(Message::text(listening)).is_err() {
+    let answer = if script.refuse_listen {
+        r#"{"event":"AudioStatus","data":{"status":"no_source"}}"#
+    } else {
+        r#"{"event":"AudioStatus","data":{"status":"listening","target":"member9"}}"#
+    };
+    if ws.send(Message::text(answer)).is_err() {
         return;
+    }
+    if script.refuse_listen {
+        let mut beats = (0..).map(beat);
+        return stream(ws, "listen", report, false, || beats.next());
     }
     let mut encoder =
         opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::LowDelay).unwrap();
     let cut = script.drop_listen_after;
-    let mut sent = 0;
+    let (mut turn, mut sent) = (0, 0);
     stream(ws, "listen", report, script.deaf_after_stop, || {
+        turn += 1;
+        if turn % 6 == 0 {
+            return Some(beat(turn / 6));
+        }
         let frame = match cut {
             // Then the socket is dropped.
             Some(cut) if sent > cut => return None,
@@ -638,6 +664,26 @@ fn a_socket_silent_past_the_idle_bound_ends_the_run_connection_lost() {
     // ListenStop reached the fake, and each ended with a Close.
     assert_eq!(fake.heard(), [format!("listen {STOP}")]);
     assert_eq!(fake.closed(2), ["listen", "mixer"]);
+}
+
+/// A listen that was refused (the member tap held by another mix) ends the
+/// run though the server says every second that it is there.
+#[test]
+fn a_refused_listen_ends_the_run_at_the_idle_bound() {
+    let fake = Fake::start(Script {
+        refuse_listen: true,
+        ..Script::default()
+    });
+    let ran = run_within(
+        args(&fake.origin(), true, 30),
+        PIN,
+        Duration::from_secs(6),
+        None,
+    );
+    let s = &ran.summary;
+    assert_eq!(s.error, Some(Reason::ConnectionLost), "{s:?}");
+    assert_eq!((s.no_source, s.frames, s.decode_errors), (1, 0, 0), "{s:?}");
+    assert!(ran.took >= limits().idle, "{:?}", ran.took);
 }
 
 #[test]

@@ -74,6 +74,7 @@ const FIVE_SECONDS_OF_FRAMES = 250;
 
 type RawWatch = {
   watch: BurstWatch;
+  socket: FakeSocket;
   status: (status: string) => void;
   /** One listen frame. */
   frame: () => void;
@@ -88,6 +89,7 @@ function rawWatch(): RawWatch {
   const frame = () => socket.emit("message", FRAME, true);
   return {
     watch,
+    socket,
     status: (status) => socket.event("AudioStatus", { status }),
     frame,
     frames: (n) => {
@@ -214,6 +216,22 @@ test("a watch that saw no burst says what it got and where it stands", async () 
   await expect(watch.burst({ minLeftMs: 28_000, within: 100 })).rejects.toThrow(
     /; inside a burst begun \d+\.\d s ago\)$/,
   );
+});
+
+test("the empty text of every second is nothing to the watch and to the relay", () => {
+  const { watch, status, frames, socket } = rawWatch();
+  status("listening");
+  frames(3);
+  socket.emit("message", Buffer.alloc(0), false);
+  expect(() => watch.check()).not.toThrow();
+  expect(watch.statuses.map((s) => s.status)).toEqual(["listening"]);
+  const relay = new Relay();
+  relay.observe("/ws/audio", Buffer.alloc(0), false);
+  expect(() => relay.check()).not.toThrow();
+  expect(relay.events("/ws/audio")).toEqual([]);
+  // Any other text has to be JSON still.
+  relay.observe("/ws/audio", Buffer.from("odd"), false);
+  expect(() => relay.check()).toThrow("not JSON");
 });
 
 test("a far-side close of a page's socket in the relay names its code and times", () => {

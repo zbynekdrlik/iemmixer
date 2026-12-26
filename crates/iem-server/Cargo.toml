@@ -63,6 +63,7 @@ rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"]
 # Listen and talkback: Opus in the server (X4; the engine links no codec, I1)
 bytes = { version = "1", optional = true }
 opus = { version = "0.4", optional = true }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.5.0", features = ["encode", "send"], optional = true }
 
 # Web Push notifications (RFC 8291 + VAPID) — pure Rust, no OpenSSL
 p256 = { version = "0.14", features = ["ecdh"] }
@@ -106,7 +107,7 @@ required-features = ["standalone"]
 default = []
 standalone = ["tracing-subscriber", "tokio/signal"]
 tls = ["dep:axum-server", "dep:rcgen", "dep:rustls", "dep:wstack-https"]
-audio = ["dep:bytes", "dep:opus"]
+audio = ["dep:bytes", "dep:opus", "dep:wstack-listen"]
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

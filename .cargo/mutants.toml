@@ -108,9 +108,11 @@ exclude_re = [
   # SOS alert loops: window intervals via js_sys::Reflect and the service
   # worker notification.
   "iem-ui/src/components/alert_toast\\.rs.*(stop_loops|request_and_notify)",
-  # Engineer listen: opens the audio WebSocket and the AudioContext; the frame
-  # log sampling and the status mapping are tested helpers.
-  "iem-ui/src/components/audio_player\\.rs.*start_listening",
+  # Engineer listen: the page's side of the socket and the player (signals,
+  # timers, the browser's audio). What the button shows, what a press does and
+  # what the server's texts mean are tested helpers, the rules are wstack's;
+  # e2e/tests/listen.spec.ts drives the rest.
+  "iem-ui/src/components/audio_player\\.rs.*\\b(Hearing::|address\\b|tell\\b|set_listen_gain\\b)",
   # localStorage reads/writes of the user settings.
   "iem-ui/src/components/settings_modal\\.rs.*replace UserSettings::(load|save) ",
   # Mixer WebSocket lifecycle (connect, onmessage/onclose closures, intervals,
@@ -214,6 +216,6 @@ exclude_re = [
   # `if !(1..=MAX_BLOCK).contains(&cfg.block)`, which is NOT equivalent and IS
   # killed by `run_refuses_a_bad_block_and_a_bad_site`, and `delete ! in
   # run_hil` is killed too — both must stay mutated.
-  # anchor 551: if !hil.is_empty() {
-  "iem-engine/src/engine\\.rs:551:.*delete ! in run$",
+  # anchor 556: if !hil.is_empty() {
+  "iem-engine/src/engine\\.rs:556:.*delete ! in run$",
 ]

@@ -1,5 +1,7 @@
 import { test, expect } from "./support/fixtures";
 import { MixerSocket } from "./support/mixer-socket";
+import { player } from "./live/support/audio";
+import { playerFiles, type PlayerModule } from "./support/player";
 import { COOKIE, login, signIn } from "./support/session";
 import { probeListen, soundInput, upgradeStatus, wsBase } from "./support/wire";
 
@@ -170,27 +172,19 @@ test.describe("Listen (F17, X11)", () => {
   });
 
   test("the listen limiter sits after the boost (X11)", async ({ page }) => {
-    const worklet = await page.request.get("/listen-limiter-worklet.js");
+    const files = await playerFiles(page);
+    const worklet = await page.request.get(files.limiter);
     expect(worklet.status()).toBe(200);
-    expect(await worklet.text()).toContain("registerProcessor('listen-limiter'");
+    expect(await worklet.text()).toContain('registerProcessor("listen-limiter"');
 
-    await page.goto("/api/version");
     // A key press first (a user gesture that navigates nowhere): an
     // AudioContext starts with a user gesture.
     await page.keyboard.press("a");
-    const ready = await page.evaluate(async () => {
-      const player = await import("/audio_player.js");
-      player.initAudioPlayer();
-      for (let i = 0; i < 50; i++) {
-        if ((window as unknown as { __iem_listen_limiter: () => boolean }).__iem_listen_limiter()) {
-          player.stopAudioPlayer();
-          return true;
-        }
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      return false;
-    });
-    expect(ready).toBe(true);
+    await page.evaluate(async (files) => {
+      const player = (await import(files.player)) as PlayerModule;
+      player.start(files.limiter);
+    }, files);
+    await expect.poll(async () => (await player(page))?.limited).toBe(true);
   });
 });
 

@@ -44,6 +44,8 @@ export class Relay {
 
   /** A message the server sent the page on `path`. */
   observe(path: string, data: Buffer, binary: boolean): void {
+    // The listen socket's empty text of every second says only that the server is there.
+    if (!binary && data.length === 0) return;
     if (binary) {
       this.binaries.set(path, (this.binaries.get(path) ?? 0) + 1);
       return;

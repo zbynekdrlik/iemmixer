@@ -2,17 +2,17 @@ import { test, expect } from "./support/fixtures";
 import { toneOf } from "./live/support/tone";
 import { celt20msStereo } from "./live/support/burst";
 import { namesBuild } from "./live/support/env";
-import { ANALYSER_INIT, readTone } from "./live/support/audio";
+import { ANALYSER_INIT, audioLevel, playerDropouts, readTone } from "./live/support/audio";
 import { LIVE_NUMBER_KEYS } from "./live/support/live";
+import { playerFiles, type PlayerModule } from "./support/player";
 import { readFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 
 // The live specs' pure estimators and their in-page analyser (#10), run
 // in the mock E2E job: the live specs themselves run only from `iempc gen3-gate
 // live`, against the box. Every input is synthetic with a known answer; only
-// the analyser test uses a page (its own, served by a route, no server).
+// the analyser test uses a page of its own, and the last ones the player as
+// the server serves it.
 
 const RATE = 48_000;
 /** The analyser's window in the live specs (AnalyserNode fftSize 32768). */
@@ -185,12 +185,6 @@ test("the analyser init script reads what a real AudioContext plays: 1 kHz at -2
   expect(tone.gap).toBe(false);
 });
 
-/** The player and its limiter worklet, served as the server serves them (a worklet's module never reaches `page.route`). */
-const PLAYER_FILES: Record<string, string> = {
-  "/audio_player.js": resolve(__dirname, "../../crates/iem-ui/audio_player.js"),
-  "/listen-limiter-worklet.js": resolve(__dirname, "../../crates/iem-ui/listen-limiter-worklet.js"),
-};
-
 test("three windows read 300 ms apart leave the real player playing: no dropout, the player never ran dry", async ({
   page,
 }) => {
@@ -200,18 +194,6 @@ test("three windows read 300 ms apart leave the real player playing: no dropout,
   // `page.routeWebSocket`, at 1 kHz and -20 dBFS. Reading a window must not
   // starve that feed or the page: the player keeps only 80 ms ahead.
   test.setTimeout(60_000);
-  const server = createServer((req, res) => {
-    const file = PLAYER_FILES[req.url ?? ""];
-    if (file) {
-      res.writeHead(200, { "Content-Type": "text/javascript" });
-      res.end(readFileSync(file));
-      return;
-    }
-    res.writeHead(200, { "Content-Type": "text/html" });
-    res.end("<!doctype html><title>player</title>");
-  });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   let frames: Buffer[] = [];
   let feeding = true;
   try {
@@ -228,7 +210,7 @@ test("three windows read 300 ms apart leave the real player playing: no dropout,
       tick();
     });
     await page.addInitScript(ANALYSER_INIT);
-    await page.goto(`${origin}/`);
+    const files = await playerFiles(page);
     // 2 s of 1 kHz at -20 dBFS in 20 ms Opus frames (20 periods each, so the loop is seamless before coding).
     const encoded = await page.evaluate(async () => {
       const out: string[] = [];
@@ -264,20 +246,16 @@ test("three windows read 300 ms apart leave the real player playing: no dropout,
     // The encoder's first frames hold its start-up: the loop takes the steady ones.
     frames = encoded.slice(10).map((b) => Buffer.from(b, "base64"));
     expect(frames.length).toBeGreaterThanOrEqual(80);
-    await page.evaluate(async () => {
-      const player = await import("/audio_player.js");
-      player.initAudioPlayer();
+    // A user gesture that navigates nowhere: the player starts with one.
+    await page.keyboard.press("a");
+    await page.evaluate(async (files) => {
+      const player = (await import(files.player)) as PlayerModule;
+      player.start(files.limiter);
       const ws = new WebSocket(`ws://${location.host}/ws/audio`);
       ws.binaryType = "arraybuffer";
-      ws.onmessage = (m) => player.feedOpusFrame(m.data);
-    });
-    const stats = () =>
-      page.evaluate(() =>
-        (window as unknown as { __iem_stream_stats: () => { dropouts: number } }).__iem_stream_stats(),
-      );
-    await expect
-      .poll(() => page.evaluate(() => (window as unknown as { __iem_audio_level: () => number }).__iem_audio_level()))
-      .toBeGreaterThan(-100);
+      ws.onmessage = (m) => player.feed(new Uint8Array(m.data));
+    }, files);
+    await expect.poll(() => audioLevel(page)).toBeGreaterThan(-100);
     // As the live spec: a second of settling, then three windows 300 ms apart.
     await page.waitForTimeout(1_000);
     for (let k = 1; k <= 3; k++) {
@@ -286,10 +264,9 @@ test("three windows read 300 ms apart leave the real player playing: no dropout,
       expect(tone.gap, `window ${k} has no dropout`).toBe(false);
       expect(Math.abs(tone.dbfs + 20), `window ${k}: ${tone.dbfs} dBFS`).toBeLessThanOrEqual(1);
     }
-    expect((await stats()).dropouts, "the player never ran dry").toBe(0);
+    expect(await playerDropouts(page), "the player never ran dry").toBe(0);
   } finally {
     feeding = false;
-    server.close();
   }
 });
 

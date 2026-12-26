@@ -16,7 +16,9 @@
 //! opened ends the run (`server-gone`); its first close, an error on it, or
 //! a silence of `idle` ends the run (`connection-lost`). The server sends
 //! meters and repeats a listen's `no_source`, so silence means it stopped
-//! serving that socket. Nothing here ends a process: each socket ends with
+//! serving that socket. Its ping and its empty text of every second say only
+//! that it is there ([`says`]): a listen that never gets a frame ends as ever.
+//! Nothing here ends a process: each socket ends with
 //! the listen socket's `ListenStop`, a Close and a bounded wait for the
 //! peer's Close, and is then dropped.
 
@@ -353,6 +355,16 @@ fn waited(e: &io::Error) -> bool {
     )
 }
 
+/// Whether `message` is about the run. A ping, and the empty text a listen
+/// socket gets every second, say only that the server is there.
+fn says(message: &Message) -> bool {
+    match message {
+        Message::Ping(_) | Message::Pong(_) => false,
+        Message::Text(text) => !text.is_empty(),
+        _ => true,
+    }
+}
+
 /// What a socket is for.
 enum Role {
     /// The member's mixer page: its `Meters` are counted. It sends nothing
@@ -376,7 +388,8 @@ impl Role {
     }
 
     /// Reads `socket` into the tally until the run ends (true), or until it
-    /// closes, fails or stays silent for `idle` before that (false: lost).
+    /// closes, fails or says nothing ([`says`]) for `idle` before that
+    /// (false: lost).
     fn serve(&mut self, socket: &mut Socket, shared: &Shared, idle: Duration) -> bool {
         if let Role::Listen { start, .. } = self {
             if socket.send(Message::text(start.clone())).is_err() {
@@ -388,8 +401,10 @@ impl Role {
         let mut heard = Instant::now();
         while !shared.stopped() {
             let read = socket.read();
-            if read.is_ok() {
+            if read.as_ref().is_ok_and(says) {
                 heard = Instant::now();
+            } else if heard.elapsed() >= idle {
+                return false;
             }
             match read {
                 Ok(Message::Binary(data)) => {
@@ -408,9 +423,8 @@ impl Role {
                 Ok(Message::Close(_)) => return false,
                 Ok(_) => {}
                 Err(tungstenite::Error::Io(e)) => {
-                    // A read's wait ran out: the socket stays open unless it
-                    // has been silent for `idle`.
-                    if !waited(&e) || heard.elapsed() >= idle {
+                    // A read's wait ran out: the socket stays open.
+                    if !waited(&e) {
                         return false;
                     }
                 }
@@ -454,13 +468,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_ping_and_an_empty_text_say_nothing() {
+        for message in [
+            Message::text(""),
+            Message::Ping(vec![1].into()),
+            Message::Pong(vec![1].into()),
+        ] {
+            assert!(!says(&message), "{message:?}");
+        }
+        for message in [Message::text("{}"), Message::binary(vec![1])] {
+            assert!(says(&message), "{message:?}");
+        }
+    }
+
+    #[test]
     fn the_default_limits() {
         let l = Limits::default();
         let secs = Duration::from_secs;
         assert_eq!(l.write_every, secs(60));
         assert_eq!(l.read_timeout, Duration::from_millis(500));
-        // Far above the server's meter period and its 5 s `no_source`
-        // repeat on an open listen socket.
+        // Far above the server's meter period and the 5 s after which a
+        // started listen without a sound is told `no_source`.
         assert_eq!(l.idle, secs(10));
         // The peer's Close answers at once; the wait only bounds a peer
         // that never sends it.

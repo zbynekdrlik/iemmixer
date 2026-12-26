@@ -100,7 +100,7 @@ fn test_content_hash_detection_hashed_files() {
 #[test]
 fn test_content_hash_detection_unhashed_files() {
     // Files without content hashes → no-cache
-    assert!(!has_content_hash("audio_player.js"));
+    assert!(!has_content_hash("player.js"));
     assert!(!has_content_hash("sw.js"));
     assert!(!has_content_hash("manifest.json"));
     assert!(!has_content_hash("index.html"));
@@ -113,7 +113,7 @@ fn test_content_hash_detection_unhashed_files() {
 fn test_content_hash_detection_with_directory() {
     // Snippet paths: directory has hash but filename doesn't → no-cache
     assert!(!has_content_hash(
-        "snippets/iem-ui-fe2cd2496a8b535b/audio_player.js"
+        "snippets/wstack-listen-fe2cd2496a8b535b/player.js"
     ));
     // Full path with hashed filename → long cache
     assert!(has_content_hash("assets/iem-ui-c72f48fccb666eb9.js"));

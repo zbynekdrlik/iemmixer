@@ -1,7 +1,7 @@
 //! The engine's media pipe from the server (X3–X5): the
 //! engine's two listen taps arrive as 20 ms 48 kHz stereo frames (stream 0
-//! the engineer's, stream 1 one other mix's) and are Opus-encoded here —
-//! CELT only (`RESTRICTED_LOWDELAY`), no FEC — for `/ws/audio`; talkback
+//! the engineer's, stream 1 one other mix's) and are Opus-encoded here
+//! (`wstack_listen::encode`: CELT only, 128 kbit/s) for `/ws/audio`; talkback
 //! goes the other way as 20 ms 48 kHz mono frames on stream 16. The engine
 //! links no codec (I1). While a HIL signal with `listen` runs (#10),
 //! streams 2 and 3 carry each listened slot's listen probe: [`route`] sends
@@ -17,11 +17,10 @@ use bytes::Bytes;
 use iem_engine_proto::media::stream;
 use iem_engine_proto::{FRAME_48K, MediaHeader};
 use tokio::sync::{broadcast, mpsc};
+use wstack_listen::encode::Encoder;
 
 use super::wire;
 
-/// Opus bitrate of the listen stream (stereo).
-pub const LISTEN_BITRATE: i32 = 128_000;
 /// Talkback frames waiting for the pipe at most (then the newest is dropped).
 pub const TALK_QUEUE: usize = 16;
 /// How long one talkback write may take: the engine's own send timeout
@@ -47,30 +46,6 @@ pub struct AudioDiagnostics {
     pub sequence_gaps: u64,
     /// Opus frames sent to listeners since start
     pub frames_forwarded: u64,
-}
-
-/// The Opus encoder of one listen tap.
-pub struct ListenEncoder(opus::Encoder);
-
-impl ListenEncoder {
-    pub fn new() -> Result<Self, opus::Error> {
-        let mut e =
-            opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::LowDelay)?;
-        e.set_bitrate(opus::Bitrate::Bits(LISTEN_BITRATE))?;
-        e.set_inband_fec(false)?;
-        Ok(Self(e))
-    }
-
-    /// One interleaved stereo frame of 960 samples per channel.
-    pub fn encode(&mut self, interleaved: &[f32]) -> Result<Vec<u8>, opus::Error> {
-        let mut buf = [0u8; 4000];
-        let n = self.0.encode_float(interleaved, &mut buf)?;
-        Ok(buf.get(..n).unwrap_or_default().to_vec())
-    }
-
-    pub fn application(&mut self) -> Result<opus::Application, opus::Error> {
-        self.0.get_application()
-    }
 }
 
 /// Where a media stream's frames go: a listen slot's own stream, or its
@@ -107,13 +82,13 @@ pub fn route(stream: u8) -> Option<Route> {
 
 /// The Opus encoders of the routed streams, indexed `slot + 2·probe`: a probe
 /// never shares the state of a slot's own stream.
-pub type Encoders = [Option<ListenEncoder>; 4];
+pub type Encoders = [Option<Encoder>; 4];
 
 /// One encoder per routed stream (`None` where libopus refused one: that
 /// stream's frames are dropped, and it is logged).
 pub fn encoders() -> Encoders {
     std::array::from_fn(|k| {
-        ListenEncoder::new()
+        Encoder::new()
             .map_err(|e| tracing::error!(encoder = k, error = %e, "no Opus encoder"))
             .ok()
     })
@@ -420,17 +395,17 @@ mod tests {
 
     #[test]
     fn listen_frames_are_celt_opus_that_decode_to_the_tone() {
-        let mut enc = ListenEncoder::new().unwrap();
-        assert_eq!(enc.application().unwrap(), opus::Application::LowDelay);
+        let mut enc = Encoder::new().unwrap();
         let mut dec = opus::Decoder::new(48_000, opus::Channels::Stereo).unwrap();
         let mut last = vec![0f32; 2 * FRAME_48K];
         for k in 0..10 {
             let packet = enc.encode(&tone(1000.0, 0.5, k)).unwrap();
-            assert!(
-                !packet.is_empty() && packet.len() < 1500,
-                "{}",
-                packet.len()
-            );
+            // The TOC byte (RFC 6716 §3.1): CELT only (config 16 and up), a
+            // frame of 20 ms, stereo, one of them, as the live gate wants it.
+            let toc = packet[0];
+            assert!(toc >> 3 >= 16 && (toc >> 3) % 4 == 3, "{toc:#x}");
+            assert_eq!(toc & 0b111, 0b100, "{toc:#x}");
+            assert!((2..=1276).contains(&packet.len()), "{}", packet.len());
             let n = dec.decode_float(&packet, &mut last, false).unwrap();
             assert_eq!(n, FRAME_48K);
         }
@@ -731,7 +706,7 @@ mod tests {
         let mut enc = encoders();
         let mut listen = [link.subscribe(0), link.subscribe(1)];
         let mut probe = [link.subscribe_probe(0), link.subscribe_probe(1)];
-        let fresh = || ListenEncoder::new().unwrap();
+        let fresh = || Encoder::new().unwrap();
         let mut reference = [fresh(), fresh()];
         let own = [stream::ENGINEER_LISTEN, stream::MEMBER_LISTEN];
         // The slots' own streams run first: their encoders carry state.

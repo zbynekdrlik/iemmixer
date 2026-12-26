@@ -55,7 +55,7 @@ async fn serve_asset(Path(path): Path<String>) -> impl IntoResponse {
 
 /// Check if a filename contains a content hash (12+ contiguous hex chars).
 /// Content-hashed files are safe for immutable long-term caching.
-/// Files without content hashes (e.g. snippets/*/audio_player.js) must not
+/// Files without content hashes (e.g. snippets/*/player.js) must not
 /// be cached, as CDN caches stale content causing SRI hash mismatches.
 pub(super) fn has_content_hash(path: &str) -> bool {
     let filename = path.rsplit('/').next().unwrap_or(path);

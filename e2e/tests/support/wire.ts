@@ -213,7 +213,8 @@ export async function probeListen(page: Page, target: string, ms: number): Promi
           if (first === null) first = performance.now();
           frames += 1;
           bytes += e.data.byteLength;
-        } else {
+        } else if (e.data !== "") {
+          // An empty text, every second, says only that the server is there.
           const m = JSON.parse(String(e.data));
           if (m.event === "AudioStatus") status.push(m.data);
         }

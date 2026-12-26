@@ -152,6 +152,8 @@ export class BurstWatch {
   }
 
   private take(d: Buffer, binary: boolean): void {
+    // The empty text of every second says only that the server is there.
+    if (!binary && d.length === 0) return;
     const now = Date.now();
     if (binary) this.binaries += 1;
     else this.texts += 1;

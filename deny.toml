@@ -60,5 +60,6 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # The shared sound processing is astack (#186), consumed by git tag.
 # All Dante code lives in dstack (#72, owner 2026-10-30), consumed by git tag;
 # dstack's dsync-ptp comes from dsync by git tag too (since dstack v0.5.4).
-# HTTPS under the public name is wstack's (#189), consumed by git tag.
+# HTTPS under the public name, the login (#189) and listening in the browser
+# (#192) are wstack's, consumed by git tag.
 allow-git = ["https://github.com/zbynekdrlik/astack", "https://github.com/zbynekdrlik/dstack", "https://github.com/zbynekdrlik/dsync", "https://github.com/zbynekdrlik/wstack"]

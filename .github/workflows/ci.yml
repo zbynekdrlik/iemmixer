@@ -398,7 +398,7 @@ jobs:
           test -f crates/iem-ui/dist/index.html
           ls crates/iem-ui/dist/*.wasm
           # X11: the listen limiter worklet ships with the page
-          test -f crates/iem-ui/dist/listen-limiter-worklet.js
+          ls crates/iem-ui/dist/snippets/wstack-listen-*/limiter.js
           # The app loader is ours (Trunk.toml pattern_script): every
           # placeholder filled in, and not Trunk's default top-level init.
           grep -q 'WebAssembly.compileStreaming' crates/iem-ui/dist/index.html

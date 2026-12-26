@@ -95,7 +95,7 @@ test.describe("Smoke Tests - Must All Pass", () => {
   });
 
   test("non-hashed assets have no-cache headers", async ({ request }) => {
-    // audio_player.js (in snippets/) has no content hash in filename
+    // player.js (in snippets/) has no content hash in filename
     // and must NOT be long-cached — stale CDN cache causes SRI failures
     const swResp = await request.get("/sw.js");
     expect(swResp.headers()["cache-control"]).toContain("no-cache");

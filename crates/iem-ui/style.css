@@ -1081,7 +1081,9 @@ body {
   animation: listen-pulse 1.5s ease-in-out infinite;
 }
 
-.toolbar-btn-listen.no-source {
+.toolbar-btn-listen.no-source,
+.toolbar-btn-listen.stopped,
+.toolbar-btn-listen.fault {
   background: #5c3a1a;
   border-color: #9f6a2d;
 }

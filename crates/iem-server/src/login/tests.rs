@@ -82,7 +82,7 @@ async fn logged_in(api: &Router, who: &str, pin: &str) -> String {
     cookie_of(&resp)
 }
 
-fn pass_cookie(sub: &str) -> String {
+pub(crate) fn pass_cookie(sub: &str) -> String {
     format!("{COOKIE}={}", pass(sub))
 }
 
@@ -642,10 +642,10 @@ async fn a_flood_of_refusals_does_not_fill_the_log() {
 
 // ---- Open sockets ----
 
-type Socket = tungstenite::WebSocket<std::net::TcpStream>;
+pub(crate) type Socket = tungstenite::WebSocket<std::net::TcpStream>;
 
 /// The API on a port of its own.
-async fn served(state: &AppState) -> u16 {
+pub(crate) async fn served(state: &AppState) -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let api = crate::routes::api_routes(state.clone()).with_state(state.clone());
@@ -657,7 +657,7 @@ async fn served(state: &AppState) -> u16 {
 }
 
 /// Opens `path` with `headers`; the status when the server refuses.
-async fn open(port: u16, path: &str, headers: &[(&str, &str)]) -> Result<Socket, u16> {
+pub(crate) async fn open(port: u16, path: &str, headers: &[(&str, &str)]) -> Result<Socket, u16> {
     use tungstenite::client::IntoClientRequest;
     use tungstenite::handshake::HandshakeError;
     use tungstenite::http::{HeaderName, HeaderValue};
