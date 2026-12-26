@@ -15,6 +15,11 @@ use web_sys::{Element, EventTarget, PointerEvent, TouchEvent, TouchList};
 const SCROLLS_PX: f64 = 10.0;
 /// A finger that strayed this far (px) from where it came down did not tap.
 const STRAYED_PX: f64 = 30.0;
+/// A finger rolls by so little (px) while it taps; a drag goes further.
+const TREMBLE_PX: f64 = 4.0;
+/// Two events so close in time (ms) tell of the same finger: no browser gives
+/// its number to another one that fast.
+const SAME_MOMENT_MS: f64 = 20.0;
 
 /// How close in time and place two taps are a double tap.
 #[derive(Clone, Copy, Debug)]
@@ -91,6 +96,8 @@ fn find(fingers: &[Finger], id: i32) -> Option<Finger> {
 #[derive(Debug)]
 struct Held {
     from: Finger,
+    /// When it came down.
+    at: f64,
     /// Where it was when the control was taken, and at the last move.
     base_x: f64,
     last_x: f64,
@@ -115,15 +122,22 @@ impl State {
         let Some(&new) = down.first() else {
             return Press::Second;
         };
-        // One that is no longer on the glass is gone, even if its end was never told.
+        // One that is no longer on the glass is gone, even if its end was never
+        // told; one that comes down again was gone. But the parts of a control
+        // may each tell of the fingers that came down in one moment.
         let is_held = self.held.as_ref().is_some_and(|held| {
-            find(down, held.from.id).is_none() && find(glass, held.from.id).is_some()
+            if find(down, held.from.id).is_some() {
+                (now - held.at).abs() < SAME_MOMENT_MS
+            } else {
+                find(glass, held.from.id).is_some()
+            }
         });
         if is_held {
             return Press::Second;
         }
         self.held = Some(Held {
             from: new,
+            at: now,
             base_x: new.x,
             last_x: new.x,
         });
@@ -185,12 +199,11 @@ impl State {
             held.base_x = now.x;
             Move::Scroll
         } else if is_active {
-            // It moved the control, however little: whoever takes it again at
-            // once goes on with that.
-            if by != 0.0 {
+            // A drag: whoever takes the control again at once goes on with it.
+            let all = now.x - held.base_x;
+            if all.abs() > TREMBLE_PX {
                 self.tap = None;
             }
-            let all = now.x - held.base_x;
             Move::Drag { by, all }
         } else {
             held.base_x = now.x;
@@ -358,6 +371,17 @@ mod tests {
         assert!(state.ended(&[], &[], false));
     }
 
+    /// The parts of a browser's own slider each tell of both fingers.
+    #[test]
+    fn two_fingers_told_twice_in_one_moment_are_no_double_tap() {
+        let both = [finger(1, 100.0, 50.0), finger(2, 101.0, 50.0)];
+        let mut state = State::default();
+        assert_eq!(state.press(&both, &both, 1_000.0, DOUBLE), Press::Taken);
+        assert_eq!(state.press(&both, &both, 1_019.0, DOUBLE), Press::Second);
+        // Later it is another finger with the same number.
+        assert_eq!(state.press(&both, &both, 1_020.0, DOUBLE), Press::Double);
+    }
+
     #[test]
     fn a_pointer_holds_a_control_as_a_finger_does() {
         let (first, second) = (finger(1, 100.0, 50.0), finger(2, 101.0, 50.0));
@@ -426,12 +450,14 @@ mod tests {
 
     #[test]
     fn a_drag_and_what_the_browser_took_are_no_taps() {
-        // A tap may stray while nothing moves yet; what moved the control was
-        // no tap, however short: a hold that moved nothing may be one.
+        // A tap may stray while nothing moves yet, and roll a little after
+        // that; what went further was a drag.
         for (x, is_active, then) in [
             (130.0, false, Press::Double),
             (131.0, false, Press::Taken),
-            (101.0, true, Press::Taken),
+            (104.0, true, Press::Double),
+            (105.0, true, Press::Taken),
+            (95.0, true, Press::Taken),
             (100.0, true, Press::Double),
         ] {
             let mut state = taken();

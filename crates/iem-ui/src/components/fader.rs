@@ -230,10 +230,12 @@ pub fn Fader(
 
     // Another tab takes the control away on its way to 0 dB: the timer would go on
     // and read what is gone, which ends the whole page.
-    let running = StoredValue::new_local(animation_handle.clone());
+    // So would the one of a mouse button held for less than 150 ms.
+    let running = StoredValue::new_local((animation_handle.clone(), timeout_handle.clone()));
     on_cleanup(move || {
-        if let Some(running) = running.try_get_value() {
-            running.borrow_mut().take();
+        if let Some((animation, hold)) = running.try_get_value() {
+            animation.borrow_mut().take();
+            hold.borrow_mut().take();
         }
         // The strip's guard against the server's values ends as after a release.
         let is_held = [is_animating, is_touch_interaction, is_pending, is_activated]

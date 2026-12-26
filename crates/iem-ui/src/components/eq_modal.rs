@@ -804,6 +804,13 @@ fn EqSlider(
 
     let timeout_handle: Rc<RefCell<Option<gloo_timers::callback::Timeout>>> =
         Rc::new(RefCell::new(None));
+    // A slider that goes while the mouse button is down: its timer would call what is gone.
+    let hold = StoredValue::new_local(timeout_handle.clone());
+    on_cleanup(move || {
+        if let Some(hold) = hold.try_get_value() {
+            hold.borrow_mut().take();
+        }
+    });
     // The finger on it, and the mouse's last x
     let grip = Grip::new();
     let mouse_x: Rc<Cell<f64>> = Rc::new(Cell::new(0.0));
@@ -1175,6 +1182,21 @@ mod tests {
 
     fn min(v: &[f32]) -> f32 {
         v.iter().copied().fold(f32::INFINITY, f32::min)
+    }
+
+    /// The curve goes over the whole width, in even steps.
+    #[test]
+    fn the_curve_is_drawn_from_side_to_side() {
+        let path = generate_curve_path(&[], 400.0, 300.0);
+        let xs: Vec<&str> = path
+            .split(' ')
+            .map(|point| point[1..].split(',').next().unwrap())
+            .collect();
+        assert_eq!(xs.len(), 201);
+        assert_eq!(
+            [xs[0], xs[1], xs[100], xs[200]],
+            ["0.0", "2.0", "200.0", "400.0"]
+        );
     }
 
     /// The curve is the engine's response: a peak reads its gain at its centre
