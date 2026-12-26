@@ -3,23 +3,18 @@ import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { collectConsole, expect, test } from "./support/fixtures";
 import { ENGINEER_PIN, MEMBER_PIN, wrongPin } from "./support/pins";
+import { back, isRefused, pressPin } from "./support/pin-page";
 import { COOKIE, isSignedIn, login, openMixer, tryLogin } from "./support/session";
 
 // The login as a person meets it (#189): the PIN on a phone, who is in on it
 // afterwards, and every way in which that ends. The waits after wrong PINs
 // are login-protection.spec.ts's, the PIN dialog is pin-change.spec.ts's.
 
-/** From the tiles: `member`'s tile, their login page, `pin` on the numpad. */
+/** From the tiles: `member`'s tile, their login page, `pin` on the keypad. */
 async function enterFromTile(page: Page, member: string, pin: string): Promise<void> {
   await page.locator(`a.member-card[href="/${member}"]`).click();
   await isOnLogin(page, member);
-  await typePin(page, pin);
-}
-
-async function typePin(page: Page, pin: string): Promise<void> {
-  for (const digit of pin) {
-    await page.locator(".numpad-btn", { hasText: new RegExp(`^${digit}$`) }).click();
-  }
+  await pressPin(page, pin);
 }
 
 /** The mixer of `member` is open and connected. */
@@ -72,7 +67,7 @@ test.describe("Logging in", () => {
     await page.locator('a.member-card[href="/member6"]').click();
     await isOnLogin(page, "member6");
     expect(await whoIsIn(page)).toBe("member2");
-    await page.locator(".back-btn").click();
+    await back(page).click();
     await enterFromTile(page, "member6", MEMBER_PIN);
     await isOn(page, "member6");
     expect(await whoIsIn(page)).toBe("member6");
@@ -234,10 +229,9 @@ test.describe("A wrong PIN", () => {
     await page.setExtraHTTPHeaders({ "CF-Connecting-IP": "203.0.113.31" });
     await page.goto("/");
     await enterFromTile(page, "member6", wrongPin());
-    await expect(page.getByText("Invalid PIN")).toBeVisible();
+    await isRefused(page);
     expect(await isSignedIn(page)).toBe(false);
-    await expect(page.locator(".pin-dot.filled")).toHaveCount(0);
-    await typePin(page, MEMBER_PIN);
+    await pressPin(page, MEMBER_PIN);
     await isOn(page, "member6");
   });
 });

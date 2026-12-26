@@ -31,6 +31,10 @@ web-sys = { version = "0.3", features = [
     "Storage",
     "Document",
     "Element",
+    "NodeList",
+    # The look of the login page, there only while it is
+    "CssStyleSheet",
+    "StyleSheet",
     "HtmlElement",
     "HtmlInputElement",
     "Location",
@@ -98,12 +102,12 @@ js-sys = "0.3"
 
 # HTTP requests from WASM
 gloo-net = "0.6"
-# Login, logout and who is in; the form is ours
+# Login, logout and who is in
 wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.10.0", features = ["page"] }
 # Listening: the player with its limiter, and when it plays; the button is ours
 wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.10.0", features = ["play"] }
-# How a level falls and how a control's way is shared; without its `page`, which is Leptos 0.8
-wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.10.0" }
+# The login page, how a level falls and how a control's way is shared; `look()` only on the login page
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.10.0", features = ["page"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 futures-channel = "0.3"
 gloo-timers = { version = "0.3", features = ["futures"] }

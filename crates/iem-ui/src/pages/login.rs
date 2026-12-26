@@ -1,196 +1,75 @@
-//! Login page with PIN numpad
+//! The login page: whose PIN, and where to after it. The page itself is
+//! wstack's `PinPage` (#189), the same in every application of ours.
 
+use std::cell::OnceCell;
+
+use leptos::html::Div;
 use leptos::prelude::*;
-use leptos_router::hooks::{use_navigate, use_query_map};
-use std::rc::Rc;
-use wasm_bindgen_futures::spawn_local;
+use leptos_router::hooks::{use_location, use_navigate, use_query_map};
+use wasm_bindgen::{JsCast, JsValue};
+use wstack_look::page::{PinPage, look};
 
 use crate::api;
-use leptos::html;
 
-/// Login page with PIN numpad
+/// Every PIN is so long, and is tried with its last digit.
+const DIGITS: usize = 4;
+
 #[component]
 pub fn LoginPage() -> impl IntoView {
+    wear_look(true);
+    on_cleanup(|| wear_look(false));
+
     let query = use_query_map();
+    let path = use_location().pathname;
+    // Whose PIN, and where to. Leaving changes the address before the page
+    // goes: what was asked for stays until then.
+    let asked = Memo::new(move |before: Option<&(String, String)>| match before {
+        Some(before) if path.get() != "/login" => before.clone(),
+        _ => query.with(|q| (q.get("member").unwrap_or_default(), way_on(q.get("next")))),
+    });
     let navigate = use_navigate();
-    let navigate_back = navigate.clone();
+    let back = navigate.clone();
 
-    // Get member and next URL from query params
-    let member = move || {
-        query
-            .get()
-            .get("member")
-            .map(|s| s.to_string())
-            .unwrap_or_default()
-    };
-    let next = move || way_on(query.get().get("next"));
-
-    // PIN state
-    let (pin, set_pin) = signal(String::new());
-    let (error, set_error) = signal(Option::<String>::None);
-    let (loading, set_loading) = signal(false);
-
-    // Wrap the digit handler in Rc for cloning
-    let handle_digit = Rc::new(move |digit: char| {
-        let _ = set_error.try_set(None);
-        let mut current_pin = pin.get();
-        if current_pin.len() < 4 {
-            current_pin.push(digit);
-            let _ = set_pin.try_set(current_pin.clone());
-        }
-
-        // Auto-submit when 4 digits entered
-        if current_pin.len() == 4 {
-            let member_val = member();
-            let next_val = next();
-            let pin_val = current_pin;
-            let nav = navigate.clone();
-
-            let _ = set_loading.try_set(true);
-
-            // try_update: the login page can unmount mid-await (e.g. the
-            // user hits the back button while the request is in flight). reaperiem#153
-            spawn_local(async move {
-                match api::login(&member_val, &pin_val).await {
-                    Ok(()) => {
-                        nav(&next_val, Default::default());
-                    }
-                    Err(e) => {
-                        let _ = set_error.try_set(Some(e));
-                        let _ = set_pin.try_set(String::new());
-                        let _ = set_loading.try_set(false);
-                    }
+    let pin_page = move || {
+        let (member, next) = asked.get();
+        let under = if member.is_empty() {
+            "Enter your PIN".to_string()
+        } else {
+            format!("PIN for {member}")
+        };
+        let navigate = navigate.clone();
+        let enter = move |pin: String| {
+            let (member, next, navigate) = (member.clone(), next.clone(), navigate.clone());
+            async move {
+                let refused = api::login(&member, &pin).await;
+                if refused.is_none() {
+                    navigate(&next, Default::default());
                 }
-            });
-        }
-    });
-
-    // Keyboard support: local handler on login container (scoped to this page only)
-    let login_ref = NodeRef::<html::Div>::new();
-    let hd_key = handle_digit.clone();
-
-    let on_keydown = move |e: web_sys::KeyboardEvent| {
-        let key = e.key();
-        match key.as_str() {
-            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
-                e.prevent_default();
-                hd_key(key.chars().next().unwrap());
+                refused
             }
-            "Backspace" => {
-                e.prevent_default();
-                let _ = set_error.try_set(None);
-                let _ = set_pin.try_update(|p| {
-                    p.pop();
-                });
-            }
-            "Escape" | "Delete" => {
-                e.prevent_default();
-                let _ = set_error.try_set(None);
-                let _ = set_pin.try_set(String::new());
-            }
-            _ => {}
+        };
+        view! {
+            <PinPage name="IEM Mixer" under version=iem_core::version_label() digits=DIGITS enter />
         }
     };
 
-    // Auto-focus the login container so keyboard events are captured immediately
-    Effect::new(move || {
-        if let Some(el) = login_ref.get() {
-            let _ = el.focus();
+    let page = NodeRef::<Div>::new();
+    Effect::new(move |_| {
+        if let Some(page) = page.get() {
+            name_keys(&page);
         }
     });
-
-    // Create clones for each button
-    let hd1 = handle_digit.clone();
-    let hd2 = handle_digit.clone();
-    let hd3 = handle_digit.clone();
-    let hd4 = handle_digit.clone();
-    let hd5 = handle_digit.clone();
-    let hd6 = handle_digit.clone();
-    let hd7 = handle_digit.clone();
-    let hd8 = handle_digit.clone();
-    let hd9 = handle_digit.clone();
-    let hd0 = handle_digit.clone();
 
     view! {
-        <div class="app" tabindex="-1" node_ref=login_ref on:keydown=on_keydown>
-            <header class="mixer-header">
-                <button data-control="login-back" class="back-btn" on:click=move |_| { navigate_back("/", Default::default()); }>
-                    "\u{2190}"
-                </button>
-                <h1>"IEM Mixer"</h1>
-                <div style="width: 40px"></div>
-            </header>
-            <main class="main">
-                <div class="login-container">
-                    <div class="login-box">
-                        <h2>"Enter PIN"</h2>
-                        <p class="subtitle">{move || {
-                            let m = member();
-                            if m.is_empty() {
-                                "Enter your PIN".to_string()
-                            } else {
-                                format!("PIN for {}", m)
-                            }
-                        }}</p>
-
-                        // PIN dots
-                        <div class="pin-display">
-                            {move || {
-                                let len = pin.get().len();
-                                let has_error = error.get().is_some();
-                                (0..4).map(|i| {
-                                    let class = if has_error {
-                                        "pin-dot error"
-                                    } else if i < len {
-                                        "pin-dot filled"
-                                    } else {
-                                        "pin-dot"
-                                    };
-                                    view! { <div class=class></div> }
-                                }).collect::<Vec<_>>()
-                            }}
-                        </div>
-
-                        // Numpad
-                        <div class="numpad">
-                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd1('1') disabled=loading>"1"</button>
-                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd2('2') disabled=loading>"2"</button>
-                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd3('3') disabled=loading>"3"</button>
-                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd4('4') disabled=loading>"4"</button>
-                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd5('5') disabled=loading>"5"</button>
-                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd6('6') disabled=loading>"6"</button>
-                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd7('7') disabled=loading>"7"</button>
-                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd8('8') disabled=loading>"8"</button>
-                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd9('9') disabled=loading>"9"</button>
-                            <button
-                                data-control="pin-clear"
-                                class="numpad-btn clear"
-                                on:click=move |_| {
-                                    let _ = set_error.try_set(None);
-                                    let _ = set_pin.try_set(String::new());
-                                }
-                                disabled=loading
-                            >"CLR"</button>
-                            <button data-control="pin-digit" class="numpad-btn" on:click=move |_| hd0('0') disabled=loading>"0"</button>
-                            <button
-                                data-control="pin-backspace"
-                                class="numpad-btn backspace"
-                                on:click=move |_| {
-                                    let _ = set_error.try_set(None);
-                                    let _ = set_pin.try_update(|p| { p.pop(); });
-                                }
-                                disabled=loading
-                            >"\u{232B}"</button>
-                        </div>
-
-                        // Error message
-                        {move || error.get().map(|e| view! {
-                            <p class="login-error">{e}</p>
-                        })}
-                    </div>
-                </div>
-            </main>
-        </div>
+        <div node_ref=page>{pin_page}</div>
+        <button
+            data-control="login-back"
+            class="ws-key login-back"
+            aria-label="To the members"
+            on:click=move |_| back("/", Default::default())
+        >
+            "\u{2190}"
+        </button>
     }
 }
 
@@ -204,6 +83,51 @@ fn way_on(next: Option<String>) -> String {
             && !to.contains(|c: char| c == '\\' || c.is_control())
     })
     .unwrap_or_else(|| "/".into())
+}
+
+/// wstack's look is one for a whole page: the letters of its `body`, every
+/// `button` and `input`. The other pages have a look of their own, so it is
+/// there only as long as the login is.
+fn wear_look(is_on: bool) {
+    thread_local! {
+        static SHEET: OnceCell<Option<web_sys::CssStyleSheet>> = const { OnceCell::new() };
+    }
+    SHEET.with(|sheet| {
+        let sheet = sheet.get_or_init(|| {
+            look();
+            // It puts its sheet after all others. An older browser knows no
+            // such list, and shows the page without the look.
+            let sheets: js_sys::Array = JsValue::from(document().adopted_style_sheets())
+                .dyn_into()
+                .ok()?;
+            sheets.iter().last()?.dyn_into().ok()
+        });
+        if let Some(sheet) = sheet {
+            sheet.set_disabled(!is_on);
+        }
+    });
+}
+
+/// Gives wstack's keys their ids in the usage log (#150).
+fn name_keys(page: &web_sys::Element) {
+    let Ok(keys) = page.query_selector_all("[role=group] button") else {
+        return;
+    };
+    for key in (0..keys.length()).filter_map(|n| keys.get(n)) {
+        if let Ok(key) = key.dyn_into::<web_sys::Element>() {
+            let id = key_id(key.get_attribute("aria-label").as_deref());
+            let _ = key.set_attribute("data-control", id);
+        }
+    }
+}
+
+/// The id of the key that a reader calls `called`; a digit has no such name.
+fn key_id(called: Option<&str>) -> &'static str {
+    match called {
+        Some("Clear") => "pin-clear",
+        Some("Back") => "pin-backspace",
+        _ => "pin-digit",
+    }
 }
 
 #[cfg(test)]
@@ -229,5 +153,12 @@ mod tests {
         ] {
             assert_eq!(to(other), "/", "{other:?}");
         }
+    }
+
+    #[test]
+    fn every_digit_is_one_control() {
+        assert_eq!(key_id(None), "pin-digit");
+        assert_eq!(key_id(Some("Clear")), "pin-clear");
+        assert_eq!(key_id(Some("Back")), "pin-backspace");
     }
 }

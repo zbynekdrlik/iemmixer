@@ -1589,7 +1589,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.6.3",
+ "socket2 0.5.10",
  "system-configuration",
  "tokio",
  "tower-service",
@@ -5154,6 +5154,12 @@ dependencies = [
 name = "wstack-look"
 version = "0.10.0"
 source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.10.0#92ec0b44187e224d7b22bc6dd8906b2a6e23e290"
+dependencies = [
+ "js-sys",
+ "leptos",
+ "wasm-bindgen",
+ "web-sys",
+]
 
 [[package]]
 name = "x509-parser"

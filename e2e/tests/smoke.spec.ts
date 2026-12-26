@@ -1,5 +1,6 @@
 import { ENGINEER_PIN, MEMBER_PIN } from "./support/pins";
 import { test, expect } from "./support/fixtures";
+import { back, isReady } from "./support/pin-page";
 import { tryLogin } from "./support/session";
 
 
@@ -43,6 +44,8 @@ test.describe("Smoke Tests - Must All Pass", () => {
   test("login page is accessible", async ({ page }) => {
     const response = await page.goto("/login");
     expect(response?.status()).toBe(200);
+    await isReady(page);
+    await expect(page.getByText("Enter your PIN")).toBeVisible();
   });
 
   test("API members endpoint returns JSON", async ({ request }) => {
@@ -64,7 +67,8 @@ test.describe("Smoke Tests - Must All Pass", () => {
     const single = await page.goto("/unknown-route-12345");
     expect(single?.status()).toBe(200);
     expect(single?.headers()["content-type"]).toContain("text/html");
-    await expect(page.locator(".app").first()).toBeVisible();
+    await isReady(page);
+    expect(new URL(page.url()).pathname).toBe("/login");
 
     // A deeper path is the router's not-found page, still served as the app.
     const nested = await page.goto("/unknown/route-12345");
@@ -169,12 +173,11 @@ test.describe("UX Polish - Issue #3: Login Back Button", () => {
     await page.waitForLoadState("domcontentloaded");
 
     // Back button should be visible
-    const backBtn = page.locator(".back-btn");
+    const backBtn = back(page);
     await expect(backBtn).toBeVisible({ timeout: 10000 });
 
-    // Header should show "IEM Mixer"
-    const header = page.locator(".mixer-header h1");
-    await expect(header).toContainText("IEM Mixer");
+    // The page is titled with the application
+    await expect(page.getByRole("heading")).toHaveText("IEM Mixer");
 
     // Click back button — should navigate to landing page
     await backBtn.click();
