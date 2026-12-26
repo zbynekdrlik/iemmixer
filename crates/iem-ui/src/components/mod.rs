@@ -9,6 +9,7 @@ pub mod confirm_dialog;
 pub mod console_section;
 pub mod eq_modal;
 pub mod fader;
+pub(crate) mod grip;
 pub mod limiter_modal;
 pub mod lineup_notice;
 pub mod lineup_switch;

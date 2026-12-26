@@ -97,6 +97,11 @@ exclude_re = [
   # in tested helpers (e.g. dragged_pan, is_foreign_mixer, member_has_photo).
   # Fader: `!is_animating` guards in the touchend/touchcancel handlers.
   "iem-ui/src/components/fader\\.rs.* in Fader$",
+  # The finger on a control: reading a TouchEvent. What it means is the
+  # mutated `State`; e2e/tests/touch.spec.ts drives one and two fingers.
+  "iem-ui/src/components/grip\\.rs.*(replace (control|fingers|pointer) |\\bGrip::| in fingers$)",
+  # The meters' requestAnimationFrame loop; each bar's step is tested.
+  "iem-ui/src/components/meter\\.rs.*replace (register_meter|tick_all_meters) ",
   # AlertToast / AlertButton / TalkButton: WebSocket `ready_state() == OPEN`
   # checks and `document.hidden` in click, pointer and visibility handlers.
   "iem-ui/src/components/alert_toast\\.rs.* in AlertToast$",

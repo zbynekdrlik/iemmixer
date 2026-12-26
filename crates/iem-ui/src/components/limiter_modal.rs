@@ -3,11 +3,16 @@
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 
+use super::grip::{DoubleTap, Grip, Move, Press};
+
 /// Activation delay in ms — matches fader.rs pattern
 const ACTIVATION_DELAY_MS: u32 = 150;
 
-/// Double-tap detection window (ms)
-const DOUBLE_TAP_MS: f64 = 500.0;
+/// Two taps that take the limiter to -6 dB, wherever on it they are
+const DOUBLE_TAP: DoubleTap = DoubleTap {
+    within_ms: 500.0,
+    within_px: f64::INFINITY,
+};
 
 /// Default limit in normalized units: -6 dB → norm = 0.0
 const DEFAULT_NORM: f32 = 0.0;
@@ -191,10 +196,9 @@ fn LimiterSlider(
     let track_ref = NodeRef::<leptos::html::Div>::new();
 
     // Shared state for activation delay and relative drag
-    let start_x = std::rc::Rc::new(std::cell::Cell::new(0.0_f64));
+    let grip = Grip::new();
     let start_norm = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
     let activation_timer = std::rc::Rc::new(std::cell::Cell::new(None::<i32>));
-    let last_tap_time = std::rc::Rc::new(std::cell::Cell::new(0.0_f64));
 
     // Sync from server when not dragging
     Effect::new(move |_| {
@@ -204,13 +208,31 @@ fn LimiterSlider(
         }
     });
 
-    let start_x_down = start_x.clone();
     let start_norm_down = start_norm.clone();
     let activation_timer_down = activation_timer.clone();
-    let last_tap_clone = last_tap_time.clone();
 
+    // Nothing holds it any more
+    let let_go = move || {
+        // Cancel activation timer if still pending
+        if let Some(id) = activation_timer.take()
+            && let Some(w) = web_sys::window()
+        {
+            w.clear_timeout_with_handle(id);
+        }
+        let _ = set_is_activating.try_set(false);
+        let _ = set_is_active.try_set(false);
+    };
+
+    let let_go_move = let_go.clone();
+    let let_go_down = let_go.clone();
     let handle_pointerdown = move |ev: web_sys::PointerEvent| {
         ev.prevent_default();
+        let now = web_sys::js_sys::Date::now();
+        let press = grip.pointer_press(&ev, now, Some(DOUBLE_TAP));
+        if press == Press::Second {
+            return;
+        }
+        let_go_down();
 
         // Capture pointer
         if let Some(el) = track_ref.get() {
@@ -218,15 +240,10 @@ fn LimiterSlider(
             let _ = target.set_pointer_capture(ev.pointer_id());
         }
 
-        // Store start position for relative movement
-        start_x_down.set(ev.client_x() as f64);
+        // Store start value for relative movement
         start_norm_down.set(local_norm.get_untracked());
 
-        // Double-tap detection
-        let now = web_sys::js_sys::Date::now();
-        let prev = last_tap_clone.get();
-        last_tap_clone.set(now);
-        if now - prev < DOUBLE_TAP_MS {
+        if press == Press::Double {
             // Double-tap → reset to default (-6 dB = norm 0.0)
             let _ = set_local_norm.try_set(DEFAULT_NORM);
             on_change.run(("limit".to_string(), DEFAULT_NORM));
@@ -249,12 +266,17 @@ fn LimiterSlider(
         }
     };
 
-    let start_x_move = start_x.clone();
     let start_norm_move = start_norm.clone();
 
     let handle_pointermove = move |ev: web_sys::PointerEvent| {
-        if !is_active.get_untracked() {
-            return;
+        let all = match grip.pointer_moved(&ev, is_active.try_get_untracked().unwrap_or(false)) {
+            // Nothing scrolls from here (`touch-action: none`)
+            Move::Other | Move::Early | Move::Scroll => return,
+            Move::Drag { all, .. } => all,
+        };
+        // Let go where the page did not see it (see fader.rs)
+        if ev.buttons() & 1 == 0 {
+            return let_go_move();
         }
         ev.prevent_default();
 
@@ -265,29 +287,24 @@ fn LimiterSlider(
                 return;
             }
 
-            // Relative movement: delta from start position
-            let delta_px = ev.client_x() as f64 - start_x_move.get();
-            let delta_norm = (delta_px / width) as f32;
+            // Relative movement: from where it was taken
+            let delta_norm = (all / width) as f32;
             let new_norm = (start_norm_move.get() + delta_norm).clamp(0.0, 1.0);
 
+            // Against an end nothing moves
+            if new_norm == local_norm.get_untracked() {
+                return;
+            }
             let _ = set_local_norm.try_set(new_norm);
             on_change.run(("limit".to_string(), new_norm));
         }
     };
 
-    let activation_timer_up = activation_timer.clone();
-
     let handle_pointerup = move |ev: web_sys::PointerEvent| {
-        // Cancel activation timer if still pending
-        if let Some(id) = activation_timer_up.get() {
-            if let Some(w) = web_sys::window() {
-                w.clear_timeout_with_handle(id);
-            }
-            activation_timer_up.set(None);
+        if !grip.pointer_ended(&ev) {
+            return;
         }
-
-        let _ = set_is_activating.try_set(false);
-        let _ = set_is_active.try_set(false);
+        let_go();
 
         if let Some(el) = track_ref.get() {
             let target: &web_sys::Element = &el;
@@ -315,7 +332,8 @@ fn LimiterSlider(
                 data-gesture="double-tap"
                 on:pointerdown=handle_pointerdown
                 on:pointermove=handle_pointermove
-                on:pointerup=handle_pointerup
+                on:pointerup=handle_pointerup.clone()
+                on:pointercancel=handle_pointerup
             >
                 <div class="limiter-slider-fill" style=move || format!("width:{}%", pct()) />
                 <div class="limiter-slider-thumb" style=move || format!("left:{}%", pct()) />

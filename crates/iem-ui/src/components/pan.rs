@@ -14,14 +14,16 @@ use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlInputElement, TouchEvent};
 
+use super::grip::{DoubleTap, Grip, Move, Press};
+
 /// Activation delay in milliseconds — reduced from 300ms for snappier stage feel
 const ACTIVATION_DELAY_MS: u32 = 150;
 
-/// Maximum time between taps for double-tap detection (ms)
-const DOUBLE_TAP_MS: f64 = 500.0;
-
-/// Maximum distance between taps for double-tap detection (px)
-const DOUBLE_TAP_DISTANCE_PX: f64 = 30.0;
+/// Two taps that take the pan to the centre
+const DOUBLE_TAP: DoubleTap = DoubleTap {
+    within_ms: 500.0,
+    within_px: 30.0,
+};
 
 /// Time window to ignore synthesized mouse events after touch (ms)
 const TOUCH_MOUSE_GUARD_MS: f64 = 500.0;
@@ -36,11 +38,10 @@ const ANIMATION_STEP: f32 = 0.02;
 const ANIMATION_TARGET: f32 = 0.5;
 
 /// Pan after a relative drag: the value saved at touch start moves by the
-/// finger's travel as a fraction of the slider width (the width spans the
-/// whole 0.0–1.0 range), clamped to that range.
-fn dragged_pan(saved: f32, base_x: f64, current_x: f64, width: f64) -> f32 {
-    let delta_ratio = (current_x - base_x) / width;
-    (saved + delta_ratio as f32).clamp(0.0, 1.0)
+/// finger's whole travel as a fraction of the slider width (the width spans
+/// the whole 0.0–1.0 range), clamped to that range.
+fn dragged_pan(saved: f32, travel: f64, width: f64) -> f32 {
+    (saved + (travel / width) as f32).clamp(0.0, 1.0)
 }
 
 /// Horizontal pan slider component with touch-safe activation
@@ -70,19 +71,11 @@ pub fn PanKnob(
     let timeout_handle: Rc<RefCell<Option<gloo_timers::callback::Timeout>>> =
         Rc::new(RefCell::new(None));
 
-    // Store initial touch position for relative movement
-    let touch_start_x: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
-    let touch_start_y: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
-
-    // Latest finger position — baseline for relative movement after activation
-    let move_base_x: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
+    // The finger on it
+    let grip = Grip::new();
 
     // Timestamp of last touch event — guards against synthesized mouse events
     let last_touch_time: Rc<RefCell<f64>> = Rc::new(RefCell::new(0.0));
-
-    // Double-tap detection state
-    let last_tap_time: Rc<RefCell<f64>> = Rc::new(RefCell::new(0.0));
-    let last_tap_x: Rc<RefCell<f64>> = Rc::new(RefCell::new(0.0));
 
     // Animation state
     let animation_handle: Rc<RefCell<Option<gloo_timers::callback::Interval>>> =
@@ -155,6 +148,15 @@ pub fn PanKnob(
     let start_animation_ts = start_animation.clone();
     let start_animation_dbl = start_animation;
 
+    // Another tab takes the control away on its way to the centre: the timer would go on
+    // and read what is gone, which ends the whole page.
+    let running = StoredValue::new_local(animation_handle.clone());
+    on_cleanup(move || {
+        if let Some(running) = running.try_get_value() {
+            running.borrow_mut().take();
+        }
+    });
+
     // --- Helper: cancel animation (called on touch/mouse interrupt) ---
     let cancel_animation = {
         let animation_handle_cancel = animation_handle.clone();
@@ -178,61 +180,29 @@ pub fn PanKnob(
     let timeout_handle_tm = timeout_handle.clone();
     let timeout_handle_te = timeout_handle;
 
-    let touch_start_x_ts = touch_start_x.clone();
-    let touch_start_x_tm = touch_start_x.clone();
-    // touch_start_x consumed by touchend
-
-    let touch_start_y_ts = touch_start_y.clone();
-    let touch_start_y_tm = touch_start_y.clone();
-    // touch_start_y consumed by touchend
-
-    let move_base_x_ts = move_base_x.clone();
-    let move_base_x_tm = move_base_x.clone();
-    let move_base_x_te = move_base_x; // consumed by touchend (last user)
-
     let last_touch_time_ts = last_touch_time.clone();
     let last_touch_time_te = last_touch_time.clone();
     let last_touch_time_input = last_touch_time; // consumed by handle_input (last user)
-
-    let last_tap_time_start = last_tap_time.clone();
-    let last_tap_x_start = last_tap_x.clone();
 
     // Touch start: check for double-tap, then begin activation countdown
     let handle_touchstart = move |ev: TouchEvent| {
         let now = js_sys::Date::now();
         *last_touch_time_ts.borrow_mut() = now;
 
-        // Cancel any running animation first
+        let press = grip.press(&ev, now, Some(DOUBLE_TAP));
+        if press == Press::Second {
+            return;
+        }
+        // Cancel any running animation first, and a hold whose end was never told
         cancel_animation_ts();
+        *timeout_handle_ts.borrow_mut() = None;
+        let _ = set_is_activated.try_set(false);
 
-        if let Some(touch) = ev.touches().get(0) {
-            let x = touch.client_x() as f64;
-            let y = touch.client_y() as f64;
-
-            // Check for double-tap: two taps within time and distance thresholds
-            let prev_time = *last_tap_time_start.borrow();
-            let prev_x = *last_tap_x_start.borrow();
-            let dt = now - prev_time;
-            let dx = (x - prev_x).abs();
-
-            if dt < DOUBLE_TAP_MS && dx < DOUBLE_TAP_DISTANCE_PX && prev_time > 0.0 {
-                // Double-tap detected → start animation to center
-                ev.prevent_default();
-                // Reset tap tracking
-                *last_tap_time_start.borrow_mut() = 0.0;
-                let _ = set_is_touch_interaction.try_set(true);
-                start_animation_ts();
-                return;
-            }
-
-            // Record this tap for potential double-tap
-            *last_tap_time_start.borrow_mut() = now;
-            *last_tap_x_start.borrow_mut() = x;
-
-            // Store initial touch position for relative movement
-            *touch_start_x_ts.borrow_mut() = Some(x);
-            *touch_start_y_ts.borrow_mut() = Some(y);
-            *move_base_x_ts.borrow_mut() = Some(x);
+        if press == Press::Double {
+            ev.prevent_default();
+            let _ = set_is_touch_interaction.try_set(true);
+            start_animation_ts();
+            return;
         }
 
         // Mark as touch interaction and save current value
@@ -258,41 +228,21 @@ pub fn PanKnob(
 
     // Touch move: relative positioning after activation
     let handle_touchmove = move |ev: TouchEvent| {
-        if let Some(touch) = ev.touches().get(0) {
-            let current_x = touch.client_x() as f64;
-            let current_y = touch.client_y() as f64;
-
-            // Check if movement is mostly vertical (scrolling intent)
-            if let (Some(start_x), Some(start_y)) =
-                (*touch_start_x_tm.borrow(), *touch_start_y_tm.borrow())
-            {
-                let dx = (current_x - start_x).abs();
-                let dy = (current_y - start_y).abs();
-
-                if dy > dx + 10.0 && !is_activated.get() {
-                    *timeout_handle_tm.borrow_mut() = None;
-                    let _ = set_is_pending.try_set(false);
-                    return;
-                }
+        match grip.moved(&ev, is_activated.try_get_untracked().unwrap_or(false)) {
+            Move::Other | Move::Early => {}
+            Move::Scroll => {
+                *timeout_handle_tm.borrow_mut() = None;
+                let _ = set_is_pending.try_set(false);
             }
+            Move::Drag { all, .. } => {
+                // Pan is activated - prevent scroll and use RELATIVE positioning
+                ev.prevent_default();
 
-            if !is_activated.get() {
-                // Pre-activation: track latest position for clean baseline
-                *move_base_x_tm.borrow_mut() = Some(current_x);
-                return;
-            }
-
-            // Pan is activated - prevent scroll and use RELATIVE positioning
-            ev.prevent_default();
-
-            if let Some(target) = ev.target()
-                && let Ok(input) = target.dyn_into::<HtmlInputElement>()
-            {
-                let rect = input.get_bounding_client_rect();
-
-                if let Some(base_x) = *move_base_x_tm.borrow() {
-                    let new_value =
-                        dragged_pan(saved_value.get_untracked(), base_x, current_x, rect.width());
+                if let Some(target) = ev.target()
+                    && let Ok(input) = target.dyn_into::<HtmlInputElement>()
+                {
+                    let width = input.get_bounding_client_rect().width();
+                    let new_value = dragged_pan(saved_value.get_untracked(), all, width);
                     let _ = set_local_value.try_set(new_value);
                     input.set_value(&format!("{}", (new_value * 100.0) as i32));
                     on_change_touch.run(new_value);
@@ -329,16 +279,16 @@ pub fn PanKnob(
         on_change_input.run(new_value);
     };
 
-    // Touch end: reset state
-    let handle_touchend = move |_ev: TouchEvent| {
+    // Touch end, or the browser took the finger: reset state
+    let handle_touchend = move |ev: TouchEvent| {
         *last_touch_time_te.borrow_mut() = js_sys::Date::now();
+        if !grip.ended(&ev) {
+            return;
+        }
         *timeout_handle_te.borrow_mut() = None;
         let _ = set_is_pending.try_set(false);
         let _ = set_is_activated.try_set(false);
         let _ = set_is_touch_interaction.try_set(false);
-        *touch_start_x.borrow_mut() = None;
-        *touch_start_y.borrow_mut() = None;
-        *move_base_x_te.borrow_mut() = None;
     };
 
     // Desktop double-click to animate to center
@@ -370,12 +320,8 @@ pub fn PanKnob(
                 on:input=handle_input
                 on:touchstart=handle_touchstart
                 on:touchmove=handle_touchmove
-                on:touchend=handle_touchend
-                on:touchcancel=move |_| {
-                    let _ = set_is_pending.try_set(false);
-                    let _ = set_is_activated.try_set(false);
-                    let _ = set_is_touch_interaction.try_set(false);
-                }
+                on:touchend=handle_touchend.clone()
+                on:touchcancel=handle_touchend
                 on:dblclick=handle_dblclick
                 title="Pan (double-tap to center)"
             />
@@ -401,13 +347,13 @@ mod tests {
 
     #[test]
     fn a_drag_moves_the_pan_by_the_travelled_share_of_the_width() {
-        assert_eq!(dragged_pan(0.5, 100.0, 150.0, 200.0), 0.75);
-        assert_eq!(dragged_pan(0.5, 150.0, 100.0, 200.0), 0.25);
+        assert_eq!(dragged_pan(0.5, 50.0, 200.0), 0.75);
+        assert_eq!(dragged_pan(0.5, -50.0, 200.0), 0.25);
     }
 
     #[test]
     fn a_drag_stops_at_the_ends() {
-        assert_eq!(dragged_pan(0.9, 0.0, 100.0, 100.0), 1.0);
-        assert_eq!(dragged_pan(0.1, 100.0, 0.0, 100.0), 0.0);
+        assert_eq!(dragged_pan(0.9, 100.0, 100.0), 1.0);
+        assert_eq!(dragged_pan(0.1, -100.0, 100.0), 0.0);
     }
 }
