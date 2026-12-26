@@ -642,7 +642,32 @@ async fn a_flood_of_refusals_does_not_fill_the_log() {
 
 // ---- Open sockets ----
 
-pub(crate) type Socket = tungstenite::WebSocket<std::net::TcpStream>;
+pub(crate) type Socket = tungstenite::WebSocket<Wire>;
+
+/// A connection that still reads what came once the other end has closed it,
+/// as a browser's does: tungstenite answers an earlier ping first, and that
+/// answer finds nobody there.
+pub(crate) struct Wire(std::net::TcpStream);
+
+impl std::io::Read for Wire {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl std::io::Write for Wire {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        use std::io::ErrorKind::{BrokenPipe, ConnectionReset};
+        match self.0.write(buf) {
+            Err(e) if matches!(e.kind(), BrokenPipe | ConnectionReset) => Ok(buf.len()),
+            written => written,
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
 
 /// The API on a port of its own.
 pub(crate) async fn served(state: &AppState) -> u16 {
@@ -674,7 +699,7 @@ pub(crate) async fn open(port: u16, path: &str, headers: &[(&str, &str)]) -> Res
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        match tungstenite::client(request, stream) {
+        match tungstenite::client(request, Wire(stream)) {
             Ok((socket, _)) => Ok(socket),
             Err(HandshakeError::Failure(tungstenite::Error::Http(resp))) => {
                 Err(resp.status().as_u16())
@@ -901,4 +926,29 @@ async fn a_login_is_json() {
     let resp = api.clone().oneshot(request).await.unwrap();
     assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert!(resp.headers().get("set-cookie").is_none());
+}
+
+/// The close is read although an answer to a ping before it finds nobody.
+#[tokio::test]
+async fn a_close_behind_a_ping_is_read_after_the_other_end_went() {
+    use tungstenite::Message;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (gone, went) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut server = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+        for ping in [1, 2, 3] {
+            server.send(Message::Ping(vec![ping].into())).unwrap();
+        }
+        let frame = tungstenite::protocol::CloseFrame {
+            code: 4004.into(),
+            reason: "".into(),
+        };
+        server.send(Message::Close(Some(frame))).unwrap();
+        drop(server);
+        gone.send(()).unwrap();
+    });
+    let socket = open(port, "/", &[]).await.unwrap();
+    went.recv().unwrap();
+    assert_eq!(close_code(socket).await, 4004);
 }
