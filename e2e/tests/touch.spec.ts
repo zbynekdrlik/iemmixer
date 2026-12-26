@@ -239,6 +239,25 @@ test.describe("Fingers (#190)", () => {
     await fingers.up(1);
   });
 
+  test("a pan moved meanwhile does not open a held fader to the server", async ({ page }) => {
+    const fingers = await Fingers.on(page);
+    const at = await centre(fader(page, "mic3"));
+    const pan = await centre(strip(page, "mic3").locator(".pan-slider"));
+    await fingers.to(1, at);
+    await fingers.to(2, pan);
+    await page.waitForTimeout(HELD_MS);
+    await fingers.to(2, right(pan, pan.width / 5));
+    await fingers.up(2);
+    // Longer than the guard after a release.
+    await page.waitForTimeout(1_000);
+    desk.send({ cmd: "SetLevel", id: "mic3", level_db: 6 });
+    desk.send({ cmd: "SetLevel", id: "mic2", level_db: -10 });
+    await expect.poll(() => level(page, "mic2")).toBe(-10);
+    await fingers.up(1);
+    await page.waitForTimeout(100);
+    expect(await level(page, "mic3")).toBe(LEVEL.mic3);
+  });
+
   test("a pan goes with its own finger, and not after the browser took it", async ({ page }) => {
     const fingers = await Fingers.on(page);
     const pan = strip(page, "mic3").locator(".pan-slider");
