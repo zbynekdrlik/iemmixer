@@ -5,7 +5,7 @@ use std::cell::OnceCell;
 
 use leptos::html::Div;
 use leptos::prelude::*;
-use leptos_router::hooks::{use_location, use_navigate, use_query_map};
+use leptos_router::hooks::{use_navigate, use_query_map};
 use wasm_bindgen::{JsCast, JsValue};
 use wstack_look::page::{PinPage, look};
 
@@ -20,18 +20,12 @@ pub fn LoginPage() -> impl IntoView {
     on_cleanup(|| wear_look(false));
 
     let query = use_query_map();
-    let path = use_location().pathname;
-    // Whose PIN, and where to. Leaving changes the address before the page
-    // goes: what was asked for stays until then.
-    let asked = Memo::new(move |before: Option<&(String, String)>| match before {
-        Some(before) if path.get() != "/login" => before.clone(),
-        _ => query.with(|q| (q.get("member").unwrap_or_default(), way_on(q.get("next")))),
-    });
     let navigate = use_navigate();
     let back = navigate.clone();
 
     let pin_page = move || {
-        let (member, next) = asked.get();
+        let (member, next) =
+            query.with(|q| (q.get("member").unwrap_or_default(), way_on(q.get("next"))));
         let under = if member.is_empty() {
             "Enter your PIN".to_string()
         } else {

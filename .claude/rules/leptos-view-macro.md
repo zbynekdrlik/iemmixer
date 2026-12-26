@@ -21,7 +21,7 @@ Effects run after the turn, in the order they were woken. A write that unmounts 
 
 - An event handler runs in its component's scope: a signal made in one lives until the component goes, no longer.
 - `prop:value` reaches the element in a microtask of its own, after the effects of the turn.
-- Navigating to the address that is open adds nothing to the history.
+- Navigating to the address that the router itself went to last adds nothing to the history.
 
 ## A control that a finger drags asks `Grip` (`components/grip.rs`, #190)
 

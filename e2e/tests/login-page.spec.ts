@@ -143,19 +143,20 @@ test.describe("without the server", () => {
     await open(page);
     let loads = 0;
     page.on("load", () => (loads += 1));
-    let isOlder = true;
-    // Such a server answers the question who is in with the page.
-    await page.route(/\/api\/session$/, (route) =>
-      isOlder ? route.fulfill({ status: 200, contentType: "text/html", body: "<html></html>" }) : route.continue(),
-    );
-    await tries(page, async (route) => {
-      await route.fulfill({ status: 502 });
-      // The page asks at once, and then loads.
-      setTimeout(() => (isOlder = false), 500);
+    // Such a server answers the question who is in with the page. This one
+    // asks twice, who and whether that was the page, and then loads.
+    let asked = 0;
+    await page.route(/\/api\/session$/, (route) => {
+      asked += 1;
+      return asked <= 2
+        ? route.fulfill({ status: 200, contentType: "text/html", body: "<html></html>" })
+        : route.continue();
     });
+    await tries(page, (route) => route.fulfill({ status: 502 }));
     await pressPin(page, MEMBER_PIN);
     await expect.poll(() => loads, { timeout: 10_000 }).toBe(1);
     await isReady(page);
+    expect(asked).toBeGreaterThan(2);
     expect(page.url()).toContain(`/login?member=${MEMBER}&next=/${MEMBER}`);
   });
 
@@ -253,4 +254,14 @@ test("the look of the login page is its own: the tiles look as if it was never t
   await page.locator(`a.member-card[href="/${MEMBER}"]`).click();
   await isReady(page);
   await expect(key(page, "1")).toHaveCSS("font-family", /Barlow Condensed/);
+});
+
+test("a login that leads to another member's mixer asks for that PIN, on a page with the same look", async ({ page }) => {
+  await open(page, `/login?member=${MEMBER}&next=/member2`);
+  await pressPin(page, MEMBER_PIN);
+  // The mixer sends on at once: one login page goes, the next one comes.
+  await expect(page.getByText("PIN for member2", { exact: true })).toBeVisible();
+  await isReady(page);
+  await expect(key(page, "1")).toHaveCSS("font-family", /Barlow Condensed/);
+  await expect(key(page, "1")).toHaveAttribute("data-control", "pin-digit");
 });
