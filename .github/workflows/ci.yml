@@ -539,12 +539,12 @@ jobs:
         # this checkout's `git rev-parse --short HEAD`, read when the step
         # above built it (iem-core's build.rs), so the client expects the
         # same HEAD in full. Then 30 s in the box's mode (#10 decision,
-        # 2026-10-07): no PIN, the client signs its own engineer token with
+        # 2026-10-07): no PIN, the client makes its own engineer pass with
         # this server's own JWT secret (secrets/jwt_secret next to the site
-        # file), so a real server reads a token the client signed before any
+        # file), so a real server reads a pass the client made before any
         # box soak does. Then the live run's tokens (#10
-        # 2026-10-08: no band PIN in GitHub): `iem-soakclient token` mints an
-        # engineer and a member9 token from the same secret into new files
+        # 2026-10-08: no band PIN in GitHub): `iem-soakclient token` makes an
+        # engineer and a member9 pass (the login cookie's value) from the same secret into new files
         # (never printed; curl reads each header from a file, so no token is
         # on a command line either), and the real server takes the engineer
         # one at the engineer-only /api/audio/diagnostics (200) and refuses
@@ -586,7 +586,7 @@ jobs:
               || { echo "iem-soakclient token failed for the $who"; exit 1; }
             [ "$minted" = token-written ] || { echo "iem-soakclient token printed something else for the $who"; exit 1; }
             [ ! -s "$tokens/$who.err" ] || { echo "iem-soakclient token wrote to stderr for the $who"; exit 1; }
-            { printf 'Authorization: Bearer '; cat "$tokens/$who"; printf '\n'; } > "$tokens/$who.header"
+            { printf 'Cookie: iemmixer='; cat "$tokens/$who"; printf '\n'; } > "$tokens/$who.header"
           done
           engineer_code="$(curl -sS -o /dev/null -w '%{http_code}' -H "@$tokens/engineer.header" http://127.0.0.1:8080/api/audio/diagnostics)"
           member_code="$(curl -sS -o /dev/null -w '%{http_code}' -H "@$tokens/member.header" http://127.0.0.1:8080/api/audio/diagnostics)"

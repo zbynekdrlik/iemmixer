@@ -1,5 +1,5 @@
 //! The pure core's tests (`lib.rs`): the arguments, the credential and the
-//! engineer token, the build check, the URLs, the gap clock, the event
+//! engineer pass, the build check, the URLs, the gap clock, the event
 //! classes and the summary.
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -142,20 +142,17 @@ fn every_bad_argument_is_a_usage_error() {
 /// A synthetic JWT secret (P6: never a site's).
 pub(crate) const SECRET: &str = "synthetic-jwt-secret";
 
-/// The claims of `token` as the server reads them (the body of
-/// `iem_server::auth::extract_claims`: `iem_core::jwt::decode_hs256` with the
-/// secret's bytes, which checks `exp`). The tests link no server crate:
-/// it embeds the UI's `dist`, and its axum, tokio and argon2 are no
-/// client's. `mint`'s tests read their tokens with it too.
-pub(crate) fn as_server(token: &str, secret: &str) -> Option<iem_core::AuthClaims> {
-    iem_core::jwt::decode_hs256(token, secret.as_bytes(), unix_now()).ok()
-}
-
-pub(crate) fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
+/// Whose pass `value` is to a server with `secret`, asked of the crate that
+/// the server asks, and how many seconds it still lasts. The tests link no
+/// server crate: it embeds the UI's `dist`.
+pub(crate) fn as_server(value: &str, secret: &str) -> Option<(String, u64)> {
+    let dir = tempfile::tempdir().unwrap();
+    let key = iem_core::pass_key::pass_key(secret).unwrap();
+    let login = wstack_login::Login::open(dir.path(), None).unwrap();
+    let name = login.passes(key).who(value)?;
+    let end: u64 = value.split('.').nth(1)?.parse().ok()?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    Some((name, end - now.as_secs()))
 }
 
 #[test]
@@ -211,13 +208,13 @@ fn the_secret_is_the_files_text_trimmed_as_the_server_reads_it() {
         std::fs::write(&path, text).unwrap();
         path
     };
-    // The server writes the key alone and reads it trimmed: the trimmed
-    // text's bytes sign the token.
+    // The server writes the key alone and reads it trimmed: the
+    // passes' key comes from the trimmed text.
     let read = read_secret(&file("jwt_secret", b"  synthetic-jwt-secret\r\n")).unwrap();
     assert_eq!(Some(&read), Secret::from_text(SECRET).as_ref());
-    let token = engineer_token(&read, unix_now(), 60).unwrap();
-    assert!(as_server(&token, SECRET).is_some());
-    assert!(as_server(&token, &format!("  {SECRET}\r\n")).is_none());
+    let pass = engineer_pass(&read, 60).unwrap();
+    assert!(as_server(&pass, SECRET).is_some());
+    assert!(as_server(&pass, &format!("  {SECRET}\r\n")).is_none());
     // Missing, empty, blank, not UTF-8 (the server's read fails there
     // too), a directory: unreadable, and nothing is created.
     let missing = dir.path().join("missing");
@@ -240,27 +237,32 @@ fn the_secret_is_the_files_text_trimmed_as_the_server_reads_it() {
 }
 
 #[test]
-fn the_minted_token_is_the_engineers_as_the_server_issues_it() {
-    let secret = Secret::from_text(SECRET).unwrap();
-    let now = unix_now();
-    let token = engineer_token(&secret, now, 3_600).unwrap();
-    let claims = as_server(&token, SECRET).expect("the server reads it");
-    assert_eq!(claims.sub, "engineer");
-    assert!(claims.engineer);
-    assert_eq!(claims.iat, now);
-    // The run's seconds and the margin.
-    assert_eq!(TOKEN_MARGIN, 600);
-    assert_eq!(claims.exp, now + 3_600 + TOKEN_MARGIN);
-    // HS256, the server's header.
-    let header = iem_core::jwt::header_of(&token).unwrap();
-    assert_eq!(header["alg"], "HS256");
-    // Another secret is refused, and so is a token whose time is over.
-    assert!(as_server(&token, "another-synthetic-secret").is_none());
-    let old = engineer_token(&secret, now - 7_200, 1).unwrap();
-    assert!(as_server(&old, SECRET).is_none());
-    // It goes into the sockets' query as it is.
-    let url_safe = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
-    assert!(token.bytes().all(url_safe), "{token}");
+fn a_run_with_its_own_pass_is_two_hours_at_most() {
+    let run = |seconds: &str| {
+        let mut list = MINIMAL.to_vec();
+        list[3] = seconds;
+        list.extend(["--jwt-secret-file", "secrets/jwt_secret"]);
+        args(&list)
+    };
+    assert_eq!(run("7200").unwrap().seconds, 7_200);
+    let e = run("7201").unwrap_err();
+    assert!(e.contains("--seconds") && e.contains("7200"), "{e}");
+    assert!(!e.contains("secrets"), "{e}");
+}
+
+#[test]
+fn the_cookie_of_a_login_is_sent_back() {
+    let set = "iemmixer=ab12; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000";
+    assert_eq!(cookie_value(set), Some("ab12"));
+    assert_eq!(cookie("ab12"), "iemmixer=ab12");
+    for other in [
+        "iemdev=ab12; Path=/",
+        "iemmixer=; Max-Age=0",
+        "iemmixer",
+        "",
+    ] {
+        assert_eq!(cookie_value(other), None, "{other}");
+    }
 }
 
 #[test]
@@ -408,10 +410,9 @@ fn the_origin_is_the_named_lan_url_or_with_direct_the_base() {
 
 #[test]
 fn the_socket_urls_and_the_listen_start() {
-    let audio = ws_url("http://10.0.0.10:8080", "/ws/audio?token=t");
-    assert_eq!(audio, "ws://10.0.0.10:8080/ws/audio?token=t");
-    assert_eq!(mixer_path("member9", "t"), "/ws/member9?token=t&proto=3");
-    assert_eq!(listen_path("t"), "/ws/audio?token=t");
+    let audio = ws_url("http://10.0.0.10:8080", LISTEN_PATH);
+    assert_eq!(audio, "ws://10.0.0.10:8080/ws/audio");
+    assert_eq!(mixer_path("member9"), "/ws/member9?proto=3");
     let start = listen_start("member9");
     assert_eq!(start, r#"{"cmd":"ListenStart","member_id":"member9"}"#);
 }

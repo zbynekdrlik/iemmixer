@@ -22,6 +22,8 @@ pub fn main() {
     // Which controls are used (#150)
     usage::install();
 
+    auth::drop_old_token();
+
     // Mount the app
     leptos::mount::mount_to_body(router::App);
 

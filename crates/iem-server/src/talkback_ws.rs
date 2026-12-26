@@ -13,14 +13,16 @@ use axum::{
     Json,
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
     extract::{Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use iem_core::ApiError;
 
 use crate::AppState;
-use crate::mixer_ws::{WsQuery, claims_of};
+use crate::login;
+use crate::mixer_ws::WsQuery;
 use crate::talkback_buffer::{FRAME_MS, TalkbackDecoder};
+use crate::ws_alive;
 
 type Reject = (StatusCode, Json<ApiError>);
 
@@ -32,15 +34,10 @@ pub async fn ws_talkback(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     Query(query): Query<WsQuery>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, Reject> {
-    let claims = {
-        let config = state.config.read().await;
-        claims_of(query.token.as_deref(), &config.jwt_secret)?
-    };
-    if !crate::auth::subject_known(&state, &claims) {
-        return Err(crate::auth::subject_gone());
-    }
-    if !claims.engineer {
+    let viewer = login::viewer(&state, &headers)?;
+    if !viewer.engineer {
         return Err((
             StatusCode::FORBIDDEN,
             Json(ApiError::new("FORBIDDEN", "Talkback is engineer-only")),
@@ -54,10 +51,16 @@ pub async fn ws_talkback(
             Json(ApiError::new("TALK_NOT_HELD", "Press Talk first")),
         ));
     }
-    Ok(ws.on_upgrade(move |socket| session(socket, state, id)))
+    Ok(ws.on_upgrade(move |socket| session(socket, state, headers, viewer, id)))
 }
 
-async fn session(mut socket: WebSocket, state: AppState, id: String) {
+async fn session(
+    mut socket: WebSocket,
+    state: AppState,
+    headers: HeaderMap,
+    viewer: crate::view::Viewer,
+    id: String,
+) {
     tracing::info!("Talkback WebSocket connected");
     let metrics = Arc::clone(&state.talkback_metrics);
     metrics.bitrate_kbps.store(96, Ordering::Relaxed);
@@ -93,8 +96,17 @@ async fn session(mut socket: WebSocket, state: AppState, id: String) {
         })
     };
     let mut last = Instant::now();
+    let mut over = std::pin::pin!(login::over(&state, &headers, &viewer));
     loop {
-        match socket.recv().await {
+        let received = tokio::select! {
+            received = socket.recv() => received,
+            () = &mut over => {
+                tracing::info!("the talker's login is over: closing");
+                let _ = ws_alive::within(ws_alive::CLOSE_WITHIN, socket.send(login::signed_out())).await;
+                break;
+            }
+        };
+        match received {
             Some(Ok(Message::Binary(data))) => {
                 let now = Instant::now();
                 metrics.packets_in.fetch_add(1, Ordering::Relaxed);

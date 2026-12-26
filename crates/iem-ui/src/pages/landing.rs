@@ -5,7 +5,6 @@ use leptos_router::hooks::use_navigate;
 use wasm_bindgen::JsCast;
 
 use crate::api::{MemberInfo, get_members_with_timeout};
-use crate::auth::{get_auth, is_token_expired};
 
 /// Load state for the landing page
 #[derive(Clone)]
@@ -21,21 +20,20 @@ pub fn LandingPage() -> impl IntoView {
     let navigate = use_navigate();
 
     // Auto-redirect: remember the last login, get to the mixer ASAP
-    // (reaperiem#84): a valid token goes straight to that profile's mixer.
-    // An expired or missing one shows the profile grid and never jumps to a
+    // (reaperiem#84): whoever is in goes straight to that profile's mixer.
+    // Nobody in shows the profile grid and never jumps to a
     // PIN page (#138): the remembered profile may be the engineer's (someone
     // once logged in as the engineer on this phone), and a musician then
     // types their own PIN on the engineer's page. The sessionStorage flag
     // prevents a re-redirect when the user navigates back.
     Effect::new(move |_| {
-        if let Some(auth) = get_auth() {
+        if let Some(session) = crate::auth::session() {
             let window = web_sys::window().unwrap();
             if let Ok(Some(storage)) = window.session_storage()
                 && storage.get_item("iem_redirected").ok().flatten().is_none()
-                && !is_token_expired()
             {
                 let _ = storage.set_item("iem_redirected", "1");
-                navigate(&format!("/{}", auth.member), Default::default());
+                navigate(&format!("/{}", session.member), Default::default());
             }
         }
     });
@@ -103,7 +101,7 @@ pub fn LandingPage() -> impl IntoView {
 
 /// Network error component with retry button
 #[component]
-fn NetworkError(error: String, on_retry: impl Fn(()) + 'static) -> impl IntoView {
+pub fn NetworkError(error: String, on_retry: impl Fn(()) + 'static) -> impl IntoView {
     let is_timeout = error == "NETWORK_TIMEOUT";
 
     view! {

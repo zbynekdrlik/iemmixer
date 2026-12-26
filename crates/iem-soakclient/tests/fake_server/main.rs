@@ -6,7 +6,7 @@
 //! Timing is asserted only from below (a wait that must have happened) or
 //! against the run's own measured length, never as a fixed sleep. A run
 //! that must end early is a 30 s run waited for 5 or 6 s. The client's own
-//! engineer token (`--jwt-secret-file`) is tested in [`token`].
+//! engineer pass (`--jwt-secret-file`) is tested in [`token`].
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -16,7 +16,6 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use iem_core::AuthClaims;
 use iem_soakclient::net::{Limits, run};
 use iem_soakclient::{Args, Credential, PIN_ENV, Reason, Summary, write_summary};
 use serde_json::json;
@@ -24,11 +23,11 @@ use tungstenite::{Message, WebSocket};
 
 mod token;
 
-/// The engineer's PIN the fake accepts, and the token it issues.
+/// The engineer's PIN the fake accepts, and the login it gives.
 const PIN: &str = "1234";
-const TOKEN: &str = "T";
+const LOGIN: &str = "ab12";
 /// A synthetic JWT secret (P6: never a site's): with it, the fake also
-/// takes an engineer token signed with it, as the server does.
+/// takes an engineer pass made with it, as the server does.
 const SECRET: &str = "synthetic-jwt-secret";
 /// The build the client is told to expect, the short hash the fake's
 /// `/api/version` names it by (`git_hash`, as `git rev-parse --short`
@@ -37,8 +36,8 @@ const BUILD: &str = "0123456789abcdef0123456789abcdef01234567";
 const SHORT: &str = "0123456";
 const OTHER: &str = "fedcba9876543210fedcba9876543210fedcba98";
 /// The two sockets, as the client must ask for them.
-const MIXER: &str = "/ws/member9?token=T&proto=3";
-const LISTEN: &str = "/ws/audio?token=T";
+const MIXER: &str = "/ws/member9?proto=3";
+const LISTEN: &str = "/ws/audio";
 const START: &str = r#"{"cmd":"ListenStart","member_id":"member9"}"#;
 const STOP: &str = r#"{"cmd":"ListenStop"}"#;
 /// The fake's reads and writes wait at most this long.
@@ -73,8 +72,8 @@ struct Script {
     /// nothing more and holds the connection for `WAIT`: the client's Close
     /// is never answered.
     deaf_after_stop: bool,
-    /// The server's JWT secret: the sockets also take an engineer token
-    /// signed with it ([`claims`]), besides the login's `TOKEN`.
+    /// The server's JWT secret: the sockets also take an engineer pass
+    /// made with it ([`pass_of`]), besides `LOGIN`.
     secret: Option<&'static str>,
 }
 
@@ -101,6 +100,8 @@ struct Fake {
     /// What the client sent on its sockets after `ListenStart`, as
     /// "<socket> <text>".
     heard: mpsc::Receiver<String>,
+    /// The cookie of every socket, as `<socket> <value>`.
+    cookies: mpsc::Receiver<String>,
     /// The sockets ("mixer", "listen") the client ended with a Close.
     closed: mpsc::Receiver<String>,
 }
@@ -109,6 +110,7 @@ struct Fake {
 struct Report {
     seen: mpsc::Sender<String>,
     heard: mpsc::Sender<String>,
+    cookies: mpsc::Sender<String>,
     closed: mpsc::Sender<String>,
 }
 
@@ -118,10 +120,12 @@ impl Fake {
         let addr = listener.local_addr().unwrap();
         let (seen_tx, seen) = mpsc::channel();
         let (heard_tx, heard) = mpsc::channel();
+        let (cookies_tx, cookies) = mpsc::channel();
         let (closed_tx, closed) = mpsc::channel();
         let report = Report {
             seen: seen_tx,
             heard: heard_tx,
+            cookies: cookies_tx,
             closed: closed_tx,
         };
         let shared = Arc::new((script, report));
@@ -135,6 +139,7 @@ impl Fake {
             addr,
             seen,
             heard,
+            cookies,
             closed,
         }
     }
@@ -182,7 +187,7 @@ fn connection(stream: TcpStream, script: &Script, report: &Report) {
     let target = head.split(' ').nth(1).unwrap_or_default().to_owned();
     let _ = report.seen.send(target.clone());
     if head.to_ascii_lowercase().contains("upgrade: websocket") {
-        upgrade(stream, &target, script, report);
+        upgrade(stream, &target, cookie_in(&head).as_deref(), script, report);
     } else {
         http(stream, head.len(), &target, script);
     }
@@ -217,6 +222,7 @@ fn http(mut stream: TcpStream, head_len: usize, target: &str, script: &Script) {
         .unwrap_or(0);
     let mut body = vec![0u8; length];
     stream.read_exact(&mut body).unwrap();
+    let mut cookies = String::new();
     let (status, reply) = match (target, script.version) {
         ("/api/site", _) => (
             "200 OK",
@@ -228,15 +234,21 @@ fn http(mut stream: TcpStream, head_len: usize, target: &str, script: &Script) {
             json!({"version": "2.0.0-dev.18", "git_hash": git_hash, "branch": "dev",
                 "build_time": "0", "deployed_at": "0", "full_version": "2.0.0-dev.18 (local)"}),
         ),
-        ("/api/auth", _) => {
+        ("/api/login", _) => {
             let login: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
-            if login == json!({"member": "engineer", "pin": PIN}) {
-                let token = json!({"token": TOKEN, "member": "engineer",
-                    "engineer": script.engineer, "expires_in": 604_800});
-                ("200 OK", token)
+            if login == json!({"who": "engineer", "pin": PIN}) {
+                let name = if script.engineer {
+                    "engineer"
+                } else {
+                    "member9"
+                };
+                cookies = format!(
+                    "set-cookie: iemdev=0; Path=/\r\n\
+                     set-cookie: iemmixer={LOGIN}; Path=/; HttpOnly; SameSite=Strict\r\n"
+                );
+                ("200 OK", json!(name))
             } else {
-                let refused = json!({"code": "INVALID_PIN", "message": "Invalid PIN"});
-                ("401 Unauthorized", refused)
+                ("401 Unauthorized", json!(null))
             }
         }
         _ => ("404 Not Found", json!({})),
@@ -244,57 +256,63 @@ fn http(mut stream: TcpStream, head_len: usize, target: &str, script: &Script) {
     let reply = reply.to_string();
     let _ = write!(
         stream,
-        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+        "HTTP/1.1 {status}\r\n{cookies}content-type: application/json\r\ncontent-length: {}\r\n\
          connection: close\r\n\r\n{reply}",
         reply.len()
     );
 }
 
-/// The socket at `target` (another path, a token the fake does not take, or
+/// The value of our cookie in a request's head.
+fn cookie_in(head: &str) -> Option<String> {
+    let line = head
+        .lines()
+        .find(|line| line.to_ascii_lowercase().starts_with("cookie:"))?;
+    line.split_once("iemmixer=")
+        .map(|(_, value)| value.trim().to_owned())
+}
+
+/// The socket at `target` (another path, a cookie the fake does not take, or
 /// a `refuse_upgrades` script: refused before the handshake).
-fn upgrade(stream: TcpStream, target: &str, script: &Script, report: &Report) {
-    let Some((listen, token)) = socket(target) else {
-        return;
+fn upgrade(
+    stream: TcpStream,
+    target: &str,
+    cookie: Option<&str>,
+    script: &Script,
+    report: &Report,
+) {
+    let socket = match target {
+        MIXER => "mixer",
+        LISTEN => "listen",
+        _ => return,
     };
-    let taken = token == TOKEN
-        || script
-            .secret
-            .is_some_and(|secret| claims(token, secret).is_some_and(|c| c.engineer));
-    if script.refuse_upgrades || !taken {
+    let Some(value) = cookie else { return };
+    let _ = report.cookies.send(format!("{socket} {value}"));
+    let of_engineer = |secret| pass_of(value, secret).is_some_and(|(name, _)| name == "engineer");
+    if script.refuse_upgrades || !(value == LOGIN || script.secret.is_some_and(of_engineer)) {
         return;
     }
     let Ok(mut ws) = tungstenite::accept(stream) else {
         return;
     };
-    if listen {
+    if socket == "listen" {
         listen_stream(&mut ws, script, report);
     } else {
         mixer_stream(&mut ws, script.stall_mixer, report);
     }
 }
 
-/// The socket `target` asks for, as the client must ask for it (the mixer
-/// socket on member9, or the listen socket), and its token; `None` for any
-/// other target. `true`: the listen socket.
-fn socket(target: &str) -> Option<(bool, &str)> {
-    let mixer = target
-        .strip_prefix("/ws/member9?token=")
-        .and_then(|rest| rest.strip_suffix("&proto=3"));
-    match mixer {
-        Some(token) => Some((false, token)),
-        None => target.strip_prefix("/ws/audio?token=").map(|t| (true, t)),
-    }
-}
-
-/// The claims of `token` as the server reads them: `iem_core::jwt`'s HS256
-/// with `secret`'s bytes, which checks `exp`
-/// (`iem_server::auth::extract_claims`).
-fn claims(token: &str, secret: &str) -> Option<AuthClaims> {
+/// Whose pass `value` is to a server with `secret`, by the crate the server
+/// asks, and how many seconds it still lasts.
+fn pass_of(value: &str, secret: &str) -> Option<(String, u64)> {
+    let dir = tempfile::tempdir().unwrap();
+    let key = iem_core::pass_key::pass_key(secret).unwrap();
+    let login = wstack_login::Login::open(dir.path(), None).unwrap();
+    let name = login.passes(key).who(value)?;
+    let end: u64 = value.split('.').nth(1)?.parse().ok()?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs();
-    iem_core::jwt::decode_hs256(token, secret.as_bytes(), now).ok()
+        .unwrap();
+    Some((name, end - now.as_secs()))
 }
 
 type Ws = WebSocket<TcpStream>;
@@ -530,10 +548,10 @@ fn a_whole_run_counts_frames_and_meters_and_writes_a_summary_every_period() {
     // The build check first, then one login, each socket once, and both
     // ended with a Close.
     let seen = fake.seen();
-    assert_eq!(seen[..2], ["/api/version", "/api/auth"], "{seen:?}");
+    assert_eq!(seen[..2], ["/api/version", "/api/login"], "{seen:?}");
     let counts = [
         times(&seen, "/api/version"),
-        times(&seen, "/api/auth"),
+        times(&seen, "/api/login"),
         times(&seen, MIXER),
         times(&seen, LISTEN),
     ];
@@ -559,7 +577,7 @@ fn the_sockets_go_to_the_lan_url_the_server_names() {
     assert_eq!(a.seen(), ["/api/site"]);
     let mut on_b = b.seen();
     on_b.sort();
-    assert_eq!(on_b, ["/api/auth", "/api/version", LISTEN, MIXER]);
+    assert_eq!(on_b, ["/api/login", "/api/version", LISTEN, MIXER]);
     // It reads only: after its ListenStart, the one thing it sent on either
     // socket is the ListenStop at the end.
     assert_eq!(b.heard(), [format!("listen {STOP}")]);
@@ -658,7 +676,7 @@ fn a_refused_upgrade_ends_the_run_server_gone_without_a_second_try() {
     // Each socket was asked for once: nothing opens a socket again.
     let seen = fake.seen();
     let counts = [
-        times(&seen, "/api/auth"),
+        times(&seen, "/api/login"),
         times(&seen, MIXER),
         times(&seen, LISTEN),
     ];
@@ -688,7 +706,7 @@ fn a_refused_login_ends_the_run_with_its_reason() {
         assert!(!ran.summary.complete);
         let written: Vec<&Summary> = ran.written.iter().map(|(_, s)| s).collect();
         assert_eq!(written, [&ran.summary], "one summary, the end's");
-        assert_eq!(fake.seen(), ["/api/version", "/api/auth"], "{reason:?}");
+        assert_eq!(fake.seen(), ["/api/version", "/api/login"], "{reason:?}");
     }
 }
 

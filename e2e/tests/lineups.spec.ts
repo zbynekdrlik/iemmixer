@@ -2,7 +2,7 @@ import type { Browser, Locator } from "@playwright/test";
 import { test, expect, collectConsole, type Page } from "./support/fixtures";
 import { withSocket } from "./support/mixer-socket";
 import { ENGINEER_PIN } from "./support/pins";
-import { openMixer, openPage, strip, tab } from "./support/session";
+import { openMixer, openPage, strip, tab, tryLogin } from "./support/session";
 
 // The bands (#58) in the browser. The e2e job runs in roster mode: it puts
 // config/test-roster.toml beside the site file, so `main` (member1 …
@@ -121,11 +121,9 @@ test.describe("Bands (#58)", () => {
     // Main plays again for every spec after this one, whatever happened here.
     const api = await playwright.request.newContext({ baseURL: BASE_URL });
     try {
-      const auth = await api.post("/api/auth", { data: { member: "engineer", pin: ENGINEER_PIN } });
+      const auth = await tryLogin(api, "engineer", ENGINEER_PIN);
       expect(auth.status()).toBe(200);
-      const { token } = await auth.json();
       const back = await api.post("/api/lineup/switch", {
-        headers: { Authorization: `Bearer ${token}` },
         data: { to: "main" },
       });
       if (back.status() === 409) {
@@ -182,7 +180,7 @@ test.describe("Bands (#58)", () => {
   test.describe("a definitive refusal of the read (#61 m3)", () => {
     // The page's read of the band is answered 404 or 401 here, as the
     // server answers the engineer on the page of a person the roster
-    // dropped, or a token it no longer takes; Chrome logs those answers.
+    // dropped, or a login that ended; Chrome logs those answers.
     test.use({ allowedConsole: [[/status of 401/, /status of 404/], { scope: "test" }] });
 
     test("a page in no band shows so, with no socket and no reconnect loop", async ({ page }) => {
@@ -212,19 +210,18 @@ test.describe("Bands (#58)", () => {
       await expect(shown).toBeVisible();
     });
 
-    test("a refused token goes to the login", async ({ page }) => {
+    test("an ended login goes to the login", async ({ page }) => {
       await page.route(
         (url) => url.pathname === "/api/lineup",
         (route) =>
           route.fulfill({
             status: 401,
             contentType: "application/json",
-            body: JSON.stringify({ code: "UNAUTHORIZED", message: "Invalid token" }),
+            body: JSON.stringify({ code: "UNAUTHORIZED", message: "Login required" }),
           }),
       );
       await openPage(page, "member4");
       await expect(page).toHaveURL(/\/login\?member=member4&next=\/member4$/, { timeout: 5_000 });
-      expect(await page.evaluate(() => localStorage.getItem("iem_token"))).toBeNull();
     });
   });
 
@@ -312,7 +309,7 @@ test.describe("Bands (#58)", () => {
     await expect(page.locator(".settings-modal")).toBeVisible();
     await expect(page.getByTestId("lineup-switch")).toHaveCount(0);
     // The server gives member10's page member1's set: the borrowed mix.
-    const state = await withSocket(baseURL, "member10", auth.token, (s) => s.state());
+    const state = await withSocket(baseURL, "member10", auth.cookie, (s) => s.state());
     expect(state.mix).toBe("member1");
   });
 

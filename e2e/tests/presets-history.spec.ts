@@ -109,9 +109,9 @@ test.describe("Presets (F13)", () => {
       await expect(modal.locator(".preset-item", { hasText: "Mix 7" })).toBeVisible();
       await expect(input).toHaveValue("");
     } finally {
-      await page.request.delete(one, { headers: { Authorization: `Bearer ${auth.token}` } });
+      await page.request.delete(one, { headers: { Cookie: auth.cookie } });
     }
-    const gone = await page.request.get(one, { headers: { Authorization: `Bearer ${auth.token}` } });
+    const gone = await page.request.get(one, { headers: { Cookie: auth.cookie } });
     expect(gone.status()).toBe(404);
   });
 
@@ -119,7 +119,7 @@ test.describe("Presets (F13)", () => {
   // overwrite and delete ask first; Cancel changes nothing.
   test("Slovak labels; overwrite and delete ask first and Cancel changes nothing", async ({ page }) => {
     const auth = await openMixer(page, "member6");
-    const headers = { Authorization: `Bearer ${auth.token}` };
+    const headers = { Cookie: auth.cookie };
     const probe = "E2E confirm probe";
     const one = `/api/presets/member6/${encodeURIComponent(probe)}`;
     const created = await page.request.post("/api/presets/member6", { headers, data: { name: probe } });
@@ -192,7 +192,7 @@ test.describe("History (F14)", () => {
   // comes from the server, and the list must show it before the save.
   test("save now, pin, restore", async ({ page }) => {
     const auth = await openMixer(page, "member6");
-    const headers = { Authorization: `Bearer ${auth.token}` };
+    const headers = { Cookie: auth.cookie };
     const before = (await listed(page, headers)).length;
     await page.locator(".toolbar-btn", { hasText: "History" }).click();
     const modal = page.locator(".modal-overlay.visible .snapshot-modal");

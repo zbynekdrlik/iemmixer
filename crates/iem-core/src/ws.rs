@@ -74,12 +74,11 @@ pub struct PageLink {
     pub name: String,
 }
 
-/// Login failures since the server started (`LoginGuard::stats`).
+/// Wrong PINs since the server started (`login::Refusals`).
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LoginFailures {
     pub lan: u64,
     pub tunnel: u64,
-    pub engineer_budget_trips: u64,
 }
 
 /// The engineer's console (F29).
@@ -738,11 +737,7 @@ mod tests {
                     id: "translator".into(),
                     name: "Translator".into(),
                 }],
-                login: LoginFailures {
-                    lan: 1,
-                    tunnel: 2,
-                    engineer_budget_trips: 0,
-                },
+                login: LoginFailures { lan: 1, tunnel: 2 },
             }),
             "Console",
         );
@@ -981,17 +976,13 @@ mod tests {
                         id: "translator".into(),
                         name: "Translator".into(),
                     }],
-                    login: LoginFailures {
-                        lan: 1,
-                        tunnel: 2,
-                        engineer_budget_trips: 3,
-                    },
+                    login: LoginFailures { lan: 1, tunnel: 2 },
                 }),
                 concat!(
                     r#"{"event":"Console","data":{"inputs":[{"id":"mic1","name":"MEMBER1 mic","#,
                     r#""trim_db":0.0,"muted":false,"processing":true}],"limiters":[{"id":"member1","#,
                     r#""name":"Member1","active_seconds":1.5}],"pages":[{"id":"translator","#,
-                    r#""name":"Translator"}],"login":{"lan":1,"tunnel":2,"engineer_budget_trips":3}}}"#,
+                    r#""name":"Translator"}],"login":{"lan":1,"tunnel":2}}}"#,
                 ),
             ),
             (

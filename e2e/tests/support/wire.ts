@@ -18,21 +18,17 @@ export function wsBase(baseURL: string | undefined): string {
   return baseURL.replace(/^http/, "ws");
 }
 
-/** A URL with its token hidden, for error messages. */
-function redact(url: string): string {
-  return url.replace(/token=[^&]*/, "token=…");
-}
-
 /**
  * The HTTP status the server answers a WebSocket upgrade of `url` with: 101
  * when the socket opened (it is closed again at once), else the refusal's.
+ * `cookie`: whose request it is (`Auth.cookie`), nobody's without one.
  */
-export function upgradeStatus(url: string): Promise<number> {
+export function upgradeStatus(url: string, cookie?: string): Promise<number> {
   return new Promise((resolve, reject) => {
-    const ws = new NodeWebSocket(url);
+    const ws = new NodeWebSocket(url, { headers: cookie ? { Cookie: cookie } : {} });
     const timer = setTimeout(() => {
       ws.close();
-      reject(new Error(`no answer to the upgrade of ${redact(url)}`));
+      reject(new Error(`no answer to the upgrade of ${url}`));
     }, 5_000);
     ws.on("open", () => {
       clearTimeout(timer);
@@ -67,16 +63,16 @@ export class PageSocket {
     });
   }
 
-  /** Opens `/ws/<page>` with `token` and waits for the page's state. */
-  static async open(baseURL: string | undefined, page: string, token: string): Promise<PageSocket> {
-    const url = `${wsBase(baseURL)}/ws/${page}?token=${token}&proto=3`;
-    const socket = new NodeWebSocket(url);
+  /** Opens `/ws/<page>` with `cookie` and waits for the page's state. */
+  static async open(baseURL: string | undefined, page: string, cookie: string): Promise<PageSocket> {
+    const url = `${wsBase(baseURL)}/ws/${page}?proto=3`;
+    const socket = new NodeWebSocket(url, { headers: { Cookie: cookie } });
     // Listening from the start: the hello and the state follow the upgrade at once.
     const s = new PageSocket(socket);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         socket.close();
-        reject(new Error(`${redact(url)} did not open`));
+        reject(new Error(`${url} did not open`));
       }, 5_000);
       socket.on("open", () => {
         clearTimeout(timer);
@@ -84,7 +80,7 @@ export class PageSocket {
       });
       socket.on("unexpected-response", (req, res) => {
         clearTimeout(timer);
-        reject(new Error(`${redact(url)} refused: ${res.statusCode}`));
+        reject(new Error(`${url} refused: ${res.statusCode}`));
         res.resume();
         req.destroy();
       });
@@ -155,12 +151,12 @@ export class PageSocket {
  */
 export async function soundInput(
   baseURL: string | undefined,
-  token: string,
+  cookie: string,
   page: string,
   input: string,
   opts: { output?: boolean } = {},
 ): Promise<() => Promise<void>> {
-  const s = await PageSocket.open(baseURL, page, token);
+  const s = await PageSocket.open(baseURL, page, cookie);
   const state = await s.next("State");
   const channel = state.channels.find((c: { id: string }) => c.id === input);
   if (!channel) throw new Error(`${input} is not a channel of ${page}`);
@@ -199,13 +195,14 @@ export type ListenProbe = {
 
 /**
  * Listens to `target`'s mix on `/ws/audio` from the page for `ms`, then
- * sends ListenStop and closes (the page must be on the app's origin).
+ * sends ListenStop and closes (the page must be on the app's
+ * origin, and signed in: `signIn`).
  */
-export async function probeListen(page: Page, token: string, target: string, ms: number): Promise<ListenProbe> {
+export async function probeListen(page: Page, target: string, ms: number): Promise<ListenProbe> {
   return page.evaluate(
-    async ({ token, target, ms }) => {
+    async ({ target, ms }) => {
       const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${scheme}//${location.host}/ws/audio?token=${token}`);
+      const ws = new WebSocket(`${scheme}//${location.host}/ws/audio`);
       ws.binaryType = "arraybuffer";
       const status: { status: string; target?: string }[] = [];
       let frames = 0;
@@ -233,6 +230,6 @@ export async function probeListen(page: Page, token: string, target: string, ms:
       ws.close();
       return { status, frames, bytes, firstFrameMs: first === null ? null : first - sentAt };
     },
-    { token, target, ms },
+    { target, ms },
   );
 }

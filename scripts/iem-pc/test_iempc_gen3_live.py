@@ -31,7 +31,8 @@ from iempc_test_support import SHA, ip  # noqa: E402
 PUBLIC = "https://mixer.example.org"
 MEMBER = "member2"   # a person of the test roster: the sudo rule's {member}
 TALK = "zyxtalk"
-TOKENS = {"engineer": "zyxeng.zyxpay.zyxsig", "member": "zyxmem.zyxpay.zyxsig"}
+TOKENS = {name: f"pass.1.{sub.encode().hex()}.{mark * 64}" for name, sub, mark in
+          (("engineer", "engineer", "a"), ("member", "member1", "b"))}
 RUN = 1_900_000_123
 TITLES = live_verdict.titles(gt.REPO / "e2e" / "tests" / "live")
 PERIOD = 0.4   # BURST_PERIOD_S in the tests
@@ -431,6 +432,17 @@ class RefusalTests(LiveBase):
                 self.assertIn("(nothing was changed: no HIL job)", err)
                 self.assertEqual(self.calls()[len(gt.PREFLIGHT) + 2:], [REMOVE, *made, REMOVE])
                 self.assertEqual(self.steps(), [])
+                self.assert_no_token_left()
+
+    def test_what_is_no_pass_refuses_and_is_never_shown(self) -> None:
+        for wrong in ("", "zyxhead.zyxbody.zyxsign", TOKENS["engineer"][:-1], TOKENS["engineer"] + "; x"):
+            with self.subTest(wrong=wrong):
+                self.again()
+                err = self.refused("no live gate: the browser's tokens were not minted",
+                                   FAKE_TOKENS=json.dumps({**TOKENS, "engineer": wrong}))
+                self.assertEqual(self.steps(), [])
+                if wrong:
+                    self.assertNotIn(wrong, err)
                 self.assert_no_token_left()
 
     def test_an_unreachable_box_is_named_by_fixed_words_never_by_its_address(self) -> None:

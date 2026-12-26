@@ -26,22 +26,20 @@ pub fn backup_routes() -> Router<AppState> {
         .route("/api/backups/capture", post(trigger_capture))
 }
 
-async fn engineer(
+fn engineer(
     state: &AppState,
     headers: &axum::http::HeaderMap,
-) -> Result<iem_core::AuthClaims, Reject> {
-    crate::routes::require_engineer(state, headers)
-        .await
-        .map_err(|(code, body)| {
-            if code == StatusCode::UNAUTHORIZED {
-                (
-                    StatusCode::FORBIDDEN,
-                    Json(ApiError::new("FORBIDDEN", "engineer access required")),
-                )
-            } else {
-                (code, body)
-            }
-        })
+) -> Result<crate::view::Viewer, Reject> {
+    crate::login::engineer(state, headers).map_err(|(code, body)| {
+        if code == StatusCode::UNAUTHORIZED {
+            (
+                StatusCode::FORBIDDEN,
+                Json(ApiError::new("FORBIDDEN", "engineer access required")),
+            )
+        } else {
+            (code, body)
+        }
+    })
 }
 
 fn load(state: &AppState, filename: &str) -> Result<MixerBackup, Reject> {
@@ -105,7 +103,7 @@ async fn list_backups(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Vec<BackupInfo>>, Reject> {
-    engineer(&state, &headers).await?;
+    engineer(&state, &headers)?;
     Ok(Json(state.backup_store.list()))
 }
 
@@ -114,7 +112,7 @@ async fn get_backup(
     Path(filename): Path<String>,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<MixerBackup>, Reject> {
-    engineer(&state, &headers).await?;
+    engineer(&state, &headers)?;
     load(&state, &filename).map(Json)
 }
 
@@ -147,7 +145,7 @@ async fn preview_backup(
     Path(filename): Path<String>,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<RestorePreview>, Reject> {
-    engineer(&state, &headers).await?;
+    engineer(&state, &headers)?;
     let b = load(&state, &filename)?;
     preview_of(&state, &b).map(Json)
 }
@@ -158,11 +156,7 @@ async fn restore_backup(
     device: crate::audit::Device,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<RestoreResult>, Reject> {
-    let claims = engineer(&state, &headers).await?;
-    let viewer = crate::view::Viewer {
-        sub: claims.sub,
-        engineer: claims.engineer,
-    };
+    let viewer = engineer(&state, &headers)?;
     let actor = crate::audit::Actor::http(&state, &viewer, crate::audit::Via::Restore, device);
     // On a task of its own: a client that goes away drops this handler,
     // never a restore half-way (#58 review).
@@ -288,7 +282,7 @@ async fn trigger_capture(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<BackupInfo>, Reject> {
-    engineer(&state, &headers).await?;
+    engineer(&state, &headers)?;
     let (filename, b) = capture_now(&state).await.map_err(|e| {
         tracing::error!(error = %e, "backup capture failed");
         (
@@ -314,7 +308,7 @@ async fn trigger_capture(
 #[cfg(test)]
 mod tests {
     use crate::engine::client::fake;
-    use crate::routes::api_tests::{app, call, router, token};
+    use crate::routes::api_tests::{app, call, pass, router};
     use axum::http::{Method, StatusCode};
     use iem_engine_proto::{InputId, MixState};
 
@@ -322,14 +316,14 @@ mod tests {
     async fn backups_are_the_engineers_and_need_the_engine() {
         let dir = tempfile::tempdir().unwrap();
         let (state, app) = app(dir.path());
-        let eng = token("engineer", true);
+        let eng = pass("engineer");
         // No token or a member's: forbidden (never a login prompt).
         let (status, json) = call(&app, Method::GET, "/api/backups", None, None).await;
         assert_eq!(
             (status, json["code"].as_str()),
             (StatusCode::FORBIDDEN, Some("FORBIDDEN"))
         );
-        let member = token("member1", false);
+        let member = pass("member1");
         let (status, _) = call(&app, Method::GET, "/api/backups", Some(&member), None).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         let (status, json) = call(&app, Method::GET, "/api/backups", Some(&eng), None).await;
@@ -377,7 +371,7 @@ mod tests {
         let (engine, mut peer) = fake::announced(crate::site_view::tests::test_topology()).await;
         state.engine = engine;
         let app = router(state.clone());
-        let eng = token("engineer", true);
+        let eng = pass("engineer");
         let capture = "/api/backups/capture";
         let (status, json) = call(&app, Method::POST, capture, Some(&eng), None).await;
         assert_eq!(
@@ -420,7 +414,7 @@ mod tests {
         state.engine = engine;
         fake::sync(&state.engine, &mut peer, 5, MixState::default()).await;
         let app = router(state.clone());
-        let eng = token("engineer", true);
+        let eng = pass("engineer");
         let mut youth = MixState::default();
         youth
             .inputs
@@ -491,7 +485,7 @@ mod tests {
         state.engine = engine;
         fake::sync(&state.engine, &mut peer, 3, MixState::default()).await;
         let app = router(state.clone());
-        let eng = token("engineer", true);
+        let eng = pass("engineer");
         let broken = dir.path().join("customizations").join("member3.json");
         std::fs::create_dir_all(&broken).unwrap();
         let capture = "/api/backups/capture";
@@ -545,7 +539,7 @@ mod tests {
         );
         let name = state.backup_store.save(&b).unwrap();
         let api = router(state.clone());
-        let eng = token("engineer", true);
+        let eng = pass("engineer");
         let uri = format!("/api/backups/{name}/restore");
         let request =
             tokio::spawn(async move { call(&api, Method::POST, &uri, Some(&eng), None).await });
@@ -576,17 +570,15 @@ mod tests {
         fake::sync(&state.engine, &mut peer, 1, MixState::default()).await;
         let switch = {
             let s = state.clone();
-            let by = iem_core::AuthClaims {
+            let by = crate::view::Viewer {
                 sub: "engineer".into(),
                 engineer: true,
-                exp: u64::MAX,
-                iat: 0,
             };
             tokio::spawn(async move { crate::lineup_switch::switch_lineup(&s, "youth", &by).await })
         };
         let (id, imported) = fake::next_import(&mut peer).await;
         let api = router(state.clone());
-        let eng = token("engineer", true);
+        let eng = pass("engineer");
         let capture = tokio::spawn(async move {
             call(&api, Method::POST, "/api/backups/capture", Some(&eng), None).await
         });
@@ -627,7 +619,7 @@ mod tests {
         b.lineup = Some("youth".into());
         let name = state.backup_store.save(&b).unwrap();
         let api = router(state.clone());
-        let eng = token("engineer", true);
+        let eng = pass("engineer");
         let uri = format!("/api/backups/{name}/restore");
         let request =
             tokio::spawn(async move { call(&api, Method::POST, &uri, Some(&eng), None).await });

@@ -1,7 +1,7 @@
 //! WebSocket connection manager with deterministic disposal.
 //!
-//! Owns the mixer socket and all background tasks (reconnect, watchdog,
-//! token-expiry intervals) and tears them down via `on_cleanup`. Background
+//! Owns the mixer socket and all background tasks (the reconnect and
+//! watchdog intervals) and tears them down via `on_cleanup`. Background
 //! closures check `disposal_guard` (an `Arc<AtomicBool>`) before touching
 //! reactive state.
 //!
@@ -34,9 +34,9 @@ use super::state::MixerState;
 /// that does not connect now (its person does not play) shows no
 /// connection.
 pub(super) fn read_lineup(state: MixerState, page: String) {
-    // Without a valid token the page is on its way to the login (the auth
-    // guard redirects); the read would only be refused with a 401 (#138).
-    if crate::auth::is_token_expired() {
+    // Whoever may not open the page is on the way to its login (the auth
+    // guard); the read would only be refused with a 401 (#138).
+    if !crate::auth::opens(&page) {
         return;
     }
     let (lineup, set_lineup) = state.lineup;
@@ -46,7 +46,16 @@ pub(super) fn read_lineup(state: MixerState, page: String) {
         return;
     };
     wasm_bindgen_futures::spawn_local(async move {
-        let answer = crate::api::get_lineup(&page).await;
+        let mut answer = crate::api::get_lineup(&page).await;
+        // Refused: whoever is in now may be somebody else (another tab), or
+        // the server an older one.
+        if let Err(e) = &mut answer
+            && matches!(e.status, 401 | 403)
+            && crate::auth::ask().await
+            && !crate::auth::opens(&page)
+        {
+            e.status = 401;
+        }
         if reads.try_update_value(|r| r.take(seq)) != Some(true) {
             return;
         }
@@ -68,7 +77,7 @@ pub(super) fn read_lineup(state: MixerState, page: String) {
     });
 }
 
-/// Set up all background tasks (WS connect, reconnect, watchdog, token-expiry)
+/// Set up all background tasks (WS connect, reconnect, watchdog)
 /// and register an `on_cleanup` callback that tears them all down, and closes
 /// the socket, when the component scope is disposed.
 ///
@@ -90,7 +99,7 @@ pub(super) fn setup_connection(
     let ws_closures: WsClosureStore = std::rc::Rc::new(std::cell::RefCell::new(None));
 
     // Failed sockets in a row (reset when a socket opens): after
-    // MAX_WS_FAILURES the reconnect tick also checks the token.
+    // MAX_WS_FAILURES the reconnect tick also asks who is in.
     let ws_fail_count: WsFailCounter = std::rc::Rc::new(std::cell::Cell::new(0));
 
     // Track page visibility — skip meter updates when backgrounded.
@@ -139,8 +148,8 @@ pub(super) fn setup_connection(
     let lineup_reads = state.lineup_reads;
     let connects = Memo::new(move |_| lineup.with(LineupView::connects));
 
-    // A refused token (401 to the read, #61 second review m3) goes to the
-    // login, as the token check after failed sockets does.
+    // An ended login (401 to the read, #61 second review m3) leads to the
+    // login page, as the question after failed sockets does.
     let signed_out = Memo::new(move |_| lineup.with(LineupView::signed_out));
     let navigate_signed_out = use_navigate();
     let signed_out_member = member_id.clone();
@@ -148,9 +157,10 @@ pub(super) fn setup_connection(
         if !signed_out.get() {
             return;
         }
-        crate::auth::clear_auth();
-        let m = signed_out_member();
-        navigate_signed_out(&format!("/login?member={m}&next=/{m}"), Default::default());
+        navigate_signed_out(
+            &crate::auth::login_url(&signed_out_member()),
+            Default::default(),
+        );
     });
 
     // --- Initial connect Effect ---
@@ -199,6 +209,10 @@ pub(super) fn setup_connection(
         if disposal_guard_reconnect.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
+        // Who is in is being asked, or the page is on its way to the login.
+        if !crate::auth::opens(&reconnect_member_id()) {
+            return;
+        }
 
         // #58: no socket while the band is being read or the bearer does not
         // play in it (the connect effect opens it once they do); a page
@@ -220,7 +234,7 @@ pub(super) fn setup_connection(
             return;
         }
 
-        // Exponential backoff gate (reaperiem#153) and the token check after
+        // Exponential backoff gate (reaperiem#153) and the question after
         // MAX_WS_FAILURES failed sockets in a row: `reconnect_step`.
         let step = reconnect_step(
             now_ms,
@@ -246,17 +260,14 @@ pub(super) fn setup_connection(
             }
 
             // After MAX_WS_FAILURES failed sockets in a row the page also
-            // asks whether its token still holds; it keeps retrying either
-            // way until the answer sends it to the login.
-            if step == ReconnectStep::ConnectAndCheckToken {
+            // asks who is in; it keeps retrying either way until an answer
+            // sends it to the login. A server that is gone gives none.
+            if step == ReconnectStep::ConnectAndAsk {
                 let nav = navigate_auth_fail.clone();
                 let m = member.clone();
                 wasm_bindgen_futures::spawn_local(async move {
-                    if !crate::api::verify_token_valid(&m).await {
-                        // Token rejected by server — clear auth and redirect to login
-                        crate::auth::clear_auth();
-                        let url = format!("/login?member={}&next=/{}", m, m);
-                        nav(&url, Default::default());
+                    if crate::auth::ask().await && !crate::auth::opens(&m) {
+                        nav(&crate::auth::login_url(&m), Default::default());
                     }
                 });
             }
@@ -337,36 +348,6 @@ pub(super) fn setup_connection(
         .unwrap();
     watchdog_closure.forget();
 
-    // --- Token expiry closure + setInterval ---
-
-    let navigate_expired = use_navigate();
-    let member_for_expiry = member_id.clone();
-    let disposal_guard_expiry = disposal_guard.clone();
-    let expiry_closure = Closure::wrap(Box::new(move || {
-        if disposal_guard_expiry.load(std::sync::atomic::Ordering::Relaxed) {
-            return;
-        }
-
-        if crate::auth::is_token_expired() {
-            crate::auth::clear_auth();
-            let m = member_for_expiry();
-            if !m.is_empty() {
-                let url = format!("/login?member={}&next=/{}", m, m);
-                navigate_expired(&url, Default::default());
-            } else {
-                navigate_expired("/", Default::default());
-            }
-        }
-    }) as Box<dyn FnMut()>);
-    let expiry_interval_id = web_sys::window()
-        .unwrap()
-        .set_interval_with_callback_and_timeout_and_arguments_0(
-            expiry_closure.as_ref().unchecked_ref(),
-            60_000, // Check every 60 seconds
-        )
-        .unwrap();
-    expiry_closure.forget();
-
     // Register cleanup: set the disposal guard, clear all JS intervals and
     // close the mixer socket (once it opens, if it is still connecting) when
     // the component scope is disposed.
@@ -379,7 +360,6 @@ pub(super) fn setup_connection(
         if let Some(w) = web_sys::window() {
             w.clear_interval_with_handle(reconnect_interval_id);
             w.clear_interval_with_handle(watchdog_interval_id);
-            w.clear_interval_with_handle(expiry_interval_id);
         }
         // An in-app navigation keeps the document, and with it an open
         // socket: the server would keep this page's session. Its handlers
@@ -549,9 +529,9 @@ fn connect_websocket(
     let page_state = *state;
     let page_id = member.to_string();
     let page_id_close = page_id.clone();
-    // Without a valid token the page is on its way to the login (the auth
-    // guard redirects); a socket now would only be refused.
-    if crate::auth::is_token_expired() {
+    // Whoever may not open the page is on the way to its login (the auth
+    // guard); a socket now would only be refused.
+    if !crate::auth::opens(member) {
         return;
     }
 
@@ -576,9 +556,8 @@ fn connect_websocket(
     } else {
         "ws"
     };
-    // The JWT authenticates the socket; `proto` is this page's UI protocol (§5.3).
-    let token = crate::auth::get_token().unwrap_or_default();
-    let ws_url = crate::handshake::mixer_ws_url(protocol, &host, member, &token);
+    // `proto` is this page's UI protocol (§5.3).
+    let ws_url = crate::handshake::mixer_ws_url(protocol, &host, member);
 
     let ws = match web_sys::WebSocket::new(&ws_url) {
         Ok(ws) => ws,
@@ -894,8 +873,8 @@ fn connect_websocket(
     }) as Box<dyn FnMut(web_sys::MessageEvent)>);
     ws.set_onmessage(Some(onmessage.as_ref().unchecked_ref()));
 
-    // An open socket ends a run of failures: the server took the token (a
-    // refused one never opens), so no token check is due.
+    // An open socket ends a run of failures: the server took the login (a
+    // refused one never opens), so nothing is to be asked.
     let onopen = Closure::wrap(Box::new(move || {
         fail_count_open.set(0);
     }) as Box<dyn FnMut()>);
@@ -928,17 +907,23 @@ fn connect_websocket(
                 let _ = set_lineup.try_update(LineupView::reread);
                 read_lineup(page_state, page_id_close.clone());
             }
-            // #72: a PIN change ended the token. No reload loop: the page
-            // forgets the token and opens the login for its page.
+            // #72: the login ended (a logout, a PIN change). The page asks
+            // who is in now: a login that opens it (this page changed its
+            // own PIN) connects again at the reconnect tick, else the page
+            // opens its login. Nothing connects before the answer.
             OnClose::SignedOut => {
                 let _ = set_connected.try_set(false);
-                crate::auth::clear_auth();
-                if let Some(window) = web_sys::window() {
-                    let id = page_id_close.clone();
-                    let _ = window
-                        .location()
-                        .set_href(&format!("/login?member={id}&next=/{id}"));
-                }
+                let id = page_id_close.clone();
+                let gone = disposal_guard_close.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    if !crate::auth::ended(&id).await
+                        && !gone.load(std::sync::atomic::Ordering::Relaxed)
+                        && let Some(window) = web_sys::window()
+                    {
+                        let url = crate::auth::login_url(&id);
+                        let _ = window.location().set_href(&url);
+                    }
+                });
             }
             OnClose::Failed => {
                 let _ = set_connected.try_set(false);

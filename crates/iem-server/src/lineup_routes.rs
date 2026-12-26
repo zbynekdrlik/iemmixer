@@ -1,6 +1,6 @@
 //! `/api/lineup` (#58 design §7, Part C's page reads it): which band plays,
-//! every band, and what the bearer may do; `POST /api/lineup/switch` makes
-//! another band play (`lineup_switch`). Any valid token; `?page=<id>` asks
+//! every band, and what whoever asks may do; `POST /api/lineup/switch` makes
+//! another band play (`lineup_switch`). Anybody who is in; `?page=<id>` asks
 //! whether that page plays (`page_plays`, #61 review I2). In legacy mode
 //! the page learns there is no band from 204 No Content (no error status:
 //! a browser logs every 4xx answer in its console, on every page load),
@@ -9,16 +9,17 @@
 use axum::{
     Json, Router,
     extract::{Query, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use iem_core::roster::Lineup;
-use iem_core::{ApiError, AuthClaims, LineupInfo, LineupRef, SwitchRequest};
+use iem_core::{ApiError, LineupInfo, LineupRef, SwitchRequest};
 
 use crate::AppState;
 use crate::lineup_switch::{SwitchError, may_switch, switch_lineup_from};
 use crate::roster_state::RosterState;
+use crate::view::Viewer;
 
 type Reject = (StatusCode, Json<ApiError>);
 
@@ -26,23 +27,6 @@ pub fn lineup_routes() -> Router<AppState> {
     Router::new()
         .route("/api/lineup", get(get_lineup))
         .route("/api/lineup/switch", post(post_switch))
-}
-
-/// The bearer's claims: any valid token of somebody (a person who left the
-/// roster is nobody, `auth::subject_known`).
-async fn bearer(state: &AppState, headers: &HeaderMap) -> Result<AuthClaims, Reject> {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "));
-    let claims = {
-        let config = state.config.read().await;
-        crate::mixer_ws::claims_of(token, &config.jwt_secret)?
-    };
-    if !crate::auth::subject_known(state, &claims) {
-        return Err(crate::auth::subject_gone());
-    }
-    Ok(claims)
 }
 
 fn reference(l: &Lineup) -> LineupRef {
@@ -53,7 +37,7 @@ fn reference(l: &Lineup) -> LineupRef {
 }
 
 /// What `by` learns of `roster` and may do (pure).
-pub fn lineup_info(roster: &RosterState, by: &AuthClaims) -> LineupInfo {
+pub fn lineup_info(roster: &RosterState, by: &Viewer) -> LineupInfo {
     let active = roster.lineup();
     LineupInfo {
         active: reference(active),
@@ -82,7 +66,7 @@ pub fn reject(e: &SwitchError) -> Reject {
     (status, Json(ApiError::new(code, e.to_string())))
 }
 
-/// `GET /api/lineup`'s query: the page the bearer looks at (#61 review I2).
+/// `GET /api/lineup`'s query: the page the asker looks at (#61 review I2).
 #[derive(Debug, Default, serde::Deserialize)]
 pub struct LineupQuery {
     #[serde(default)]
@@ -92,19 +76,19 @@ pub struct LineupQuery {
 /// Whether the page `page` plays now, asked by `by` (pure; #61 review I2):
 /// a person's page while that person plays in the band that plays; a page
 /// the site has without a person (`exists`: `/engineer`, the translator's)
-/// always. The bearer's own page answers as without a page; another page is
+/// always. The asker's own page answers as without a page; another page is
 /// asked about by the engineer only, who alone may open it (#61 second
 /// review m1; anyone else: 403). A page the site lacks: 404.
 pub fn page_plays(
     roster: &RosterState,
-    by: &AuthClaims,
+    by: &Viewer,
     page: &str,
     exists: bool,
 ) -> Result<bool, Reject> {
     if !(by.engineer || page == by.sub) {
         return Err((
             StatusCode::FORBIDDEN,
-            Json(ApiError::new("FORBIDDEN", "not a page this token may open")),
+            Json(ApiError::new("FORBIDDEN", "not a page this login may open")),
         ));
     }
     if roster.roster.person(page).is_some() {
@@ -117,7 +101,7 @@ pub fn page_plays(
 }
 
 /// `GET /api/lineup[?page=<id>]` → [`LineupInfo`] (`playing`: whether that
-/// page's person plays, [`page_plays`]; without a page the bearer's), or
+/// page's person plays, [`page_plays`]; without a page the asker's), or
 /// 204 No Content on a site without a roster (legacy mode: the page stays
 /// as it was before #58).
 async fn get_lineup(
@@ -125,14 +109,21 @@ async fn get_lineup(
     headers: HeaderMap,
     Query(query): Query<LineupQuery>,
 ) -> Result<Response, Reject> {
-    let claims = bearer(&state, &headers).await?;
+    let by = match crate::login::viewer(&state, &headers) {
+        // A page of before the update: told that there are no bands it opens
+        // its socket, also from the notice, and the close loads it anew.
+        Err((StatusCode::SERVICE_UNAVAILABLE, _)) => {
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
+        by => by?,
+    };
     let Some(roster) = state.roster() else {
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
-    let mut info = lineup_info(&roster, &claims);
+    let mut info = lineup_info(&roster, &by);
     if let Some(page) = query.page.as_deref() {
         let exists = state.page(page).is_some();
-        info.playing = page_plays(&roster, &claims, page, exists)?;
+        info.playing = page_plays(&roster, &by, page, exists)?;
     }
     Ok(Json(info).into_response())
 }
@@ -146,9 +137,9 @@ async fn post_switch(
     headers: HeaderMap,
     Json(req): Json<SwitchRequest>,
 ) -> Result<StatusCode, Reject> {
-    let claims = bearer(&state, &headers).await?;
+    let by = crate::login::viewer(&state, &headers)?;
     let switch =
-        tokio::spawn(async move { switch_lineup_from(&state, &req.to, &claims, device).await });
+        tokio::spawn(async move { switch_lineup_from(&state, &req.to, &by, device).await });
     switch
         .await
         .map_err(|e| {

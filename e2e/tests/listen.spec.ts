@@ -1,5 +1,5 @@
 import { test, expect, Page } from "./support/fixtures";
-import { login, openMixer } from "./support/session";
+import { openMixer, signIn } from "./support/session";
 import { soundInput } from "./support/wire";
 
 // The engineer's Listen button (F15, F17): the toolbar button opens
@@ -74,7 +74,7 @@ test.describe("Listen button (F17)", () => {
 
   test("Listen on the engineer's page plays the mix within 3 s", async ({ page, baseURL }) => {
     const auth = await openMixer(page, "engineer", { engineer: true });
-    const restore = await soundInput(baseURL, auth.token, "engineer", "hand2");
+    const restore = await soundInput(baseURL, auth.cookie, "engineer", "hand2");
     try {
       await listenButton(page).click();
       // The level of the decoded audio the page plays (−150 dB: silence).
@@ -175,18 +175,18 @@ test.describe("Listen stream quality (F17)", () => {
   });
 
   test("a gap in the frames counts a dropout and grows the buffer", async ({ page, baseURL }) => {
-    await page.goto("/");
-    const auth = await login(page, "engineer", true);
-    const restore = await soundInput(baseURL, auth.token, "engineer", "hand2");
+    await page.goto("/api/version");
+    const auth = await signIn(page, "engineer", true);
+    const restore = await soundInput(baseURL, auth.cookie, "engineer", "hand2");
     try {
       // A key press first (a user gesture that navigates nowhere): the
       // player's AudioContext starts with a user gesture.
       await page.keyboard.press("a");
-      const result = await page.evaluate(async (token) => {
+      const result = await page.evaluate(async () => {
         const player = await import("/audio_player.js");
         player.initAudioPlayer();
         const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-        const ws = new WebSocket(`${scheme}//${location.host}/ws/audio?token=${token}`);
+        const ws = new WebSocket(`${scheme}//${location.host}/ws/audio`);
         ws.binaryType = "arraybuffer";
         let feeding = true;
         ws.onmessage = (e) => {
@@ -212,7 +212,7 @@ test.describe("Listen stream quality (F17)", () => {
         ws.close();
         player.stopAudioPlayer();
         return { before, after, level };
-      }, auth.token);
+      });
       // The frames were decoded and played before the gap.
       expect(result.level).toBeGreaterThan(-100);
       expect(result.before.frames).toBeGreaterThan(50);

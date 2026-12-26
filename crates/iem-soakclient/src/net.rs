@@ -7,7 +7,7 @@
 //!
 //! Nothing is sent to a server before it names `--expect-build` in
 //! `/api/version`: another build at the band's usual address would take the
-//! client's token (the PIN login's, or one the client signed), and a
+//! client's cookie (the PIN login's, or its own pass), and a
 //! `ListenStart` there would mute every other member's send to the
 //! engineer's mix. A secret file is read before any request.
 //!
@@ -25,16 +25,19 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use tungstenite::client::IntoClientRequest;
+use tungstenite::http::{HeaderValue, header};
 use tungstenite::{Message, WebSocket};
+use wstack_login::LOGIN;
 
 use crate::tally::{SAMPLES, Tally};
 use crate::{
-    Args, Credential, ENGINEER, Reason, Secret, Summary, classify, engineer_token, listen_path,
-    listen_start, mixer_path, names_build, origin, read_secret, ws_url,
+    Args, Credential, ENGINEER, LISTEN_PATH, Reason, Secret, Summary, classify, cookie,
+    cookie_value, engineer_pass, listen_start, mixer_path, names_build, origin, read_secret,
+    ws_url,
 };
 
 /// One HTTP request (`/api/site`, `/api/version`, the login) at most.
@@ -81,7 +84,7 @@ pub fn run(
     limits: &Limits,
     write: &mut dyn FnMut(&Summary),
 ) -> Summary {
-    let (origin, token) = match sign_in(args, credential) {
+    let (origin, cookie) = match sign_in(args, credential) {
         Ok(found) => found,
         Err(reason) => {
             let mut tally = Tally::default();
@@ -91,12 +94,20 @@ pub fn run(
             return summary;
         }
     };
-    let mixer = ws_url(&origin, &mixer_path(&args.member, &token));
-    let listen = ws_url(&origin, &listen_path(&token));
+    let mixer = ws_url(&origin, &mixer_path(&args.member));
+    let listen = ws_url(&origin, LISTEN_PATH);
     let shared = Shared::default();
     let summary = thread::scope(|s| {
-        s.spawn(|| hold(&shared, &mixer, limits, &mut Role::Mixer));
-        s.spawn(|| hold(&shared, &listen, limits, &mut Role::listen(&args.member)));
+        s.spawn(|| hold(&shared, &mixer, &cookie, limits, &mut Role::Mixer));
+        s.spawn(|| {
+            hold(
+                &shared,
+                &listen,
+                &cookie,
+                limits,
+                &mut Role::listen(&args.member),
+            )
+        });
         let summary = watch(&shared, args.seconds, limits.write_every, write);
         shared.end();
         summary
@@ -105,20 +116,20 @@ pub fn run(
     summary
 }
 
-/// What signs the client in once the secret file is read.
+/// What lets the client in once the secret file is read.
 enum Key<'a> {
     /// The PIN, for the server's login.
     Pin(&'a str),
-    /// The server's secret, to sign the client's own token with.
+    /// The server's secret, to make the client's own pass with.
     Secret(Secret),
 }
 
-/// The origin the sockets go to and the engineer's token. A secret file is
+/// The origin the sockets go to and the engineer's `Cookie`. A secret file is
 /// read first, so an unreadable one sends nothing (`secret-unreadable`).
 /// Then `/api/site`'s LAN URL at `--base` (or `--base` itself with
-/// `--direct`), the build check there, and only then the token: the login
-/// there with the PIN, or one signed here with the secret, valid for the
-/// run ([`engineer_token`]; no login). A server that does not answer the
+/// `--direct`), the build check there, and only then the cookie: the login
+/// there with the PIN, or a pass made here with the secret, valid for the
+/// run ([`engineer_pass`]; no login). A server that does not answer the
 /// build check or the login is `server-gone`.
 fn sign_in(args: &Args, credential: &Credential) -> Result<(String, String), Reason> {
     let key = match credential {
@@ -133,46 +144,45 @@ fn sign_in(args: &Args, credential: &Credential) -> Result<(String, String), Rea
     };
     let origin = origin(args, lan_url.as_deref())?;
     check_build(&http, &origin, &args.expect_build)?;
-    let token = match key {
+    let value = match key {
         Key::Pin(pin) => login(&http, &origin, pin)?,
-        Key::Secret(secret) => engineer_token(&secret, unix_now(), args.seconds)?,
+        Key::Secret(secret) => engineer_pass(&secret, args.seconds)?,
     };
-    Ok((origin, token))
+    Ok((origin, cookie(&value)))
 }
 
-/// Seconds since the Unix epoch, as the server's clock reads them
-/// (`mixer_ws::claims_of`); the server runs on the same PC.
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-/// The server's login at `origin` with the engineer's PIN: its token, the
-/// engineer's. No answer is `server-gone`.
+/// The server's login at `origin` with the engineer's PIN: its cookie's
+/// value. No answer is `server-gone`.
 fn login(http: &ureq::Agent, origin: &str, pin: &str) -> Result<String, Reason> {
-    let body = serde_json::json!({"member": ENGINEER, "pin": pin}).to_string();
+    let body = serde_json::json!({"who": ENGINEER, "pin": pin}).to_string();
     let mut reply = http
-        .post(format!("{origin}/api/auth"))
+        .post(format!("{origin}{LOGIN}"))
         .content_type("application/json")
         .send(&body)
         .map_err(|_| Reason::ServerGone)?;
     if reply.status() != 200 {
         return Err(Reason::LoginRefused);
     }
-    let text = reply
+    let value = reply
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .find_map(|set| cookie_value(set.to_str().ok()?))
+        .map(str::to_owned)
+        .ok_or(Reason::LoginRefused)?;
+    let name = reply
         .body_mut()
         .read_to_string()
         .map_err(|_| Reason::LoginRefused)?;
-    let login: Login = serde_json::from_str(&text).map_err(|_| Reason::LoginRefused)?;
-    if !login.engineer {
+    let name: String = serde_json::from_str(&name).map_err(|_| Reason::LoginRefused)?;
+    if name != ENGINEER {
         return Err(Reason::NotEngineer);
     }
-    Ok(login.token)
+    Ok(value)
 }
 
 /// `/api/version` at `origin` names `build` ([`names_build`]) before the
-/// PIN, a token or anything else is sent there. Any other answer, a missing
+/// PIN, a pass or anything else is sent there. Any other answer, a missing
 /// version route included, is `wrong-server`; no answer is `server-gone`.
 fn check_build(http: &ureq::Agent, origin: &str, build: &str) -> Result<(), Reason> {
     let mut reply = http
@@ -189,13 +199,6 @@ fn check_build(http: &ureq::Agent, origin: &str, build: &str) -> Result<(), Reas
     } else {
         Err(Reason::WrongServer)
     }
-}
-
-/// The login's answer (`LoginResponse`; the other fields are not read).
-#[derive(Deserialize)]
-struct Login {
-    token: String,
-    engineer: bool,
 }
 
 /// `/api/site`'s answer (`SiteLinks`).
@@ -302,8 +305,8 @@ fn watch(
 /// that address by then. Lost
 /// before the end, it ends the run (`connection-lost`). Either way it then
 /// ends as [`Role::finish`] says, as far as it still can.
-fn hold(shared: &Shared, url: &str, limits: &Limits, role: &mut Role) {
-    let Some(mut socket) = open(url, limits.read_timeout) else {
+fn hold(shared: &Shared, url: &str, cookie: &str, limits: &Limits, role: &mut Role) {
+    let Some(mut socket) = open(url, cookie, limits.read_timeout) else {
         shared.signal(|t| t.fail(Reason::ServerGone));
         return;
     };
@@ -316,11 +319,14 @@ fn hold(shared: &Shared, url: &str, limits: &Limits, role: &mut Role) {
 
 type Socket = WebSocket<TcpStream>;
 
-/// Opens the plain `ws://` socket at `url`: its connect, handshake and
+/// Opens the plain `ws://` socket at `url` with `cookie`: its connect, handshake and
 /// writes bounded by [`OPEN_WAIT`], its reads then by `read_timeout`.
 /// `None`: not open.
-fn open(url: &str, read_timeout: Duration) -> Option<Socket> {
-    let request = url.into_client_request().ok()?;
+fn open(url: &str, cookie: &str, read_timeout: Duration) -> Option<Socket> {
+    let mut request = url.into_client_request().ok()?;
+    request
+        .headers_mut()
+        .insert(header::COOKIE, HeaderValue::from_str(cookie).ok()?);
     let host = request
         .uri()
         .host()?

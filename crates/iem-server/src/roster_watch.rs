@@ -294,25 +294,17 @@ pub struct People {
 /// failed part-way, a person removed while the server was stopped; #58
 /// review), who is no person of it (nor the engineer) is removed
 /// ([`remove_person`]: their PIN hash, photo and every lineup's files
-/// deleted), and the PIN hashes and the `archive/` folder an older server
-/// archived are deleted. Nothing is ever brought back: a person added
+/// deleted), and the `archive/` folder an older server wrote is deleted. Nothing is ever brought back: a person added
 /// again starts fresh. A live PIN whose id is no lower-case person id is
 /// kept and named. A failure is logged and named in `problems`; the rest
 /// still runs.
 pub fn follow_people(
     config_dir: &Path,
     roster: &Roster,
-    pins: &mut PinStore,
+    pins: &PinStore,
     removed: &[String],
 ) -> People {
     let mut out = People::default();
-    if let Err(e) = pins.drop_archived() {
-        tracing::error!(error = %e, "the PIN hashes an older server archived were not deleted");
-        out.problems.push(format!(
-            "the PIN hashes an older server archived were not deleted: {}",
-            e.kind()
-        ));
-    }
     if let Err(e) = drop_archive(config_dir) {
         tracing::error!(error = %e, "the archive an older server wrote was not deleted");
         out.problems.push(format!(
@@ -329,7 +321,15 @@ pub fn follow_people(
         BTreeSet::new()
     });
     let mut gone: Vec<String> = removed.to_vec();
-    for id in pins.member_ids().into_iter().chain(held) {
+    let with_pin = pins.member_ids().unwrap_or_else(|e| {
+        tracing::error!(error = %e, "who has a PIN was not looked through");
+        out.problems.push(format!(
+            "who has a PIN was not looked through: {}",
+            e.kind()
+        ));
+        Vec::new()
+    });
+    for id in with_pin.into_iter().chain(held) {
         if !gone.contains(&id) {
             gone.push(id);
         }
@@ -370,7 +370,7 @@ pub fn follow_people(
 fn adopt(
     config_dir: &Path,
     cfg: &Config,
-    pins: &mut PinStore,
+    pins: &PinStore,
     roster: Roster,
     sha256: &str,
     remove: bool,
@@ -433,7 +433,7 @@ enum Start<'a> {
 fn take(
     config_dir: &Path,
     cfg: &Config,
-    pins: &mut PinStore,
+    pins: &PinStore,
     bytes: &[u8],
     sha256: &str,
     facts: Option<&TopologyFacts>,
@@ -464,7 +464,7 @@ fn take(
 pub fn load(
     config_dir: &Path,
     cfg: &Config,
-    pins: &mut PinStore,
+    pins: &PinStore,
     facts: Option<&TopologyFacts>,
 ) -> Result<Option<Loaded>, String> {
     let file = read_roster(config_dir)?;
@@ -822,11 +822,11 @@ pub async fn apply_text(state: &AppState, text: &str, sha256: &str) -> Applied {
 /// states once the engine has synced ([`settle_when_synced`], spawned).
 async fn adopt_live(state: &AppState, roster: Roster, text: &str, sha256: &str) -> Applied {
     let adopted = {
-        let mut pins = state.pin_store.write().await;
+        let pins = &state.pin_store;
         adopt(
             &state.config_dir,
             &state.site_config,
-            &mut pins,
+            pins,
             roster,
             sha256,
             true,
@@ -1339,8 +1339,8 @@ async fn reload(
         state.announce_lineup();
     }
     let people = {
-        let mut pins = state.pin_store.write().await;
-        follow_people(&state.config_dir, &roster, &mut pins, &removed)
+        let pins = &state.pin_store;
+        follow_people(&state.config_dir, &roster, pins, &removed)
     };
     tracing::info!(
         added = added.len(),
@@ -1536,8 +1536,8 @@ async fn held_back(state: &AppState) -> People {
     let Some(r) = state.roster() else {
         return People::default();
     };
-    let mut pins = state.pin_store.write().await;
-    let people = follow_people(&state.config_dir, &r.roster, &mut pins, &[]);
+    let pins = &state.pin_store;
+    let people = follow_people(&state.config_dir, &r.roster, pins, &[]);
     tracing::info!(
         deleted = people.removed.len(),
         problems = people.problems.len(),

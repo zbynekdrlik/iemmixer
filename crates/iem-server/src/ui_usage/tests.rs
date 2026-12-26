@@ -1,5 +1,5 @@
 use super::*;
-use crate::routes::api_tests::{app, call, token};
+use crate::routes::api_tests::{app, call, pass};
 use axum::http::Method;
 
 fn event(control: &str, age_ms: u64) -> UsageEvent {
@@ -257,29 +257,31 @@ fn body(n: usize, page: &str, control: &str) -> String {
 }
 
 #[tokio::test]
-async fn a_mixer_page_needs_its_token_and_only_the_engineer_reads() {
+async fn a_mixer_page_needs_a_login_and_only_the_engineer_reads() {
     let dir = tempfile::tempdir().unwrap();
     let (_s, app) = app(dir.path());
-    let member = token("member1", false);
+    let member = pass("member1");
     for (bearer, page, want) in [
         (None, "/login", StatusCode::NO_CONTENT),
         (None, "/", StatusCode::NO_CONTENT),
         (None, "/:member", StatusCode::UNAUTHORIZED),
         (None, "/engineer", StatusCode::UNAUTHORIZED),
-        (Some("no token"), "/login", StatusCode::UNAUTHORIZED),
+        // The browser sends a login that is over by itself: nobody's.
+        (Some("over"), "/login", StatusCode::NO_CONTENT),
+        (Some("over"), "/:member", StatusCode::UNAUTHORIZED),
         (Some(member.as_str()), "/:member", StatusCode::NO_CONTENT),
     ] {
         let post = body(1, page, "mute");
         let (status, _) = call(&app, Method::POST, PATH, bearer, Some(&post)).await;
         assert_eq!(status, want, "{page} {}", bearer.is_some());
     }
-    let gone = token("nobody", false);
+    let gone = pass("nobody");
     let (status, _) = call(
         &app,
         Method::POST,
         PATH,
         Some(&gone),
-        Some(&body(1, "/", "mute")),
+        Some(&body(1, "/:member", "mute")),
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -292,7 +294,7 @@ async fn a_mixer_page_needs_its_token_and_only_the_engineer_reads() {
         call(&app, Method::GET, PATH, Some(&member), None).await.0,
         StatusCode::FORBIDDEN
     );
-    let engineer = token("engineer", true);
+    let engineer = pass("engineer");
     let (status, rows) = call(&app, Method::GET, PATH, Some(&engineer), None).await;
     assert_eq!(status, StatusCode::OK);
     let mut pages: Vec<&str> = rows
@@ -303,9 +305,10 @@ async fn a_mixer_page_needs_its_token_and_only_the_engineer_reads() {
         .collect();
     pages.sort_unstable();
     assert_eq!(pages, ["/", "/:member", "/login"]);
+    // "/login" twice: without a login and with one that is over.
     assert_eq!(
         (&rows[0]["count"], &rows[0]["days"]),
-        (&1.into(), &1.into())
+        (&2.into(), &1.into())
     );
 }
 

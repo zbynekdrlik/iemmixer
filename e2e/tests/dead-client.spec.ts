@@ -29,8 +29,8 @@ type Held = {
   pings: number;
 };
 
-function held(url: string, answer: boolean): Held {
-  const ws = new NodeWebSocket(url, { autoPong: answer });
+function held(url: string, cookie: string, answer: boolean): Held {
+  const ws = new NodeWebSocket(url, { autoPong: answer, headers: { Cookie: cookie } });
   const h: Held = { ws, opened: Promise.resolve(), openedAt: null, closedAt: null, code: null, pings: 0 };
   h.opened = new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("a socket did not open within 5 s")), 5_000);
@@ -61,13 +61,13 @@ test.describe("A client that answers nothing (#10)", () => {
   }) => {
     test.setTimeout(120_000);
     await page.goto("/");
-    const member = await login(page, "member2");
-    const engineer = await login(page, "engineer", true);
+    const member = await login("member2");
+    const engineer = await login("engineer", true);
     const base = wsBase(baseURL);
-    const mixer = `${base}/ws/member2?token=${member.token}&proto=3`;
-    const audio = `${base}/ws/audio?token=${engineer.token}`;
-    const silent = [held(mixer, false), held(audio, false)];
-    const answering = [held(mixer, true), held(audio, true)];
+    const mixer = `${base}/ws/member2?proto=3`;
+    const audio = `${base}/ws/audio`;
+    const silent = [held(mixer, member.cookie, false), held(audio, engineer.cookie, false)];
+    const answering = [held(mixer, member.cookie, true), held(audio, engineer.cookie, true)];
     try {
       await Promise.all([...silent, ...answering].map((h) => h.opened));
       await expect

@@ -71,11 +71,7 @@ pub fn BackupSection() -> impl IntoView {
     // would panic on a disposed signal. See reaperiem#153 follow-up.
     {
         spawn_local(async move {
-            let token = match crate::auth::get_auth() {
-                Some(a) => a.token,
-                None => return,
-            };
-            match crate::api::list_backups(&token).await {
+            match crate::api::list_backups().await {
                 Ok(list) => {
                     let _ = set_backups.try_set(list);
                 }
@@ -133,13 +129,9 @@ pub fn BackupSection() -> impl IntoView {
                                         let _ = set_error.try_set(None);
                                         let _ = set_loading.try_set(true);
                                         spawn_local(async move {
-                                            let token = match crate::auth::get_auth() {
-                                                Some(a) => a.token,
-                                                None => return,
-                                            };
                                             // try_update guards against disposal race
                                             // if the modal closes during preview_restore. reaperiem#153
-                                            match crate::api::preview_restore(&token, &fname).await {
+                                            match crate::api::preview_restore(&fname).await {
                                                 Ok(p) => {
                                                     let _ = set_preview
                                                         .try_set(Some(p));
@@ -265,11 +257,7 @@ pub fn BackupSection() -> impl IntoView {
                                     });
                                     // Start restore
                                     spawn_local(async move {
-                                        let token = match crate::auth::get_auth() {
-                                            Some(a) => a.token,
-                                            None => return,
-                                        };
-                                        match crate::api::apply_restore(&token, &fname).await {
+                                        match crate::api::apply_restore(&fname).await {
                                             Ok(r) => {
                                                 let _ = set_result
                                                     .try_set(Some(r));

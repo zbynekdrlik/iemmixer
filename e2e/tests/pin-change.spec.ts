@@ -1,7 +1,7 @@
 import type { Page, Response } from "@playwright/test";
 import { collectConsole, test, expect } from "./support/fixtures";
 import { ENGINEER_PIN, MEMBER_PIN, wrongPin } from "./support/pins";
-import { login, openMixer } from "./support/session";
+import { login, openMixer, tryLogin } from "./support/session";
 
 // A real PIN change, through the PIN dialog and the login page. PINs are
 // shared by the whole run, so every test leaves member8 with MEMBER_PIN, also
@@ -15,7 +15,7 @@ function tunnelClient(n: number): Record<string, string> {
 }
 
 const isChange = (r: Response) => r.url().endsWith("/api/auth/change-pin") && r.request().method() === "POST";
-const isLogin = (r: Response) => r.url().endsWith("/api/auth") && r.request().method() === "POST";
+const isLogin = (r: Response) => r.url().endsWith("/api/login") && r.request().method() === "POST";
 
 async function openDialog(page: Page) {
   await page.locator(".settings-btn").click();
@@ -52,9 +52,9 @@ async function typeLogin(page: Page, pin: string): Promise<number> {
 
 /** member8 has MEMBER_PIN again, whatever the test left. */
 async function putBack(page: Page): Promise<void> {
-  const engineer = await login(page, "engineer", true);
+  const engineer = await login("engineer", true);
   const reset = await page.request.post("/api/auth/change-pin", {
-    headers: { Authorization: `Bearer ${engineer.token}` },
+    headers: { Cookie: engineer.cookie },
     data: { member: MEMBER, new_pin: MEMBER_PIN },
   });
   expect(reset.status()).toBe(200);
@@ -65,21 +65,19 @@ test.describe("A member changes their PIN", () => {
   // reports each rejected request.
   test.use({ allowedConsole: [/status of 401/] });
 
-  test("through the dialog: the old PIN is refused, the new one logs in, and it goes back", async ({ page }) => {
+  test("through the dialog: the old PIN is refused, the new one logs in, and it goes back", async ({ page, request }) => {
     await page.setExtraHTTPHeaders(tunnelClient(21));
     try {
       await openMixer(page, MEMBER);
-      // Another device of the member, logged in before the change (#72): a
-      // token's time is whole seconds, so the change comes a second later.
-      const otherDevice = await login(page, MEMBER);
-      await page.waitForTimeout(1_100);
+      // Another device of the member, logged in before the change (#72).
+      const otherDevice = await login(MEMBER);
       await openDialog(page);
       expect(await submit(page, [MEMBER_PIN, NEW_PIN, NEW_PIN])).toBe(200);
       await closeSuccess(page);
 
-      // The other device is logged out; this page took a new token and stays in, a reload too.
+      // The other device is logged out; this page got a new login and stays in, a reload too.
       const ended = await page.request.post("/api/auth/change-pin", {
-        headers: { Authorization: `Bearer ${otherDevice.token}` },
+        headers: { Cookie: otherDevice.cookie },
         data: { old_pin: NEW_PIN, new_pin: NEW_PIN },
       });
       expect(ended.status()).toBe(401);
@@ -103,7 +101,7 @@ test.describe("A member changes their PIN", () => {
       await openDialog(page);
       expect(await submit(page, [NEW_PIN, MEMBER_PIN, MEMBER_PIN])).toBe(200);
       await closeSuccess(page);
-      const back = await page.request.post("/api/auth", { data: { member: MEMBER, pin: MEMBER_PIN } });
+      const back = await tryLogin(request, MEMBER, MEMBER_PIN);
       expect(back.status()).toBe(200);
     } finally {
       await putBack(page);
@@ -111,22 +109,24 @@ test.describe("A member changes their PIN", () => {
   });
 
   test("a PIN change logs out the member's other open page (#72)", async ({ page, browser }) => {
-    // Another browser of the member, its page open before the change: its own storage, so it keeps the old
-    // token. Its open socket is closed at the server's next ping (10 s) and the page goes to the login.
+    // Another browser of the member, its page open before the change: its own cookie, of the
+    // login before. The server closes its open socket (4004) and the page goes to the login.
     const other = await browser.newContext({ baseURL: test.info().project.use.baseURL });
     try {
       await other.setExtraHTTPHeaders(tunnelClient(25));
       const otherPage = await other.newPage();
       const otherConsole = collectConsole(otherPage, [/status of 401/]);
       await openMixer(otherPage, MEMBER);
-      await page.waitForTimeout(1_100);
       await page.setExtraHTTPHeaders(tunnelClient(24));
       await openMixer(page, MEMBER);
       await openDialog(page);
       expect(await submit(page, [MEMBER_PIN, NEW_PIN, NEW_PIN])).toBe(200);
       await closeSuccess(page);
       await expect(otherPage).toHaveURL(/\/login/, { timeout: 25_000 });
-      // The page that changed it is still in.
+      // The page that changed it is still in: its own socket was closed too,
+      // and it came back with the new login.
+      await expect(page.locator(".mixer-header .status-dot")).toHaveClass(/\bconnected\b/);
+      await expect(page).toHaveURL(new RegExp(`/${MEMBER}$`));
       await expect(page.getByTestId("global-volume-fader")).toBeVisible();
       expect(otherConsole, "the other page's console").toEqual([]);
     } finally {
@@ -135,14 +135,14 @@ test.describe("A member changes their PIN", () => {
     }
   });
 
-  test("a wrong current PIN changes nothing and the dialog says so", async ({ page }) => {
+  test("a wrong current PIN changes nothing and the dialog says so", async ({ page, request }) => {
     await page.setExtraHTTPHeaders(tunnelClient(22));
     try {
       await openMixer(page, MEMBER);
       const dialog = await openDialog(page);
       expect(await submit(page, [NEW_PIN, NEW_PIN, NEW_PIN])).toBe(401);
       await expect(dialog.locator(".pin-error")).toHaveText("Wrong current PIN");
-      const unchanged = await page.request.post("/api/auth", { data: { member: MEMBER, pin: MEMBER_PIN } });
+      const unchanged = await tryLogin(request, MEMBER, MEMBER_PIN);
       expect(unchanged.status()).toBe(200);
     } finally {
       await putBack(page);
@@ -157,7 +157,7 @@ test.describe("The engineer resets a member's PIN", () => {
     allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
   });
 
-  test("from the member's page, without the current PIN", async ({ page }) => {
+  test("from the member's page, without the current PIN", async ({ page, request }) => {
     await page.setExtraHTTPHeaders(tunnelClient(23));
     try {
       await openMixer(page, "engineer", { engineer: true, path: MEMBER });
@@ -166,17 +166,13 @@ test.describe("The engineer resets a member's PIN", () => {
       expect(await submit(page, [NEW_PIN, NEW_PIN])).toBe(200);
       await closeSuccess(page);
 
-      // page.request does not carry the page's extra headers: its own.
-      const oldPin = await page.request.post("/api/auth", {
-        headers: tunnelClient(23),
-        data: { member: MEMBER, pin: MEMBER_PIN },
-      });
+      const oldPin = await tryLogin(request, MEMBER, MEMBER_PIN, tunnelClient(23));
       expect(oldPin.status()).toBe(401);
-      const newPin = await page.request.post("/api/auth", { data: { member: MEMBER, pin: NEW_PIN } });
+      const newPin = await tryLogin(request, MEMBER, NEW_PIN);
       expect(newPin.status()).toBe(200);
-      expect((await newPin.json()).engineer).toBe(false);
+      expect(await newPin.json()).toBe(MEMBER);
       // The engineer's own PIN did not change.
-      const own = await page.request.post("/api/auth", { data: { member: "engineer", pin: ENGINEER_PIN } });
+      const own = await tryLogin(request, "engineer", ENGINEER_PIN);
       expect(own.status()).toBe(200);
     } finally {
       await putBack(page);

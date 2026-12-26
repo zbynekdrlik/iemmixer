@@ -6,7 +6,6 @@ use std::rc::Rc;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::api;
-use crate::auth::save_auth;
 use leptos::html;
 
 /// Login page with PIN numpad
@@ -59,8 +58,7 @@ pub fn LoginPage() -> impl IntoView {
             // user hits the back button while the request is in flight). reaperiem#153
             spawn_local(async move {
                 match api::login(&member_val, &pin_val).await {
-                    Ok(auth) => {
-                        save_auth(&auth);
+                    Ok(()) => {
                         nav(&next_val, Default::default());
                     }
                     Err(e) => {

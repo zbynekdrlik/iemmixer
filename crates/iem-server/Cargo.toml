@@ -9,7 +9,7 @@ description = "HTTPS/WebSocket server of iemmixer"
 
 [dependencies]
 # Core library
-iem-core = { path = "../iem-core", features = ["vapid", "jwt"] }
+iem-core = { path = "../iem-core", features = ["vapid", "pass-key"] }
 
 # The engine protocol (MIT OR Apache-2.0; the GPL engine is a separate process)
 iem-engine-proto = { path = "../iem-engine-proto" }
@@ -56,7 +56,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = tr
 axum-server = { version = "0.8", default-features = false, features = ["tls-rustls-no-provider"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 # The certificate of `https_domain` from Let's Encrypt, kept and renewed
-wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.2.0", features = ["serve"], optional = true }
+wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.5.0", features = ["serve"], optional = true }
 # The self-signed stand-in while there is no certificate yet
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"], optional = true }
 
@@ -69,14 +69,13 @@ p256 = { version = "0.14", features = ["ecdh"] }
 aes-gcm = "0.11"
 hkdf = "0.13"
 sha2 = "0.11"
-# argon2's salt (password-hash 0.5 takes a rand_core 0.6 RNG) and the
-# secrets' random bytes; p256 0.14 draws its keys from the OS itself
+# The secrets' random bytes; p256 0.14 draws its keys from the OS itself
 rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
 url = "2"
 
-# PIN hashing (argon2id, keyed with the pepper)
-argon2 = "0.5"
+# The login: PINs, logins and the guard against guessing
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.5.0", features = ["serve"] }
 
 [[bin]]
 name = "iem-server"
@@ -121,4 +120,6 @@ iem-engine = { path = "../iem-engine" }
 iem-audio-io = { path = "../iem-audio-io" }
 # HTTPS tests: how long a test certificate is good (time) and a TLS client
 time = "0.3"
+# A WebSocket client (login/tests.rs); axum already locks this version
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

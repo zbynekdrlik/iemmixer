@@ -8,7 +8,7 @@ import { box } from "./env";
 // relay's real sockets, the burst watch): to the public host, with the
 // page's own Origin and User-Agent (a request without one can meet the
 // tunnel's browser check), bounded, and failing with fixed words only (a
-// socket error's own text can name the host, its URL holds the token).
+// socket error's own text can name the host, its URL the page).
 
 /** How long a socket may take to open (the tunnel's TLS and upgrade). */
 export const OPEN_MS = 15_000;
@@ -16,15 +16,15 @@ export const OPEN_MS = 15_000;
 export const USER_AGENT = devices["Desktop Chrome"].userAgent;
 
 /**
- * Starts a socket to `url` (the public host's, with its token) and returns
- * it with `opened`, which resolves when it opened and rejects, the socket
+ * Starts a socket to `url` (the public host's) with the header `cookie` (the
+ * login; none: an empty one) and returns it with `opened`, which resolves when it opened and rejects, the socket
  * closed, when it was refused, failed or took longer than `OPEN_MS`; the
  * reason starts with `label`. The caller attaches its own listeners before
  * it awaits `opened` (a message right after the upgrade is emitted before a
  * continuation of `opened` runs); a later `error` is already handled here.
  */
-export function liveSocket(url: string, label: string): { ws: NodeWebSocket; opened: Promise<void> } {
-  const ws = new NodeWebSocket(url, { origin: box().baseURL, headers: { "User-Agent": USER_AGENT } });
+export function liveSocket(url: string, cookie: string, label: string): { ws: NodeWebSocket; opened: Promise<void> } {
+  const ws = new NodeWebSocket(url, { origin: box().baseURL, headers: { "User-Agent": USER_AGENT, Cookie: cookie } });
   const opened = new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error(`${label} did not open within ${OPEN_MS / 1000} s`));

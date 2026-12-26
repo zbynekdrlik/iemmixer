@@ -3,13 +3,13 @@
 use axum::{
     Json, Router,
     extract::Path,
-    http::{StatusCode, header},
+    http::StatusCode,
     response::IntoResponse,
     routing::{delete, get, post, put},
 };
 use serde::Serialize;
 
-use crate::{AppState, auth, backup_routes, preset_routes, snapshot_routes};
+use crate::{AppState, backup_routes, login, preset_routes, snapshot_routes};
 use axum::extract::State;
 use iem_core::ApiError;
 
@@ -64,20 +64,26 @@ async fn get_site_links(State(state): State<AppState>) -> Json<iem_core::tunnel:
 }
 
 /// API routes
-pub fn api_routes(_state: AppState) -> Router<AppState> {
+pub fn api_routes(state: AppState) -> Router<AppState> {
+    // The door writes down what it does (#153).
+    let telling = state.clone();
+    let door = state
+        .door
+        .clone()
+        .telling(move |event| login::told(&telling, &event));
     Router::new()
+        // Login, logout and who is in (`wstack-login`)
+        .merge(door.routes().with_state(()))
         // Version endpoint (used by CI for deployment verification)
         .route("/api/version", get(get_version))
         // Where the mixer is reachable (LAN URL, public host)
         .route("/api/site", get(get_site_links))
         // How this request was classified (HIL v2's tunnel and LAN peer)
         .route("/api/peer", get(crate::peer_route::get_peer))
-        // Auth login (returns JWT)
-        .route("/api/auth", post(auth::login))
         // Member list (landing page)
         .route("/api/members", get(get_members))
-        .route("/api/auth/change-pin", post(auth::change_pin))
-        // A page's mixer state (also the UI's token check)
+        .route("/api/auth/change-pin", post(login::change_pin))
+        // A page's mixer state (also the UI's look at whether it may)
         .route("/api/mixer/{page}", get(get_mixer_state))
         // Mute All (F15)
         .route("/api/mixer/{page}/batch", post(batch_control))
@@ -156,35 +162,23 @@ struct MemberInfo {
 
 type Reject = (StatusCode, Json<ApiError>);
 
-/// The page `page` if the request's token may open it.
+/// The page `page` if the request's login may open it.
 pub(crate) async fn page_for(
     state: &AppState,
     headers: &axum::http::HeaderMap,
     page: &str,
 ) -> Result<(crate::site_view::Page, crate::view::Viewer), Reject> {
-    let claims = {
-        let config = state.config.read().await;
-        auth::verify_member_access(headers, page, &config.jwt_secret)?
-    };
-    if !auth::subject_known(state, &claims) {
-        return Err(auth::subject_gone());
-    }
+    let viewer = login::page_viewer(state, headers, page)?;
     let page = state
         .page(page)
         .ok_or((StatusCode::NOT_FOUND, Json(ApiError::not_found("Member"))))?;
-    if !crate::mixer_ws::may_open(&claims, &page) {
+    if !crate::mixer_ws::may_open(&viewer, &page) {
         return Err((
             StatusCode::FORBIDDEN,
             Json(ApiError::new("FORBIDDEN", "This page is the engineer's")),
         ));
     }
-    Ok((
-        page,
-        crate::view::Viewer {
-            sub: claims.sub,
-            engineer: claims.engineer,
-        },
-    ))
+    Ok((page, viewer))
 }
 
 fn engine_unavailable() -> Reject {
@@ -446,31 +440,6 @@ async fn put_customization(
         },
     );
     Ok((StatusCode::OK, Json(c)))
-}
-
-/// The engineer's token from the Authorization header, or the rejection.
-pub async fn require_engineer(
-    state: &AppState,
-    headers: &axum::http::HeaderMap,
-) -> Result<iem_core::AuthClaims, Reject> {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "));
-    let claims = {
-        let config = state.config.read().await;
-        crate::mixer_ws::claims_of(token, &config.jwt_secret)?
-    };
-    if !auth::subject_known(state, &claims) {
-        return Err(auth::subject_gone());
-    }
-    if !claims.engineer {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(ApiError::new("FORBIDDEN", "Engineer only")),
-        ));
-    }
-    Ok(claims)
 }
 
 #[cfg(test)]

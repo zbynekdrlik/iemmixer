@@ -15,7 +15,7 @@ pub fn PinChangeModal(
     /// Target member ID (whose PIN is being changed)
     member_id: String,
 ) -> impl IntoView {
-    let is_engineer = crate::auth::get_auth().map(|a| a.engineer).unwrap_or(false);
+    let is_engineer = crate::auth::session().is_some_and(|s| s.engineer);
     // StoredValue is Copy, so closures capturing it remain Fn (not FnOnce)
     let member_stored = StoredValue::new(member_id);
 

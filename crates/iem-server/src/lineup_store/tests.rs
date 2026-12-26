@@ -10,9 +10,6 @@ use crate::AppState;
 use crate::roster_state::tests::test_roster;
 use crate::site_view::tests::test_config;
 
-/// A PHC string of the right kind (the store checks the prefix only).
-const PHC: &str = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo";
-
 fn stored(trim_db: f64) -> MixerBackup {
     let mut state = MixState::default();
     state
@@ -53,9 +50,9 @@ fn photo(dir: &Path, id: &str) {
 }
 
 fn pins(dir: &Path, ids: &[&str]) -> PinStore {
-    let mut pins = PinStore::load(&dir.join("secrets")).unwrap();
+    let pins = PinStore::load(&dir.join("secrets"), crate::pin_store::tests::PEPPER_1).unwrap();
     for id in ids {
-        pins.set_member_hash(id, PHC.into()).unwrap();
+        pins.set(id, "1357").unwrap();
     }
     pins
 }
@@ -325,9 +322,9 @@ fn migration_moves_main_people_files_and_removes_the_rest() {
     }
     photo(d, "member1");
     photo(d, "member9");
-    let mut pins = pins(d, &["member1", "member9"]);
+    let pins = pins(d, &["member1", "member9"]);
     let roster = roster_without("member9");
-    let report = migrate_legacy(d, &roster, &test_config(), &mut pins).unwrap();
+    let report = migrate_legacy(d, &roster, &test_config(), &pins).unwrap();
     assert_eq!(
         report,
         MigrationReport {
@@ -357,9 +354,9 @@ fn migration_moves_main_people_files_and_removes_the_rest() {
     assert!(!d.join("archive").exists());
     assert!(!d.join("photos").join("member9.jpg").exists());
     assert!(d.join("photos").join("member1.jpg").exists());
-    assert_eq!(pins.member_hash("member9"), None);
+    assert!(!pins.has("member9").unwrap());
     assert!(!pin_file(d).contains("member9"));
-    assert_eq!(pins.member_hash("member1"), Some(PHC));
+    assert!(pins.is_of("member1", "1357"));
     // The main lineup plays; the staging is gone.
     assert_eq!(
         LineupStore::new(d).active().unwrap().as_deref(),
@@ -369,7 +366,7 @@ fn migration_moves_main_people_files_and_removes_the_rest() {
     // Once only: with lineups/ there, nothing happens.
     legacy_files(d, "member2", &["presets"]);
     assert_eq!(
-        migrate_legacy(d, &roster, &test_config(), &mut pins).unwrap(),
+        migrate_legacy(d, &roster, &test_config(), &pins).unwrap(),
         MigrationReport::default()
     );
     assert!(d.join(file_of("presets", "member2")).exists(), "untouched");
@@ -381,7 +378,7 @@ fn takes_over_moves_presets_history_and_pins_hides_but_not_pin_or_photo() {
     let d = dir.path();
     legacy_files(d, "member9", &KINDS);
     photo(d, "member9");
-    let mut pins = pins(d, &["member9"]);
+    let pins = pins(d, &["member9"]);
     // member10 used member9's login until now: member9 left, member10 wears
     // the set and takes member9's files.
     let mut roster = roster_without("member9");
@@ -393,7 +390,7 @@ fn takes_over_moves_presets_history_and_pins_hides_but_not_pin_or_photo() {
     member10.takes_over = Some("member9".into());
     let main = roster.lineups.iter_mut().find(|l| l.main).unwrap();
     main.sets.insert("member9".into(), "member10".into());
-    let report = migrate_legacy(d, &roster, &test_config(), &mut pins).unwrap();
+    let report = migrate_legacy(d, &roster, &test_config(), &pins).unwrap();
     assert_eq!(
         report,
         MigrationReport {
@@ -412,8 +409,8 @@ fn takes_over_moves_presets_history_and_pins_hides_but_not_pin_or_photo() {
         assert!(!d.join(file_of(kind, "member9")).exists());
     }
     // Never the PIN or the photo: those are member9's, deleted with them.
-    assert_eq!(pins.member_hash("member10"), None);
-    assert_eq!(pins.member_hash("member9"), None);
+    assert!(!pins.has("member10").unwrap());
+    assert!(!pins.has("member9").unwrap());
     assert!(!pin_file(d).contains("member9"));
     assert!(!d.join("photos").join("member10.jpg").exists());
     assert!(!d.join("photos").join("member9.jpg").exists());
@@ -428,7 +425,7 @@ fn a_taker_keeps_their_own_files_and_the_rest_is_removed() {
     // login the site no longer lists, leaves presets and pins/hides.
     legacy_files(d, "member2", &["presets", "snapshots"]);
     legacy_files(d, "old7", &["presets", "customizations"]);
-    let mut pins = pins(d, &[]);
+    let pins = pins(d, &[]);
     let mut roster = (*test_roster("main").roster).clone();
     let member2 = roster
         .people
@@ -437,7 +434,7 @@ fn a_taker_keeps_their_own_files_and_the_rest_is_removed() {
         .unwrap();
     member2.takes_over = Some("old7".into());
     assert_eq!(roster.problems(), Vec::<String>::new());
-    let report = migrate_legacy(d, &roster, &test_config(), &mut pins).unwrap();
+    let report = migrate_legacy(d, &roster, &test_config(), &pins).unwrap();
     assert_eq!(report.moved, ["member2"]);
     assert_eq!(
         report.taken_over,
@@ -465,7 +462,7 @@ fn a_crash_mid_migration_leaves_the_legacy_layout_and_runs_again() {
         legacy_files(d, id, &KINDS);
     }
     photo(d, "member9");
-    let mut pins = pins(d, &["member9"]);
+    let pins = pins(d, &["member9"]);
     let roster = roster_without("member9");
     let crash = |step: Step| {
         if step == Step::Commit {
@@ -474,7 +471,7 @@ fn a_crash_mid_migration_leaves_the_legacy_layout_and_runs_again() {
             Ok(())
         }
     };
-    let err = migrate_with(d, &roster, &test_config(), &mut pins, &crash).unwrap_err();
+    let err = migrate_with(d, &roster, &test_config(), &pins, &crash).unwrap_err();
     assert!(err.to_string().contains("power cut"), "{err}");
     // The legacy layout is whole: files, photo, PIN; no lineups/.
     for id in ["member1", "member9"] {
@@ -483,13 +480,13 @@ fn a_crash_mid_migration_leaves_the_legacy_layout_and_runs_again() {
         }
     }
     assert!(d.join("photos").join("member9.jpg").exists());
-    assert_eq!(pins.member_hash("member9"), Some(PHC));
+    assert!(pins.is_of("member9", "1357"));
     assert!(!d.join(LINEUPS_DIR).exists());
     assert!(!d.join("archive").exists());
     assert!(d.join(STAGING_DIR).exists(), "the half-built staging");
     fs::write(d.join(STAGING_DIR).join("junk"), "left over").unwrap();
     // The next start removes the staging and runs the whole migration.
-    let report = migrate_legacy(d, &roster, &test_config(), &mut pins).unwrap();
+    let report = migrate_legacy(d, &roster, &test_config(), &pins).unwrap();
     assert_eq!(report.moved, ["member1"]);
     assert_eq!(report.removed, ["member9"]);
     assert!(!d.join(STAGING_DIR).exists());
@@ -499,7 +496,7 @@ fn a_crash_mid_migration_leaves_the_legacy_layout_and_runs_again() {
         read(&main.join(file_of("presets", "member1"))),
         "presets of member1"
     );
-    assert_eq!(pins.member_hash("member9"), None);
+    assert!(!pins.has("member9").unwrap());
     assert!(!d.join("photos").join("member9.jpg").exists());
     assert!(!d.join("archive").exists());
 }
@@ -512,8 +509,8 @@ fn the_engineers_files_move_into_the_main_lineup() {
     let d = dir.path();
     legacy_files(d, "member1", &KINDS);
     legacy_files(d, ENGINEER_ID, &KINDS);
-    let mut pins = pins(d, &[]);
-    let report = migrate_legacy(d, &roster_without("member9"), &test_config(), &mut pins).unwrap();
+    let pins = pins(d, &[]);
+    let report = migrate_legacy(d, &roster_without("member9"), &test_config(), &pins).unwrap();
     assert_eq!(report.moved, ["member1", ENGINEER_ID]);
     assert_eq!(report.removed, Vec::<String>::new());
     let main = d.join(LINEUPS_DIR).join("main");
@@ -532,7 +529,7 @@ fn the_engineers_files_move_into_the_main_lineup() {
         dir.path(),
         &roster_without("member9"),
         &Config::default(),
-        &mut pins,
+        &pins,
     )
     .unwrap();
     assert_eq!(report.moved, [ENGINEER_ID]);
@@ -548,7 +545,7 @@ fn a_crash_after_the_commit_is_finished_by_the_next_call() {
         legacy_files(d, id, &KINDS);
     }
     photo(d, "member9");
-    let mut pins = pins(d, &["member9"]);
+    let pins = pins(d, &["member9"]);
     let roster = roster_without("member9");
     let crash = |step: Step| {
         if step == Step::Finish {
@@ -557,7 +554,7 @@ fn a_crash_after_the_commit_is_finished_by_the_next_call() {
             Ok(())
         }
     };
-    let err = migrate_with(d, &roster, &test_config(), &mut pins, &crash).unwrap_err();
+    let err = migrate_with(d, &roster, &test_config(), &pins, &crash).unwrap_err();
     assert!(err.to_string().contains("power cut"), "{err}");
     // Committed: the main lineup plays; nothing deleted or removed yet.
     assert_eq!(
@@ -569,9 +566,9 @@ fn a_crash_after_the_commit_is_finished_by_the_next_call() {
     assert_eq!(pending["remove"], serde_json::json!(["member9"]));
     assert!(pending.get("archive").is_none(), "{pending}");
     assert!(d.join(file_of("presets", "member1")).exists());
-    assert_eq!(pins.member_hash("member9"), Some(PHC));
+    assert!(pins.is_of("member9", "1357"));
     // The next start finishes it.
-    let report = migrate_legacy(d, &roster, &test_config(), &mut pins).unwrap();
+    let report = migrate_legacy(d, &roster, &test_config(), &pins).unwrap();
     assert_eq!(
         report,
         MigrationReport {
@@ -585,7 +582,7 @@ fn a_crash_after_the_commit_is_finished_by_the_next_call() {
             assert!(!d.join(file_of(kind, id)).exists(), "{kind}/{id}");
         }
     }
-    assert_eq!(pins.member_hash("member9"), None);
+    assert!(!pins.has("member9").unwrap());
     assert!(!pin_file(d).contains("member9"));
     assert!(!d.join("photos").join("member9.jpg").exists());
     assert!(!d.join("archive").exists());
@@ -597,7 +594,7 @@ fn a_crash_after_the_commit_is_finished_by_the_next_call() {
     );
     // And nothing more.
     assert_eq!(
-        migrate_legacy(d, &roster, &test_config(), &mut pins).unwrap(),
+        migrate_legacy(d, &roster, &test_config(), &pins).unwrap(),
         MigrationReport::default()
     );
 }
@@ -609,7 +606,7 @@ fn a_former_member_who_is_back_is_not_removed_when_the_work_is_finished() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     legacy_files(d, "member9", &KINDS);
-    let mut pins = pins(d, &["member9"]);
+    let pins = pins(d, &["member9"]);
     let crash = |step: Step| {
         if step == Step::Finish {
             Err(io::Error::other("power cut after the rename"))
@@ -618,11 +615,11 @@ fn a_former_member_who_is_back_is_not_removed_when_the_work_is_finished() {
         }
     };
     let gone = roster_without("member9");
-    migrate_with(d, &gone, &test_config(), &mut pins, &crash).unwrap_err();
+    migrate_with(d, &gone, &test_config(), &pins, &crash).unwrap_err();
     let back = (*test_roster("main").roster).clone();
-    let report = migrate_legacy(d, &back, &test_config(), &mut pins).unwrap();
+    let report = migrate_legacy(d, &back, &test_config(), &pins).unwrap();
     assert_eq!(report.removed, Vec::<String>::new());
-    assert_eq!(pins.member_hash("member9"), Some(PHC));
+    assert!(pins.is_of("member9", "1357"));
     let main = d.join(LINEUPS_DIR).join("main");
     assert_eq!(
         read(&main.join(file_of("presets", "member9"))),
@@ -632,9 +629,12 @@ fn a_former_member_who_is_back_is_not_removed_when_the_work_is_finished() {
     assert!(!d.join(PENDING_FILE).exists());
 }
 
-/// The PIN store's file under `dir` as it is on disk.
+/// The PIN hashes under `dir` as they are on disk, those for an older
+/// server too.
 fn pin_file(dir: &Path) -> String {
-    read(&dir.join("secrets").join(crate::pin_store::PIN_HASHES_FILE))
+    let secrets = dir.join("secrets");
+    read(&secrets.join(crate::pin_store::PINS_FILE))
+        + &read(&secrets.join(crate::old_pins::PIN_HASHES_FILE))
 }
 
 /// #58, the owner's ruling (2026-10-24): a former member who is no person
@@ -648,8 +648,8 @@ fn the_migration_deletes_a_former_member_and_archives_nothing() {
         legacy_files(d, id, &KINDS);
         photo(d, id);
     }
-    let mut pins = pins(d, &["member1", "member9"]);
-    let report = migrate_legacy(d, &roster_without("member9"), &test_config(), &mut pins).unwrap();
+    let pins = pins(d, &["member1", "member9"]);
+    let report = migrate_legacy(d, &roster_without("member9"), &test_config(), &pins).unwrap();
     assert_eq!(report.removed, ["member9"]);
     let main = d.join(LINEUPS_DIR).join("main");
     for kind in KINDS {
@@ -663,9 +663,9 @@ fn the_migration_deletes_a_former_member_and_archives_nothing() {
     assert!(!d.join("photos").join("member9.jpg").exists());
     assert!(d.join("photos").join("member1.jpg").exists());
     assert!(!d.join("archive").exists(), "nothing is archived");
-    assert_eq!(pins.member_hash("member9"), None);
+    assert!(!pins.has("member9").unwrap());
     assert!(!pin_file(d).contains("member9"), "{}", pin_file(d));
-    assert_eq!(pins.member_hash("member1"), Some(PHC));
+    assert!(pins.is_of("member1", "1357"));
 }
 
 /// A committed migration's pending file an older server wrote names the
@@ -677,17 +677,17 @@ fn an_older_pending_files_former_members_are_deleted() {
     LineupStore::new(d).set_active("main", 1).unwrap();
     put_in(d, "lineups/main/presets/member9.json", "presets of member9");
     photo(d, "member9");
-    let mut pins = pins(d, &["member9"]);
+    let pins = pins(d, &["member9"]);
     put_in(
         d,
         PENDING_FILE,
         r#"{"format":"iemmixer-migration","delete":[],"archive":["member9"]}"#,
     );
-    let report = migrate_legacy(d, &roster_without("member9"), &test_config(), &mut pins).unwrap();
+    let report = migrate_legacy(d, &roster_without("member9"), &test_config(), &pins).unwrap();
     assert_eq!(report.removed, ["member9"]);
     assert!(!d.join("lineups/main/presets/member9.json").exists());
     assert!(!d.join("photos").join("member9.jpg").exists());
-    assert_eq!(pins.member_hash("member9"), None);
+    assert!(!pins.has("member9").unwrap());
     assert!(!pin_file(d).contains("member9"));
     assert!(!d.join("archive").exists());
     assert!(!d.join(PENDING_FILE).exists());
@@ -698,7 +698,7 @@ fn a_roster_with_problems_or_a_takeover_of_a_person_migrates_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     legacy_files(d, "member1", &KINDS);
-    let mut pins = pins(d, &[]);
+    let pins = pins(d, &[]);
     let mut two_mains = (*test_roster("main").roster).clone();
     two_mains.lineups[1].main = true;
     let mut takes_a_person = (*test_roster("main").roster).clone();
@@ -709,7 +709,7 @@ fn a_roster_with_problems_or_a_takeover_of_a_person_migrates_nothing() {
         ["person #10: takes_over names a person, whose files are their own"]
     );
     for roster in [two_mains, takes_a_person] {
-        let err = migrate_legacy(d, &roster, &test_config(), &mut pins).unwrap_err();
+        let err = migrate_legacy(d, &roster, &test_config(), &pins).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{err}");
         assert!(!d.join(LINEUPS_DIR).exists() && !d.join(STAGING_DIR).exists());
         assert!(d.join(file_of("presets", "member1")).exists());
@@ -726,8 +726,8 @@ fn a_lineups_directory_without_its_active_file_is_never_committed_over() {
     let d = dir.path();
     legacy_files(d, "member1", &KINDS);
     put_in(d, "lineups/youth/presets/member10.json", "someone's");
-    let mut pins = pins(d, &[]);
-    let err = migrate_legacy(d, &roster_without("member9"), &test_config(), &mut pins).unwrap_err();
+    let pins = pins(d, &[]);
+    let err = migrate_legacy(d, &roster_without("member9"), &test_config(), &pins).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{err}");
     assert!(err.to_string().contains("active.json"), "{err}");
     assert!(d.join(file_of("presets", "member1")).exists());
@@ -744,7 +744,7 @@ fn a_damaged_pending_file_is_an_error_and_deletes_nothing() {
     let d = dir.path();
     LineupStore::new(d).set_active("main", 1).unwrap();
     legacy_files(d, "member1", &["presets"]);
-    let mut pins = pins(d, &[]);
+    let pins = pins(d, &[]);
     let roster = roster_without("member9");
     for text in [
         r#"{"format":"other","delete":["member1"],"remove":[]}"#,
@@ -755,7 +755,7 @@ fn a_damaged_pending_file_is_an_error_and_deletes_nothing() {
         "{",
     ] {
         put_in(d, PENDING_FILE, text);
-        let err = migrate_legacy(d, &roster, &test_config(), &mut pins).unwrap_err();
+        let err = migrate_legacy(d, &roster, &test_config(), &pins).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{text}");
         assert!(d.join(file_of("presets", "member1")).exists(), "{text}");
     }

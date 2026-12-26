@@ -106,7 +106,7 @@ test.describe("Leaving a mixer page (reaperiem#153)", () => {
     page,
   }) => {
     // A socket still connecting when the page goes (a slow server, or a
-    // token check's redirect racing a new socket): closing it then makes
+    // redirect to the login racing a new socket): closing it then makes
     // Chrome log "WebSocket is closed before the connection is established",
     // so the page closes it once it opens. The route holds the page's
     // reconnect in CONNECTING until its handler returns (Playwright's

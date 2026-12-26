@@ -48,7 +48,7 @@ plus RUN_MARGIN_S, a STOP_S stop with SendSIGKILL=no: I8):
 own server on port 80; the band site's lan_url is not the box), `--member`,
 `--seconds` the run, `--out` the service user's mint folder,
 `--expect-build`, and `--jwt-secret-file` the box server's own key (the
-client signs its own engineer token: no PIN, no login). Beside it the dev
+client makes its own engineer pass: no PIN, no login). Beside it the dev
 box reads `iem-dante-dev ctl status` every STATUS_EVERY_S, and every
 HEALTH_EVERY_S `iem-dante-dev health`, every RECEIVERS_EVERY_S `iem-dante-dev
 receivers` (the first at the watch's start), the stack's units (`systemctl show`

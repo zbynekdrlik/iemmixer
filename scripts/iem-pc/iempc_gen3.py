@@ -113,7 +113,10 @@ BOX_TOKENS = "/var/lib/iemmixer/mint"
 # owner: a line of scripts/gen3/sudo-lines.txt each.
 AS_SERVICE = ("sudo", "-n", "-u", "iemmixer")
 TOKENS = ("engineer", "member")
-JWT = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
+# A pass of the server's login (#189): until when, whose (hex), the proof.
+PASS = re.compile(r"pass\.[0-9]+\.(?:[0-9a-f]{2})+\.[0-9a-f]{64}")
+# The cookie it is sent as.
+COOKIE = "iemmixer"
 BUILD_LINE = re.compile(r"iem-engine \S+\+([0-9a-f]{40})")   # `iem-engine <version>+<GITHUB_SHA>`
 # The PIN variables of the mock E2E run: never in a browser run's environment.
 NO_PINS = ("E2E_ENGINEER_PIN", "E2E_MEMBER_PIN")
@@ -208,7 +211,7 @@ def remove_box_tokens(ip, host: str) -> None:
 def tokens_file(ip, folder: Path, cmd: str) -> Path:
     """The copied tokens as `{engineer, member}` in `folder/tokens.json`, a
     new owner-only file; each copy is removed once read. StepError (naming no
-    token) when one is not JWT-shaped."""
+    token) when one is not shaped like a pass."""
     tokens = {}
     for name in TOKENS:
         copy = folder / f"{name}.token"
@@ -217,8 +220,8 @@ def tokens_file(ip, folder: Path, cmd: str) -> Path:
         except (OSError, UnicodeError):
             text = ""
         copy.unlink(missing_ok=True)
-        if not JWT.fullmatch(text):
-            raise ip.StepError(f"{cmd}: the {name} token copied from the box is not a JWT (it is not shown)")
+        if not PASS.fullmatch(text):
+            raise ip.StepError(f"{cmd}: the {name} token copied from the box is no pass (it is not shown)")
         tokens[name] = text
     path = folder / "tokens.json"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

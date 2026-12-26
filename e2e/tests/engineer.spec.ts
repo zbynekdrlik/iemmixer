@@ -20,7 +20,7 @@ test.describe("Engineer", () => {
   test("a backup restore shows its changes first and puts them back (F31)", async ({ page }) => {
     const auth = await openMixer(page, "engineer", { engineer: true });
     const capture = await page.request.post("/api/backups/capture", {
-      headers: { Authorization: `Bearer ${auth.token}` },
+      headers: { Cookie: auth.cookie },
     });
     expect(capture.status()).toBe(200);
 
@@ -147,7 +147,7 @@ test.describe("Engineer", () => {
   // banner, and the server sends the engineer's pages no such message.
   test("a loud stage shows the engineer no band-activity banner (#38)", async ({ page, baseURL }) => {
     const auth = await openMixer(page, "engineer", { engineer: true });
-    const watch = await PageSocket.open(baseURL, "engineer", auth.token);
+    const watch = await PageSocket.open(baseURL, "engineer", auth.cookie);
     try {
       await tab(page, "Mics");
       const fill = strip(page, "mic1").locator(".meter-fill").first();
@@ -177,7 +177,7 @@ test.describe("Engineer", () => {
     const auth = await openMixer(page, "engineer", { engineer: true });
     const mixState = async () => {
       const resp = await page.request.get("/api/mixer/engineer", {
-        headers: { Authorization: `Bearer ${auth.token}` },
+        headers: { Cookie: auth.cookie },
       });
       expect(resp.status()).toBe(200);
       return (await resp.json()).channels as { id: string; muted: boolean }[];

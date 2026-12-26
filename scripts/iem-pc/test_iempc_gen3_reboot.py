@@ -5,9 +5,11 @@ is synthetic (P6)."""
 from __future__ import annotations
 
 import json
+import socket
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -542,6 +544,16 @@ class PowerCutTests(unittest.TestCase):
              rb.Writes, rb.put_back, rb.power_cut, rb.sample_baseline, rb.boot_id, rb.read_state, rb.read,
              rb.receives) = saved
         self.assertEqual(calls, ["start", "done", ("put_back", "tok", -16.4)])
+
+    def test_the_mixer_socket_sends_the_pass_as_the_cookie_never_in_the_url(self):
+        ours, theirs = socket.socketpair()
+        self.addCleanup(theirs.close)
+        theirs.sendall(b"HTTP/1.1 101 Switching Protocols\r\n\r\n")
+        with mock.patch.object(rb.socket, "create_connection", lambda *_a, **_k: ours):
+            rb.open_mix("mixer.example", "pass.1.61.x").close()
+        lines = theirs.recv(4096).decode().split("\r\n")
+        self.assertEqual(lines[0], "GET /ws/engineer?proto=3 HTTP/1.1")
+        self.assertIn("Cookie: iemmixer=pass.1.61.x", lines)
 
     def test_the_cli_offers_the_power_cut(self):
         text = (HERE / "iempc.py").read_text(encoding="utf-8")

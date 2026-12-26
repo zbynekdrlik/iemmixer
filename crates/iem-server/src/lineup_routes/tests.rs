@@ -8,7 +8,7 @@ use iem_engine_proto::MixState;
 use crate::engine::client::EngineError;
 use crate::engine::client::fake;
 use crate::roster_state::tests::test_roster;
-use crate::routes::api_tests::{app, call, router, token};
+use crate::routes::api_tests::{app, call, pass, router};
 use crate::site_view::tests::test_topology;
 
 async fn get(api: &Router, bearer: Option<&str>) -> (StatusCode, serde_json::Value) {
@@ -42,14 +42,14 @@ async fn the_lineup_tells_the_bearer_what_they_may_do() {
     assert_eq!(get(&api, None).await.0, StatusCode::UNAUTHORIZED);
     // Legacy mode: no band to tell of, and no error status (a browser
     // logs every 4xx answer in its console, on every page load).
-    let (status, json) = get(&api, Some(&token("member1", false))).await;
+    let (status, json) = get(&api, Some(&pass("member1"))).await;
     assert_eq!(
         (status, json),
         (StatusCode::NO_CONTENT, serde_json::Value::Null),
         "legacy mode"
     );
     state.set_roster(Some(test_roster("youth")));
-    let (status, json) = get(&api, Some(&token("member2", false))).await;
+    let (status, json) = get(&api, Some(&pass("member2"))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         json,
@@ -68,13 +68,13 @@ async fn the_lineup_tells_the_bearer_what_they_may_do() {
             json["can_switch"].as_bool().unwrap(),
         )
     };
-    for (who, engineer, want) in [
-        ("member3", false, (true, true, true)),
-        ("member1", false, (false, false, true)),
-        ("member10", false, (true, false, false)),
-        ("engineer", true, (true, false, true)),
+    for (who, want) in [
+        ("member3", (true, true, true)),
+        ("member1", (false, false, true)),
+        ("member10", (true, false, false)),
+        ("engineer", (true, false, true)),
     ] {
-        let (status, json) = get(&api, Some(&token(who, engineer))).await;
+        let (status, json) = get(&api, Some(&pass(who))).await;
         assert_eq!(status, StatusCode::OK, "{who}");
         assert_eq!(flags(&json), want, "{who}");
         assert_eq!(json["lineups"], lineups(), "{who}");
@@ -97,7 +97,7 @@ async fn get_page(api: &Router, bearer: &str, page: &str) -> (StatusCode, serde_
 async fn the_lineup_of_a_page_says_whether_its_person_plays() {
     let dir = tempfile::tempdir().unwrap();
     let (mut state, legacy) = app(dir.path());
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     assert_eq!(
         get_page(&legacy, &eng, "member2").await,
         (StatusCode::NO_CONTENT, serde_json::Value::Null),
@@ -126,9 +126,9 @@ async fn the_lineup_of_a_page_says_whether_its_person_plays() {
         assert_eq!(json["active"]["id"], "youth", "{page}");
     }
     // A person's own page: as without `page`.
-    let (status, json) = get_page(&api, &token("member2", false), "member2").await;
+    let (status, json) = get_page(&api, &pass("member2"), "member2").await;
     assert_eq!((status, playing(&json)), (StatusCode::OK, false));
-    let (status, json) = get_page(&api, &token("member10", false), "member10").await;
+    let (status, json) = get_page(&api, &pass("member10"), "member10").await;
     assert_eq!((status, playing(&json)), (StatusCode::OK, true));
     // Anyone but the engineer asking about another page: 403, as opening
     // that page (#61 second review m1), leaders too (member1 leads main,
@@ -139,7 +139,7 @@ async fn the_lineup_of_a_page_says_whether_its_person_plays() {
         ("member10", "member2"),
         ("member2", "engineer"),
     ] {
-        let (status, json) = get_page(&api, &token(who, false), page).await;
+        let (status, json) = get_page(&api, &pass(who), page).await;
         assert_eq!(
             (status, json["code"].as_str()),
             (StatusCode::FORBIDDEN, Some("FORBIDDEN")),
@@ -207,7 +207,7 @@ fn a_refused_switch_answers_with_its_reason() {
 async fn the_switch_answers_by_its_outcome() {
     let dir = tempfile::tempdir().unwrap();
     let (mut state, legacy) = app(dir.path());
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     let (status, json) = switch(&legacy, &eng, "youth").await;
     assert_eq!(
         (status, json["code"].as_str()),
@@ -219,7 +219,7 @@ async fn the_switch_answers_by_its_outcome() {
     fake::sync(&state.engine, &mut peer, 1, MixState::default()).await;
     let api = router(state.clone());
     let code = |json: serde_json::Value| json["code"].as_str().map(str::to_string);
-    let (status, json) = switch(&api, &token("member2", false), "youth").await;
+    let (status, json) = switch(&api, &pass("member2"), "youth").await;
     assert_eq!(
         (status, code(json)),
         (StatusCode::FORBIDDEN, Some("FORBIDDEN".into()))
@@ -243,7 +243,7 @@ async fn the_switch_answers_by_its_outcome() {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "no token");
-    let leader = token("member3", false);
+    let leader = pass("member3");
     let task = {
         let api = api.clone();
         tokio::spawn(async move { switch(&api, &leader, "youth").await })
@@ -292,7 +292,7 @@ async fn a_switch_finishes_when_its_request_is_dropped() {
     state.engine = engine;
     fake::sync(&state.engine, &mut peer, 1, MixState::default()).await;
     let api = router(state.clone());
-    let leader = token("member3", false);
+    let leader = pass("member3");
     let request = tokio::spawn(async move { switch(&api, &leader, "youth").await });
     let (id, imported) = fake::next_import(&mut peer).await;
     request.abort();
@@ -347,7 +347,7 @@ async fn a_pending_switch_answers_202_and_is_announced_once_done() {
     fake::sync(&state.engine, &mut peer, 1, MixState::default()).await;
     let mut rx = state.lineup_tx.subscribe();
     let api = router(state.clone());
-    let leader = token("member3", false);
+    let leader = pass("member3");
     let request = tokio::spawn(async move { switch(&api, &leader, "youth").await });
     fake::next_import(&mut peer).await;
     drop(peer);

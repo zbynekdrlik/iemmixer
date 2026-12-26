@@ -11,14 +11,13 @@
 //! `iem-soakclient token …` is the box's live gate's token for the
 //! live run ([`mint`]): 0 with the token in its `--out` file and only
 //! `token-written` on stdout, 1 with its code on stderr (`secret-unreadable`,
-//! `token-unwritable`, `clock-unreadable`), 2 on a usage error. The token is
+//! `token-unwritable`), 2 on a usage error. The token is
 //! never printed.
 
 #![forbid(unsafe_code)]
 
 use std::cell::Cell;
 use std::process::ExitCode;
-use std::time::SystemTime;
 
 use iem_soakclient::mint;
 use iem_soakclient::net::{Limits, run};
@@ -81,7 +80,7 @@ fn token(argv: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match mint::unix_seconds(SystemTime::now()).and_then(|now| mint::run(&args, now)) {
+    match mint::run(&args) {
         Ok(()) => {
             println!("{}", mint::WRITTEN);
             ExitCode::SUCCESS

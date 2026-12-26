@@ -33,8 +33,8 @@ pub fn format_trim(db: f32) -> String {
 /// The login-failure line.
 pub fn login_line(c: &ConsoleInfo) -> String {
     format!(
-        "Failed logins: LAN {}, internet {}; engineer lockouts {}",
-        c.login.lan, c.login.tunnel, c.login.engineer_budget_trips
+        "Failed logins: LAN {}, internet {}",
+        c.login.lan, c.login.tunnel
     )
 }
 
@@ -210,16 +210,9 @@ mod tests {
     #[test]
     fn the_login_line_names_every_counter() {
         let c = ConsoleInfo {
-            login: iem_core::LoginFailures {
-                lan: 2,
-                tunnel: 5,
-                engineer_budget_trips: 1,
-            },
+            login: iem_core::LoginFailures { lan: 2, tunnel: 5 },
             ..Default::default()
         };
-        assert_eq!(
-            login_line(&c),
-            "Failed logins: LAN 2, internet 5; engineer lockouts 1"
-        );
+        assert_eq!(login_line(&c), "Failed logins: LAN 2, internet 5");
     }
 }

@@ -8,12 +8,12 @@
 //! its commands touch from the mirror before and after; an `ImportState`
 //! (backup restore, roster) is compared field by field
 //! ([`AppState::audit_import`]); a band switch is one `lineup` entry; a
-//! successful login is one `login` entry. The [`Recorder`] coalesces a
+//! login, a refusal and a logout are one entry each ([`crate::login::told`]). The [`Recorder`] coalesces a
 //! gesture into one entry; a 250 ms tick writes what is due through
 //! `spawn_blocking`.
 //!
-//! The device: the client's address and LAN/tunnel origin as the login
-//! guard decides them (`CF-Connecting-IP` counts only from this host), the
+//! The device: the client's address and LAN/tunnel origin as
+//! `wstack_login::Host` decides them (`CF-Connecting-IP` counts only from this host), the
 //! network mode, the browser's User-Agent and a per-browser id kept in the
 //! `iemdev` cookie ([`device_cookie`]). Addresses stay on the box (P6).
 
@@ -247,15 +247,37 @@ pub async fn device_cookie(mut req: Request, next: Next) -> Response {
     res
 }
 
-/// The client's whole address and `lan`/`tunnel`, as the login guard trusts
-/// them (`login_guard::trusted_client`).
+/// The client's whole address and `lan`/`tunnel`, by the rule of the login's
+/// guard (`wstack_login::Host`).
 pub fn client_addr(state: &AppState, peer: IpAddr, headers: &HeaderMap) -> (IpAddr, &'static str) {
-    let (ip, origin) = state.login_guard.trusted(peer, headers);
+    let (origin, ip) = state.host.address(peer, headers);
     let origin = match origin {
-        crate::login_guard::Origin::Lan => "lan",
-        crate::login_guard::Origin::Tunnel => "tunnel",
+        wstack_login::Origin::Direct => "lan",
+        wstack_login::Origin::Tunnel => "tunnel",
     };
     (ip, origin)
+}
+
+impl Device {
+    /// What `headers` say of the device at `client` (its address and
+    /// `lan`/`tunnel`); `own` is the network's public address.
+    pub fn of(
+        client: Option<(IpAddr, &'static str)>,
+        headers: &HeaderMap,
+        own: &Option<String>,
+    ) -> Self {
+        let agent = headers
+            .get(header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .map(|a| a.chars().take(MAX_AGENT).collect());
+        Self {
+            addr: client.map(|(ip, _)| ip.to_string()),
+            origin: client.map(|(_, origin)| origin.to_string()),
+            network: Some(crate::routes::detect_network_mode(headers, own)),
+            agent,
+            id: device_id(headers),
+        }
+    }
 }
 
 impl FromRequestParts<AppState> for Device {
@@ -271,28 +293,9 @@ impl FromRequestParts<AppState> for Device {
             .ok()
             .map(|c| c.0);
         let headers = &parts.headers;
-        let (addr, origin) = match peer {
-            Some(peer) => {
-                let (ip, origin) = client_addr(state, peer.ip(), headers);
-                (Some(ip.to_string()), Some(origin.to_string()))
-            }
-            None => (None, None),
-        };
-        let network = {
-            let config = state.config.read().await;
-            crate::routes::detect_network_mode(headers, &config.local_public_ip)
-        };
-        let agent = headers
-            .get(header::USER_AGENT)
-            .and_then(|v| v.to_str().ok())
-            .map(|a| a.chars().take(MAX_AGENT).collect());
-        Ok(Self {
-            addr,
-            origin,
-            network: Some(network),
-            agent,
-            id: device_id(headers),
-        })
+        let client = peer.map(|peer| client_addr(state, peer.ip(), headers));
+        let own = state.config.read().await.local_public_ip.clone();
+        Ok(Self::of(client, headers, &own))
     }
 }
 
@@ -434,7 +437,7 @@ async fn get_audit(
     Query(q): Query<AuditQuery>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<Entry>>, Reject> {
-    let claims = crate::routes::require_engineer(&state, &headers).await?;
+    let by = crate::login::engineer(&state, &headers)?;
     // What is still being coalesced is written first, so a read sees it.
     state.audit_flush().await;
     let store = Arc::clone(&state.audit.store);
@@ -443,7 +446,7 @@ async fn get_audit(
         .await
         .map_err(|e| failed(&e))?
         .map_err(|e| failed(&e))?;
-    tracing::info!(sub = %claims.sub, ?q, found = found.len(), "audit read");
+    tracing::info!(sub = %by.sub, ?q, found = found.len(), "audit read");
     Ok(Json(found))
 }
 

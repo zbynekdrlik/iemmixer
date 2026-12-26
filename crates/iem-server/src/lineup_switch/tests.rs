@@ -16,19 +16,17 @@ use tokio::sync::mpsc;
 use crate::engine::client::fake;
 use crate::mixer_ws::{CLOSE_LINEUP, OnLineup, on_lineup};
 use crate::roster_state::tests::test_roster;
-use crate::routes::api_tests::{app, call, router, token};
+use crate::routes::api_tests::{app, call, pass, router};
 use crate::site_view::tests::{test_config, test_topology};
 use crate::view::{ViewError, Viewer};
 
 /// The test roster's text (`config/test-roster.toml`).
 const TEXT: &str = include_str!("../../../../config/test-roster.toml");
 
-fn claims(sub: &str, engineer: bool) -> AuthClaims {
-    AuthClaims {
+fn viewer(sub: &str, engineer: bool) -> Viewer {
+    Viewer {
         sub: sub.into(),
         engineer,
-        exp: u64::MAX,
-        iat: 0,
     }
 }
 
@@ -90,7 +88,7 @@ async fn synced(state: &mut AppState, running: MixState) -> fake::Peer {
 fn spawn_switch(
     state: &AppState,
     to: &str,
-    by: AuthClaims,
+    by: Viewer,
 ) -> tokio::task::JoinHandle<Result<(), SwitchError>> {
     let (s, to) = (state.clone(), to.to_string());
     tokio::spawn(async move { switch_lineup(&s, &to, &by).await })
@@ -152,7 +150,7 @@ async fn a_leader_switches_and_everyone_gets_their_lineup_state() {
     let mut peer = synced(&mut state, running()).await;
     let mut rx = state.lineup_tx.subscribe();
 
-    let task = spawn_switch(&state, "youth", claims("member3", false));
+    let task = spawn_switch(&state, "youth", viewer("member3", false));
     let imported = fake::imports(&mut peer, 2).await;
     assert_eq!(within(task).await, Ok(()));
 
@@ -226,7 +224,7 @@ async fn a_non_leader_cannot_switch() {
     let state = with_roster(dir.path(), "main");
     for who in ["member2", "member10", "ghost"] {
         assert_eq!(
-            switch_lineup(&state, "youth", &claims(who, false)).await,
+            switch_lineup(&state, "youth", &viewer(who, false)).await,
             Err(SwitchError::Forbidden),
             "{who}"
         );
@@ -234,20 +232,20 @@ async fn a_non_leader_cannot_switch() {
     assert_eq!(state.roster().unwrap().active, "main");
     assert!(may_switch(
         &test_roster("main").roster,
-        &claims("member1", false)
+        &viewer("member1", false)
     ));
     assert!(may_switch(
         &test_roster("main").roster,
-        &claims("engineer", true)
+        &viewer("engineer", true)
     ));
     assert!(!may_switch(
         &test_roster("main").roster,
-        &claims("member2", false)
+        &viewer("member2", false)
     ));
     // Legacy mode has no band to switch.
     let legacy = AppState::new(test_config(), dir.path());
     assert_eq!(
-        switch_lineup(&legacy, "youth", &claims("engineer", true)).await,
+        switch_lineup(&legacy, "youth", &viewer("engineer", true)).await,
         Err(SwitchError::NotConfigured)
     );
 }
@@ -257,7 +255,7 @@ async fn the_engineer_can() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = with_roster(dir.path(), "main");
     let mut peer = synced(&mut state, running()).await;
-    let eng = claims("engineer", true);
+    let eng = viewer("engineer", true);
     assert_eq!(
         switch_lineup(&state, "main", &eng).await,
         Err(SwitchError::Same)
@@ -282,7 +280,7 @@ async fn a_youth_leader_can_switch_back_to_main_without_playing_in_it() {
     assert!(roster.lineup("main").unwrap().set_of("member10").is_none());
     state.set_roster(Some(r));
     let mut peer = synced(&mut state, running()).await;
-    let task = spawn_switch(&state, "main", claims("member10", false));
+    let task = spawn_switch(&state, "main", viewer("member10", false));
     let imported = fake::imports(&mut peer, 2).await;
     assert_eq!(within(task).await, Ok(()));
     // Main had no stored state: the running one, under main's rules.
@@ -318,7 +316,7 @@ async fn a_change_on_its_way_is_in_the_bands_stored_state() {
     let (change_id, cmd) = fake::next_request(&mut peer).await;
     assert!(matches!(cmd, Cmd::SetLevel { .. }), "{cmd:?}");
     // The switch begins while the engine holds the change.
-    let switch = spawn_switch(&state, "youth", claims("engineer", true));
+    let switch = spawn_switch(&state, "youth", viewer("engineer", true));
     let level = Level {
         gain_db: -6.0,
         pan: 0.0,
@@ -356,11 +354,11 @@ async fn a_second_switch_is_busy() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = with_roster(dir.path(), "main");
     let mut peer = synced(&mut state, running()).await;
-    let first = spawn_switch(&state, "youth", claims("engineer", true));
+    let first = spawn_switch(&state, "youth", viewer("engineer", true));
     // The first switch's import is at the engine: it holds the switch.
     let (id, imported) = fake::next_import(&mut peer).await;
     assert_eq!(
-        switch_lineup(&state, "youth", &claims("member3", false)).await,
+        switch_lineup(&state, "youth", &viewer("member3", false)).await,
         Err(SwitchError::Busy)
     );
     let page = state.page("member1").unwrap();
@@ -374,7 +372,7 @@ async fn a_second_switch_is_busy() {
     // While a reload or a restore holds the switch, a switch waits for none.
     let _held = state.switching.lock().await;
     assert_eq!(
-        switch_lineup(&state, "main", &claims("member3", false)).await,
+        switch_lineup(&state, "main", &viewer("member3", false)).await,
         Err(SwitchError::Busy)
     );
 }
@@ -408,7 +406,7 @@ async fn mix_changes_are_refused_while_switching() {
     );
     // Over HTTP: Mute All, a ramp, a restore and a backup are refused.
     let api = router(state.clone());
-    let m3 = token("member3", false);
+    let m3 = pass("member3");
     let (status, json) = call(
         &api,
         Method::POST,
@@ -450,7 +448,7 @@ async fn mix_changes_are_refused_while_switching() {
     )
     .await;
     assert_eq!(ramp.unwrap_err().0, StatusCode::CONFLICT);
-    let eng = token("engineer", true);
+    let eng = pass("engineer");
     let (status, json) = call(
         &api,
         Method::POST,
@@ -519,7 +517,7 @@ async fn an_engine_refusal_keeps_the_old_lineup() {
     let store = LineupStore::new(dir.path());
     let mut peer = synced(&mut state, running()).await;
     let mut rx = state.lineup_tx.subscribe();
-    let task = spawn_switch(&state, "youth", claims("engineer", true));
+    let task = spawn_switch(&state, "youth", viewer("engineer", true));
     fake::refuses(&mut peer).await;
     // The band that played is imported again.
     assert_eq!(fake::imports(&mut peer, 2).await, running());
@@ -587,7 +585,7 @@ async fn an_engine_gone_during_the_import_finishes_the_switch_once_back() {
     state.engine = crate::engine::EngineClient::spawn_with(connector, "test".into());
     let mut peer = fake::accept(&mut peers, test_topology()).await;
     fake::sync(&state.engine, &mut peer, 1, running()).await;
-    let task = spawn_switch(&state, "youth", claims("engineer", true));
+    let task = spawn_switch(&state, "youth", viewer("engineer", true));
     fake::next_import(&mut peer).await;
     drop(peer);
     let result = within(task).await;
@@ -650,7 +648,7 @@ async fn a_restart_mid_switch_replays_the_intent() {
     assert!(state.frozen_now(), "no change until it is finished");
     assert_eq!(state.roster().unwrap().active, "main");
     assert_eq!(
-        switch_lineup(&state, "youth", &claims("engineer", true)).await,
+        switch_lineup(&state, "youth", &viewer("engineer", true)).await,
         Err(SwitchError::Busy),
         "a switch waits for the cut one"
     );
@@ -805,7 +803,7 @@ async fn a_lineup_without_state_unmutes_the_sets_its_people_wear() {
     ));
     assert!(fitted.mixes[&mix_id("member2")].out.muted);
     // Main never played: it starts from youth's running state.
-    let switch = spawn_switch(&state, "main", claims("engineer", true));
+    let switch = spawn_switch(&state, "main", viewer("engineer", true));
     let to_main = fake::imports(&mut peer, 3).await;
     assert_eq!(within(switch).await, Ok(()));
     for set in [
@@ -850,7 +848,7 @@ async fn a_switch_ends_the_solos_of_the_sets_that_change_wearer() {
     })
     .await;
     until("synced", || state.engine.mirror().synced).await;
-    let switch = spawn_switch(&state, "youth", claims("engineer", true));
+    let switch = spawn_switch(&state, "youth", viewer("engineer", true));
     let (id, imported) = fake::next_import(&mut peer).await;
     // The engine keeps the solos across the import.
     peer.send(&EngineMsg::Reply(Reply {
@@ -981,7 +979,7 @@ async fn an_import_the_engine_does_not_answer_keeps_the_old_lineup() {
     let mut state = with_roster(dir.path(), "main");
     let store = LineupStore::new(dir.path());
     let mut peer = synced(&mut state, running()).await;
-    let task = spawn_switch(&state, "youth", claims("engineer", true));
+    let task = spawn_switch(&state, "youth", viewer("engineer", true));
     // Never answered: the request times out.
     fake::next_import(&mut peer).await;
     assert_eq!(
@@ -1013,7 +1011,7 @@ async fn a_switch_that_cannot_record_the_new_band_goes_back() {
     std::fs::remove_file(&active).unwrap();
     std::fs::create_dir_all(active.join("x")).unwrap();
     let mut peer = synced(&mut state, running()).await;
-    let task = spawn_switch(&state, "youth", claims("engineer", true));
+    let task = spawn_switch(&state, "youth", viewer("engineer", true));
     let to_youth = fake::imports(&mut peer, 2).await;
     assert!(
         to_youth.mixes[&mix_id("member2")].out.muted,
@@ -1044,7 +1042,7 @@ async fn a_switch_needs_the_engines_state() {
     state.engine = engine;
     assert!(state.site().is_some(), "the topology is there");
     assert_eq!(
-        switch_lineup(&state, "youth", &claims("engineer", true)).await,
+        switch_lineup(&state, "youth", &viewer("engineer", true)).await,
         Err(SwitchError::NotSynced)
     );
     assert!(!state.frozen_now());
@@ -1219,7 +1217,7 @@ async fn a_change_racing_the_freeze_is_the_bands_or_refused() {
         })
     };
     checked_rx.recv().unwrap();
-    let switch = spawn_switch(&state, "youth", claims("engineer", true));
+    let switch = spawn_switch(&state, "youth", viewer("engineer", true));
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!state.frozen_now(), "the freeze waits for the change");
     go_tx.send(()).unwrap();

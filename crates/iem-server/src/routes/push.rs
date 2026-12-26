@@ -1,12 +1,8 @@
 //! Web Push (F21): the VAPID public key and the engineer's subscriptions.
 
-use axum::{
-    Json,
-    http::{StatusCode, header},
-    response::IntoResponse,
-};
+use axum::{Json, http::StatusCode, response::IntoResponse};
 
-use crate::{AppState, auth};
+use crate::AppState;
 
 /// Return the VAPID public key for browser push subscription (reaperiem#133).
 pub(super) async fn get_vapid_key(
@@ -31,27 +27,7 @@ pub(super) async fn push_subscribe(
     headers: axum::http::HeaderMap,
     Json(body): Json<serde_json::Value>,
 ) -> impl IntoResponse {
-    // Verify engineer token
-    let config = state.config.read().await;
-    let claims = match auth::extract_claims(
-        headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|h| h.strip_prefix("Bearer "))
-            .unwrap_or(""),
-        &config.jwt_secret,
-    ) {
-        Some(c) if c.engineer => c,
-        _ => {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({ "error": "engineer access required" })),
-            );
-        }
-    };
-    drop(config);
-    // A token a PIN change ended subscribes nothing (#72).
-    if !auth::subject_known(&state, &claims) {
+    if crate::login::engineer(&state, &headers).is_err() {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "engineer access required" })),
@@ -85,20 +61,6 @@ pub(super) async fn push_subscribe(
     }
 }
 
-/// Returns true iff the request's `Authorization: Bearer <jwt>` header decodes
-/// to a valid engineer claim under the given secret. Pulled out as a function
-/// so its decision can be unit-tested independently of the handler's
-/// `AppState` plumbing — the boolean check is exactly what cargo-mutants tries
-/// to flip. (reaperiem#188)
-pub(super) fn header_has_engineer_token(headers: &axum::http::HeaderMap, jwt_secret: &str) -> bool {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "))
-        .unwrap_or("");
-    matches!(auth::extract_claims(token, jwt_secret), Some(c) if c.engineer)
-}
-
 /// Remove a stored push subscription by endpoint URL (engineer-only) (reaperiem#188).
 ///
 /// Idempotent: returns 200 even if the endpoint is not in the store. The leaving
@@ -109,14 +71,12 @@ pub(super) async fn push_unsubscribe(
     headers: axum::http::HeaderMap,
     Json(body): Json<serde_json::Value>,
 ) -> impl IntoResponse {
-    let config = state.config.read().await;
-    if !header_has_engineer_token(&headers, &config.jwt_secret) {
+    if crate::login::engineer(&state, &headers).is_err() {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "engineer access required" })),
         );
     }
-    drop(config);
 
     let endpoint = body["endpoint"].as_str().unwrap_or("").to_string();
     if endpoint.is_empty() {

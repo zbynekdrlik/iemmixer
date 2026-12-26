@@ -24,7 +24,7 @@ use crate::engine::client::EngineEvent;
 use crate::site_view::Page;
 use crate::view::{self, Viewer};
 use crate::ws_alive::{self, Due};
-use crate::{AppState, To};
+use crate::{AppState, To, login};
 
 /// Close code telling a page without a (current) protocol to reload.
 pub const CLOSE_RELOAD: u16 = 4001;
@@ -33,14 +33,17 @@ pub const CLOSE_RELOAD: u16 = 4001;
 /// `/api/lineup` and connects again, or shows which band plays. Never a
 /// reload.
 pub const CLOSE_LINEUP: u16 = 4003;
-/// The close of a session whose token was ended (a PIN change, #72): the
-/// page forgets its token and opens the login.
+/// The close of a session whose login is over (`login::over`: a logout, a
+/// PIN change, a person removed): the page asks who is in and opens the
+/// login.
 pub const CLOSE_SIGNED_OUT: u16 = 4004;
 
 /// Query parameters of the page and media sockets.
 #[derive(Debug, serde::Deserialize)]
 pub struct WsQuery {
-    pub token: Option<String>,
+    /// Only a page from before #189 sends one: it is told to reload.
+    #[serde(default)]
+    pub token: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     pub proto: Option<u16>,
     #[serde(default)]
@@ -52,37 +55,10 @@ pub struct WsQuery {
 
 type Reject = (StatusCode, Json<ApiError>);
 
-/// The token's claims if present, valid and unexpired.
-pub fn claims_of(token: Option<&str>, secret: &str) -> Result<iem_core::AuthClaims, Reject> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    claims_at(token, secret, now)
-}
-
-/// [`claims_of`] at the Unix time `now` (seconds): a token is valid through
-/// the second of its `exp`.
-pub fn claims_at(
-    token: Option<&str>,
-    secret: &str,
-    now: u64,
-) -> Result<iem_core::AuthClaims, Reject> {
-    let token = token.ok_or((StatusCode::UNAUTHORIZED, Json(ApiError::unauthorized())))?;
-    let claims = crate::auth::extract_claims(token, secret)
-        .ok_or((StatusCode::UNAUTHORIZED, Json(ApiError::unauthorized())))?;
-    if claims.exp < now {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            Json(ApiError::new("TOKEN_EXPIRED", "Token has expired")),
-        ));
-    }
-    Ok(claims)
-}
-
-/// Whether a connection with these claims may open `page`: its own member
+/// Whether `viewer` may open `page`: its own member
 /// page, or any page for the engineer (member-less pages are the engineer's).
-pub fn may_open(claims: &iem_core::AuthClaims, page: &Page) -> bool {
-    claims.engineer || (page.member.as_deref() == Some(claims.sub.as_str()))
+pub fn may_open(viewer: &Viewer, page: &Page) -> bool {
+    viewer.engineer || (page.member.as_deref() == Some(viewer.sub.as_str()))
 }
 
 /// Whether a client speaking `proto` is served.
@@ -97,49 +73,32 @@ pub async fn ws_mixer(
     Query(query): Query<WsQuery>,
     device: crate::audit::Device,
     headers: axum::http::HeaderMap,
-) -> Result<impl IntoResponse, Reject> {
-    let (claims, network_mode) = {
+) -> Result<axum::response::Response, Reject> {
+    if query.token.is_some() {
+        tracing::info!(page = %page_id, "WS of a page from before the update: asking it to reload");
+        return Ok(ws.on_upgrade(close_reload).into_response());
+    }
+    let viewer = login::page_viewer(&state, &headers, &page_id)?;
+    let network_mode = {
         let config = state.config.read().await;
-        let claims = claims_of(query.token.as_deref(), &config.jwt_secret)?;
-        (
-            claims,
-            crate::routes::detect_network_mode(&headers, &config.local_public_ip),
-        )
+        crate::routes::detect_network_mode(&headers, &config.local_public_ip)
     };
-    if !crate::auth::subject_known(&state, &claims) {
-        tracing::warn!(page = %page_id, "WS denied: the token's person is no longer in the roster");
-        return Err(crate::auth::subject_gone());
-    }
-    if !claims.engineer && claims.sub != page_id {
-        tracing::warn!(page = %page_id, sub = %claims.sub, "WS denied: cross-member access");
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(ApiError::new(
-                "FORBIDDEN",
-                "Access denied to this member's mixer",
-            )),
-        ));
-    }
     let page = state
         .page(&page_id)
         .ok_or((StatusCode::NOT_FOUND, Json(ApiError::not_found("Member"))))?;
-    if !may_open(&claims, &page) {
+    if !may_open(&viewer, &page) {
         return Err((
             StatusCode::FORBIDDEN,
             Json(ApiError::new("FORBIDDEN", "This page is the engineer's")),
         ));
     }
-    let viewer = Viewer {
-        sub: claims.sub.clone(),
-        engineer: claims.engineer,
-    };
     let proto = query.proto;
     Ok(ws.on_upgrade(move |socket| async move {
         match proto {
             Some(p) => {
                 let conn = Conn {
                     viewer,
-                    claims,
+                    headers,
                     network_mode,
                     device,
                 };
@@ -150,7 +109,8 @@ pub async fn ws_mixer(
                 close_reload(socket).await;
             }
         }
-    }))
+    })
+    .into_response())
 }
 
 async fn close_reload(mut socket: WebSocket) {
@@ -333,7 +293,7 @@ pub fn addressed(to: &To, page: &str, session: u64) -> bool {
 /// Who opened a mixer socket, and from where.
 struct Conn {
     viewer: Viewer,
-    claims: iem_core::AuthClaims,
+    headers: axum::http::HeaderMap,
     network_mode: String,
     device: crate::audit::Device,
 }
@@ -341,7 +301,7 @@ struct Conn {
 async fn session(mut socket: WebSocket, state: AppState, page: Page, conn: Conn, proto: u16) {
     let Conn {
         viewer,
-        claims,
+        headers,
         network_mode,
         device,
     } = conn;
@@ -405,6 +365,7 @@ async fn session(mut socket: WebSocket, state: AppState, page: Page, conn: Conn,
     // A client that answers nothing for `ws_alive::SILENT_FOR` is gone
     // (#10): pinged, it answers by itself when it is there.
     let mut alive = ws_alive::Keepalive::default();
+    let mut over = std::pin::pin!(login::over(&state, &headers, &viewer));
     loop {
         let out: Vec<ServerMsg> = tokio::select! {
             msg = socket.recv() => {
@@ -425,6 +386,11 @@ async fn session(mut socket: WebSocket, state: AppState, page: Page, conn: Conn,
                     Some(Ok(_)) => Vec::new(),
                 }
             },
+            () = &mut over => {
+                tracing::info!(page = %page.id, session, "the login is over: closing");
+                let _ = ws_alive::within(ws_alive::CLOSE_WITHIN, socket.send(login::signed_out())).await;
+                break;
+            }
             due = alive.due() => match due {
                 Due::Gone(silent) => {
                     tracing::warn!(page = %page.id, session, silent_s = silent.as_secs(), "WebSocket client silent: closing");
@@ -432,17 +398,6 @@ async fn session(mut socket: WebSocket, state: AppState, page: Page, conn: Conn,
                     break;
                 }
                 Due::Ping => {
-                    // A token a PIN change (or a removal) ended ends its open
-                    // session too (#72): the page reloads and logs in again.
-                    if !crate::auth::subject_known(&state, &claims) {
-                        tracing::info!(page = %page.id, session, "WebSocket token ended: closing");
-                        let close = Message::Close(Some(CloseFrame {
-                            code: CLOSE_SIGNED_OUT,
-                            reason: "signed out".into(),
-                        }));
-                        let _ = ws_alive::within(ws_alive::CLOSE_WITHIN, socket.send(close)).await;
-                        break;
-                    }
                     if !ws_alive::send(socket.send(ws_alive::ping())).await {
                         break;
                     }

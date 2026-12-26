@@ -1,6 +1,6 @@
 import type NodeWebSocket from "ws";
 import type { APIRequestContext } from "@playwright/test";
-import { expectBuild, live } from "./env";
+import { cookieOf, expectBuild, live } from "./env";
 import { OPEN_MS, Wire, liveSocket } from "./socket";
 
 // The bursts (#10): while the browser job runs, the gate fires the HIL test
@@ -95,15 +95,14 @@ export class BurstWatch {
     ws.on("error", () => this.breaks("the burst watch's socket failed"));
   }
 
-  /** Opens the watch with `token` (default: the run's engineer token) and starts listening. */
+  /** Opens the watch with the pass `token` (default: the run's engineer's) and starts listening. */
   static async open(request: APIRequestContext, token?: string): Promise<BurstWatch> {
     const { baseURL, tokens } = live();
     await expectBuild(request);
     const url = new URL("/ws/audio", baseURL);
     url.protocol = "wss:";
-    url.searchParams.set("token", token ?? tokens.engineer);
     url.searchParams.set("hil", "1");
-    const { ws, opened } = liveSocket(url.toString(), "the burst watch's socket");
+    const { ws, opened } = liveSocket(url.toString(), cookieOf(token ?? tokens.engineer), "the burst watch's socket");
     // Listening before the open: nothing the server sends first is missed.
     const watch = new BurstWatch(ws);
     try {

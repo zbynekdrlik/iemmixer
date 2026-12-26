@@ -20,7 +20,7 @@ use axum::{
     Json,
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
     extract::{Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use bytes::Bytes;
@@ -32,7 +32,8 @@ use tokio::time::Instant;
 use crate::AppState;
 use crate::engine::client::EngineError;
 use crate::engine::media::MediaLink;
-use crate::mixer_ws::{WsQuery, claims_of};
+use crate::login;
+use crate::mixer_ws::WsQuery;
 use crate::ws_alive::{self, Due};
 use probe_gate::{Pass, ProbeGate};
 
@@ -45,16 +46,11 @@ pub async fn ws_audio(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     Query(query): Query<WsQuery>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, Reject> {
-    let claims = {
-        let config = state.config.read().await;
-        claims_of(query.token.as_deref(), &config.jwt_secret)?
-    };
-    if !crate::auth::subject_known(&state, &claims) {
-        return Err(crate::auth::subject_gone());
-    }
-    if !claims.engineer {
-        tracing::warn!(sub = %claims.sub, "Audio WS denied: not engineer");
+    let viewer = login::viewer(&state, &headers)?;
+    if !viewer.engineer {
+        tracing::warn!(sub = %viewer.sub, "Audio WS denied: not engineer");
         return Err((
             StatusCode::FORBIDDEN,
             Json(ApiError::new(
@@ -64,7 +60,7 @@ pub async fn ws_audio(
         ));
     }
     let hil = asks_for_probe(&query);
-    Ok(ws.on_upgrade(move |socket| session(socket, state, claims, hil)))
+    Ok(ws.on_upgrade(move |socket| session(socket, state, headers, viewer, hil)))
 }
 
 /// `&hil=1`: the session also takes its slot's listen probe. Any other
@@ -239,7 +235,13 @@ impl Feeds {
     }
 }
 
-async fn session(mut socket: WebSocket, state: AppState, claims: iem_core::AuthClaims, hil: bool) {
+async fn session(
+    mut socket: WebSocket,
+    state: AppState,
+    headers: HeaderMap,
+    viewer: crate::view::Viewer,
+    hil: bool,
+) {
     tracing::info!(hil, "Audio WebSocket connected");
     let mut current: Option<(MixId, String)> = None;
     let mut feed: Option<Feeds> = None;
@@ -248,6 +250,7 @@ async fn session(mut socket: WebSocket, state: AppState, claims: iem_core::AuthC
     // A client that answers nothing for `ws_alive::SILENT_FOR` is gone
     // (#10): pinged, it answers by itself when it is there.
     let mut alive = ws_alive::Keepalive::default();
+    let mut over = std::pin::pin!(login::over(&state, &headers, &viewer));
     loop {
         let listening = feed.is_some();
         tokio::select! {
@@ -304,6 +307,11 @@ async fn session(mut socket: WebSocket, state: AppState, claims: iem_core::AuthC
                     Some(Ok(_)) => {}
                 }
             },
+            () = &mut over => {
+                tracing::info!(hil, "the listener's login is over: closing");
+                let _ = ws_alive::within(ws_alive::CLOSE_WITHIN, socket.send(login::signed_out())).await;
+                break;
+            }
             due = alive.due() => match due {
                 Due::Gone(silent) => {
                     let target = current.as_ref().map(|(_, id)| id.clone());
@@ -312,16 +320,6 @@ async fn session(mut socket: WebSocket, state: AppState, claims: iem_core::AuthC
                     break;
                 }
                 Due::Ping => {
-                    // A token a PIN change ended ends its listening too (#72).
-                    if !crate::auth::subject_known(&state, &claims) {
-                        tracing::info!(hil, "Audio WebSocket token ended: closing");
-                        let close = Message::Close(Some(axum::extract::ws::CloseFrame {
-                            code: crate::mixer_ws::CLOSE_SIGNED_OUT,
-                            reason: "signed out".into(),
-                        }));
-                        let _ = ws_alive::within(ws_alive::CLOSE_WITHIN, socket.send(close)).await;
-                        break;
-                    }
                     if !ws_alive::send(socket.send(ws_alive::ping())).await {
                         break;
                     }
@@ -439,16 +437,15 @@ mod tests {
             let uri: axum::http::Uri = format!("/ws/audio?{q}").parse().unwrap();
             Query::<WsQuery>::try_from_uri(&uri).unwrap().0
         };
-        let q = query("token=t&hil=1");
-        assert_eq!((q.token.as_deref(), q.hil), (Some("t"), Some(1)));
-        assert_eq!(query("token=t").hil, None);
-        assert_eq!(query("hil=0&token=t").hil, Some(0));
+        assert_eq!(query("hil=1").hil, Some(1));
+        assert_eq!(query("").hil, None);
+        assert_eq!(query("hil=0").hil, Some(0));
     }
 
     #[test]
     fn only_hil_1_asks_for_the_probe() {
         let query = |hil| WsQuery {
-            token: Some("t".into()),
+            token: None,
             proto: None,
             talk: None,
             hil,

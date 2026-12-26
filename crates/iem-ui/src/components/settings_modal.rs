@@ -96,6 +96,9 @@ pub fn SettingsModal(
 
     // Get navigate function at component level (Leptos hooks rule)
     let navigate = use_navigate();
+    // A logout under way, and one the server did not answer.
+    let (leaving, set_leaving) = signal(false);
+    let (stayed, set_stayed) = signal(false);
 
     view! {
         <Show when=move || visible.get() fallback=|| ()>
@@ -334,28 +337,34 @@ pub fn SettingsModal(
                     <div class="settings-section">
                         <div class="settings-section-title">"Session"</div>
 
-                        <button data-control="logout" class="settings-action-btn logout-btn" on:click={
-                            let navigate = navigate.clone();
-                            move |_| {
-                                // Revoke push subscription FIRST so the helper can read the
-                                // auth token before clear_auth() wipes it. The helper itself
-                                // does this synchronously then spawn_local's an async block —
-                                // logout never blocks on it. (reaperiem#188)
-                                crate::pages::mixer::push::unsubscribe_from_push();
-                                // The log's events need the token too (#150).
-                                crate::usage::flush();
-                                // Clear auth state
-                                crate::auth::clear_auth();
-                                // Navigate to the landing page once this click has
-                                // finished bubbling through the modal it unmounts.
+                        <button
+                            data-control="logout"
+                            class="settings-action-btn logout-btn"
+                            disabled=leaving
+                            on:click={
                                 let navigate = navigate.clone();
-                                crate::components::after_event(move || {
-                                    navigate("/", Default::default());
-                                });
+                                move |_| {
+                                    let navigate = navigate.clone();
+                                    let _ = set_leaving.try_set(true);
+                                    let _ = set_stayed.try_set(false);
+                                    wasm_bindgen_futures::spawn_local(async move {
+                                        if crate::auth::log_out().await {
+                                            navigate("/", Default::default());
+                                        } else {
+                                            let _ = set_leaving.try_set(false);
+                                            let _ = set_stayed.try_set(true);
+                                        }
+                                    });
+                                }
                             }
-                        }>
+                        >
                             "Logout"
                         </button>
+                        <Show when=move || stayed.get() fallback=|| ()>
+                            <p class="pin-error">
+                                "The mixer did not confirm the logout. Try again."
+                            </p>
+                        </Show>
                     </div>
                 </div>
             </div>

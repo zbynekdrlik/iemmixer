@@ -1,9 +1,9 @@
 //! The UI's usage log (#150, rules in `iem_core::usage`): one file of JSON
 //! lines per day of the box's calendar, `<config dir>/ui-usage/YYYY-MM-DD.jsonl`,
 //! kept [`KEEP_DAYS`] days. `POST /api/ui-usage` takes a page's events: a
-//! mixer page's with its token, those of the landing and login pages without
+//! mixer page's with its login, those of the landing and login pages without
 //! one. The server is on the internet, so ids are strict, a day's file is
-//! capped, and posts without a token get only a small part of it: a stranger
+//! capped, and posts without a login get only a small part of it: a stranger
 //! cannot crowd out the band's. `GET` is the engineer's summary.
 
 use std::collections::BTreeMap;
@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use axum::extract::{DefaultBodyLimit, Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use axum::{Json, Router};
 use iem_core::ApiError;
@@ -33,7 +33,7 @@ pub const KEEP_DAYS: u32 = 400;
 /// band makes.
 const MAX_DAY_BYTES: u64 = 1_048_576;
 
-/// The part of it posts without a token can fill (since the server started).
+/// The part of it posts without a login can fill (since the server started).
 const MAX_PUBLIC_BYTES: u64 = 131_072;
 
 /// A full batch of the longest ids fits.
@@ -51,9 +51,9 @@ struct Line {
 /// Who sent a post.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sender {
-    /// A page with a valid token.
+    /// A page of somebody who is in.
     Band,
-    /// No token: the landing and login pages, or a stranger.
+    /// Nobody: the landing and login pages, or a stranger.
     Public,
 }
 
@@ -202,20 +202,13 @@ fn failed(what: &'static str, e: &dyn std::fmt::Display) -> Reject {
     )
 }
 
-/// Who sent the request: nobody's token is a refusal, no token is the public.
-async fn sender(state: &AppState, headers: &HeaderMap) -> Result<Sender, Reject> {
-    let Some(value) = headers.get(header::AUTHORIZATION) else {
-        return Ok(Sender::Public);
-    };
-    let token = value.to_str().ok().and_then(|h| h.strip_prefix("Bearer "));
-    let claims = {
-        let config = state.config.read().await;
-        crate::mixer_ws::claims_of(token, &config.jwt_secret)?
-    };
-    if !crate::auth::subject_known(state, &claims) {
-        return Err(crate::auth::subject_gone());
+/// Who sent the request: a page of somebody who is in, or the public.
+fn sender(state: &AppState, headers: &HeaderMap) -> Result<Sender, Reject> {
+    match crate::login::viewer(state, headers) {
+        Ok(_) => Ok(Sender::Band),
+        Err((StatusCode::UNAUTHORIZED, _)) => Ok(Sender::Public),
+        Err(foreign) => Err(foreign),
     }
-    Ok(Sender::Band)
 }
 
 /// `POST /api/ui-usage`: a page's events.
@@ -224,7 +217,7 @@ async fn post_usage(
     headers: HeaderMap,
     Json(events): Json<Vec<UsageEvent>>,
 ) -> Result<StatusCode, Reject> {
-    let sender = sender(&state, &headers).await?;
+    let sender = sender(&state, &headers)?;
     if sender == Sender::Public && !events.iter().all(|e| e.page.is_public()) {
         return Err((StatusCode::UNAUTHORIZED, Json(ApiError::unauthorized())));
     }
@@ -255,7 +248,7 @@ async fn get_usage(
     Query(window): Query<Window>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<UsageRow>>, Reject> {
-    crate::routes::require_engineer(&state, &headers).await?;
+    crate::login::engineer(&state, &headers)?;
     let store = state.usage_store.clone();
     let days = window.days.unwrap_or(KEEP_DAYS);
     tokio::task::spawn_blocking(move || store.summary(jiff::Zoned::now().date(), days))

@@ -6,7 +6,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortController, RequestInit, Response};
 
-use crate::auth::AuthState;
+use wstack_login::{Tried, page};
 
 /// Base URL for API calls (same origin)
 const API_BASE: &str = "/api";
@@ -34,15 +34,6 @@ pub struct MemberInfo {
 /// Re-export Channel from iem_core to avoid duplicate type
 pub use iem_core::Channel;
 
-/// Login response
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LoginResponse {
-    pub token: String,
-    pub member: String,
-    pub engineer: bool,
-    pub expires_in: u64,
-}
-
 /// API error
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiError {
@@ -62,7 +53,7 @@ impl ApiError {
 }
 
 /// A read of the band that gave none: the answer's status (0: none came, a
-/// timeout, no token) and the server's code (`HTTP_<status>` without one).
+/// timeout) and the server's code (`HTTP_<status>` without one).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineupError {
     pub status: u16,
@@ -70,7 +61,7 @@ pub struct LineupError {
 }
 
 impl LineupError {
-    /// No answer (no network, a timeout, no token).
+    /// No answer (no network, a timeout).
     pub fn unanswered(code: &str) -> Self {
         Self {
             status: 0,
@@ -125,7 +116,6 @@ pub fn lineup_url(page: &str) -> String {
 /// [`NETWORK_TIMEOUT_MS`] is aborted, an error (#61 review C2: a read that
 /// hangs never leaves the page without a band).
 pub async fn get_lineup(page: &str) -> Result<Option<iem_core::LineupInfo>, LineupError> {
-    let token = crate::auth::get_token().ok_or_else(|| LineupError::unanswered("NO_TOKEN"))?;
     let controller =
         AbortController::new().map_err(|_| LineupError::unanswered("NO_ABORT_CONTROLLER"))?;
     let abort = controller.clone();
@@ -137,7 +127,6 @@ pub async fn get_lineup(page: &str) -> Result<Option<iem_core::LineupInfo>, Line
         );
     }
     let resp = Request::get(&lineup_url(page))
-        .header("Authorization", &format!("Bearer {token}"))
         .abort_signal(Some(&controller.signal()))
         .send()
         .await
@@ -232,59 +221,45 @@ pub async fn get_members_with_timeout() -> Result<Vec<MemberInfo>, String> {
     }
 }
 
-/// Login with PIN
-pub async fn login(member: &str, pin: &str) -> Result<AuthState, String> {
-    #[derive(Serialize)]
-    struct LoginRequest<'a> {
-        member: &'a str,
-        pin: &'a str,
+/// Logs in with a PIN on `member`'s tile; the page remembers who is in.
+pub async fn login(member: &str, pin: &str) -> Result<(), String> {
+    let tried = page::enter(Some(member), pin).await;
+    if tried == Tried::NoServer {
+        // An older server is there again: the page loads anew.
+        crate::auth::ask().await;
     }
-
-    let resp = Request::post(&format!("{}/auth", API_BASE))
-        .json(&LoginRequest { member, pin })
-        .map_err(|e| format!("Request error: {}", e))?
-        .send()
-        .await
-        .map_err(|e| format!("Network error: {}", e))?;
-
-    if resp.ok() {
-        let login_resp: LoginResponse = resp
-            .json()
-            .await
-            .map_err(|e| format!("Parse error: {}", e))?;
-
-        Ok(AuthState {
-            token: login_resp.token,
-            member: login_resp.member,
-            engineer: login_resp.engineer,
-        })
-    } else {
-        let retry_after = resp.headers().get("retry-after");
-        Err(login_error_message(resp.status(), retry_after.as_deref()))
+    match login_error_message(&tried) {
+        Some(why) => Err(why),
+        None => {
+            if let Tried::In(name) = tried {
+                crate::auth::set(Some(name));
+            }
+            Ok(())
+        }
     }
 }
 
-/// User-facing text of a failed login (`status` = HTTP status,
-/// `retry_after` = the `Retry-After` header).
-pub fn login_error_message(status: u16, retry_after: Option<&str>) -> String {
-    match status {
-        401 => "Invalid PIN".to_string(),
-        429 => {
-            let secs = retry_after
-                .and_then(|v| v.trim().parse::<u64>().ok())
-                .unwrap_or(1);
-            format!("Too many attempts. Try again in {secs} s")
-        }
-        other => format!("Server error: {other}"),
-    }
+/// What the login page says of a try; nothing once somebody is in.
+fn login_error_message(tried: &Tried) -> Option<String> {
+    let why = match tried {
+        Tried::In(_) => return None,
+        Tried::Wrong => "Invalid PIN".into(),
+        Tried::Nobody => "This person is no longer in the band".into(),
+        Tried::NoPin => "No PIN is set yet. Ask the engineer".into(),
+        Tried::Wait(seconds) => too_many(Some(*seconds)),
+        Tried::NoServer => "The mixer does not answer. Try again".into(),
+    };
+    Some(why)
+}
+
+fn too_many(seconds: Option<u64>) -> String {
+    let seconds = seconds.unwrap_or(1);
+    format!("Too many attempts. Try again in {seconds} s")
 }
 
 /// Mute all channels for a member (batch operation)
 pub async fn batch_mute_all(member: &str) -> Result<(), String> {
-    let token = crate::auth::get_token().ok_or("Not authenticated")?;
-
     let resp = Request::post(&format!("{}/mixer/{}/batch", API_BASE, member))
-        .header("Authorization", &format!("Bearer {}", token))
         .json(&serde_json::json!({ "operation": "mute_all" }))
         .map_err(|e| format!("Request error: {}", e))?
         .send()
@@ -334,9 +309,7 @@ pub async fn switch_lineup(to: &str) -> Result<Switched, SwitchFailure> {
         status: 0,
         code: code.to_string(),
     };
-    let token = crate::auth::get_token().ok_or_else(|| no_answer("NO_TOKEN"))?;
     let resp = Request::post(&format!("{API_BASE}/lineup/switch"))
-        .header("Authorization", &format!("Bearer {token}"))
         .json(&iem_core::SwitchRequest { to: to.to_string() })
         .map_err(|_| no_answer("REQUEST"))?
         .send()
@@ -347,44 +320,13 @@ pub async fn switch_lineup(to: &str) -> Result<Switched, SwitchFailure> {
     switch_answer(status, &body)
 }
 
-/// Whether the answer to the token check (`GET /api/mixer/<page>`) is the
-/// server refusing the token, which sends the page to the login: 401 (an
-/// invalid or expired token) or 403 (a token not for this page). Any other
-/// answer is no verdict on the token — cloudflared's 502 while the server
-/// restarts or 530 with the tunnel down, a 5xx, a page the site lacks
-/// (404) — so the page keeps its token and keeps retrying.
-pub fn token_refused(status: u16) -> bool {
-    matches!(status, 401 | 403)
-}
-
-/// Whether the stored token still holds, asked of a protected endpoint:
-/// false without a token or when the server refuses it ([`token_refused`]);
-/// a network error or an answer that is no verdict keeps it.
-pub async fn verify_token_valid(member: &str) -> bool {
-    let token = match crate::auth::get_token() {
-        Some(t) => t,
-        None => return false,
-    };
-
-    let url = format!("{}/mixer/{}", API_BASE, member);
-    let resp = Request::get(&url)
-        .header("Authorization", &format!("Bearer {}", token))
-        .send()
-        .await;
-
-    match resp {
-        Ok(r) => !token_refused(r.status()),
-        Err(_) => true, // Network error — don't clear auth, might be transient
-    }
-}
-
 /// Change PIN for a member.
 ///
 /// - `old_pin`: current PIN (required for regular members, empty for engineers)
 /// - `new_pin`: the new 4-digit PIN
 /// - `member`: target member ID (used by engineers, also sent by members for consistency)
 pub async fn change_pin(old_pin: &str, new_pin: &str, member: &str) -> Result<(), String> {
-    let token = crate::auth::get_token().ok_or("Not authenticated")?;
+    let _changing = crate::auth::Changing::start();
 
     #[derive(Serialize)]
     struct ChangePinRequest<'a> {
@@ -395,7 +337,6 @@ pub async fn change_pin(old_pin: &str, new_pin: &str, member: &str) -> Result<()
     }
 
     let resp = Request::post(&format!("{}/auth/change-pin", API_BASE))
-        .header("Authorization", &format!("Bearer {}", token))
         .json(&ChangePinRequest {
             old_pin: if old_pin.is_empty() {
                 None
@@ -410,36 +351,31 @@ pub async fn change_pin(old_pin: &str, new_pin: &str, member: &str) -> Result<()
         .await
         .map_err(|e| format!("Network error: {}", e))?;
 
-    if !resp.ok() {
-        return Err(change_pin_error(resp.status()));
+    // A change of the page's own PIN ends every login made with the old one,
+    // this page's too; the answer carries the cookie of a new one (#72).
+    if resp.ok() {
+        Ok(())
+    } else {
+        let wait = resp.headers().get("retry-after");
+        Err(change_pin_error(resp.status(), wait.as_deref()))
     }
-    // A change of the page's own PIN ends every older token, this page's too,
-    // and answers a new one (#72); a reset of someone else's PIN answers none.
-    if let Ok(auth) = resp.json::<LoginResponse>().await {
-        crate::auth::save_auth(&crate::auth::AuthState {
-            token: auth.token,
-            member: auth.member,
-            engineer: auth.engineer,
-        });
-    }
-    Ok(())
 }
 
-/// The PIN dialog's text for a refused change (`status` = HTTP status).
-pub fn change_pin_error(status: u16) -> String {
+/// The PIN dialog's text for a refused change (`status` = HTTP status,
+/// `wait` = the `Retry-After` header).
+pub fn change_pin_error(status: u16, wait: Option<&str>) -> String {
     match status {
         400 => "PIN must be exactly 4 digits".to_string(),
         401 => "Wrong current PIN".to_string(),
+        429 => too_many(wait.and_then(|v| v.trim().parse().ok())),
         other => format!("Server error: {other}"),
     }
 }
 
 /// Upload a member's profile photo (base64 JPEG)
 pub async fn upload_photo(member_id: &str, base64_jpeg: &str) -> Result<(), String> {
-    let auth = crate::auth::get_auth().ok_or("Not logged in")?;
     let url = format!("/api/members/{}/photo", member_id);
     let resp = Request::post(&url)
-        .header("Authorization", &format!("Bearer {}", auth.token))
         .json(&serde_json::json!({ "photo": base64_jpeg }))
         .map_err(|e| format!("Request error: {e}"))?
         .send()
@@ -454,10 +390,8 @@ pub async fn upload_photo(member_id: &str, base64_jpeg: &str) -> Result<(), Stri
 
 /// Delete a member's profile photo
 pub async fn delete_photo(member_id: &str) -> Result<(), String> {
-    let auth = crate::auth::get_auth().ok_or("Not logged in")?;
     let url = format!("/api/members/{}/photo", member_id);
     let resp = Request::delete(&url)
-        .header("Authorization", &format!("Bearer {}", auth.token))
         .send()
         .await
         .map_err(|e| format!("Network error: {e}"))?;
@@ -471,9 +405,8 @@ pub async fn delete_photo(member_id: &str) -> Result<(), String> {
 // === Backup API (engineer-only) ===
 
 /// List available backups
-pub async fn list_backups(token: &str) -> Result<Vec<iem_core::BackupInfo>, String> {
+pub async fn list_backups() -> Result<Vec<iem_core::BackupInfo>, String> {
     let resp = Request::get("/api/backups")
-        .header("Authorization", &format!("Bearer {}", token))
         .send()
         .await
         .map_err(|e| format!("{e}"))?;
@@ -484,12 +417,8 @@ pub async fn list_backups(token: &str) -> Result<Vec<iem_core::BackupInfo>, Stri
 }
 
 /// Preview a backup restore
-pub async fn preview_restore(
-    token: &str,
-    filename: &str,
-) -> Result<iem_core::RestorePreview, String> {
+pub async fn preview_restore(filename: &str) -> Result<iem_core::RestorePreview, String> {
     let resp = Request::post(&format!("/api/backups/{}/preview", filename))
-        .header("Authorization", &format!("Bearer {}", token))
         .send()
         .await
         .map_err(|e| format!("{e}"))?;
@@ -500,9 +429,8 @@ pub async fn preview_restore(
 }
 
 /// Apply a backup restore
-pub async fn apply_restore(token: &str, filename: &str) -> Result<iem_core::RestoreResult, String> {
+pub async fn apply_restore(filename: &str) -> Result<iem_core::RestoreResult, String> {
     let resp = Request::post(&format!("/api/backups/{}/restore", filename))
-        .header("Authorization", &format!("Bearer {}", token))
         .send()
         .await
         .map_err(|e| format!("{e}"))?;
@@ -518,37 +446,13 @@ mod tests {
 
     #[test]
     fn login_errors_are_readable() {
-        assert_eq!(login_error_message(401, None), "Invalid PIN");
-        assert_eq!(
-            login_error_message(429, Some("7")),
-            "Too many attempts. Try again in 7 s"
-        );
-        assert_eq!(
-            login_error_message(429, None),
-            "Too many attempts. Try again in 1 s"
-        );
-        assert_eq!(
-            login_error_message(429, Some("soon")),
-            "Too many attempts. Try again in 1 s"
-        );
-        assert_eq!(login_error_message(500, None), "Server error: 500");
-    }
-
-    #[test]
-    fn only_the_servers_verdict_refuses_a_token() {
-        // The server refuses the token (invalid or expired: 401; not for
-        // this page: 403): the page goes to the login.
-        assert!(token_refused(401));
-        assert!(token_refused(403));
-        // It took the token.
-        assert!(!token_refused(200));
-        // No verdict on the token: cloudflared while the server restarts
-        // (502) or with the tunnel down (530), a proxy or server not ready
-        // (500, 503, 504), a page the site lacks (404). A page opened
-        // through the tunnel during a restart keeps its token and retries.
-        for status in [404, 500, 502, 503, 504, 530] {
-            assert!(!token_refused(status), "{status} is no verdict");
-        }
+        let text = |tried: Tried| login_error_message(&tried).unwrap();
+        assert_eq!(login_error_message(&Tried::In("member1".into())), None);
+        assert_eq!(text(Tried::Wrong), "Invalid PIN");
+        assert_eq!(text(Tried::Wait(7)), "Too many attempts. Try again in 7 s");
+        assert!(text(Tried::Nobody).contains("no longer"));
+        assert!(text(Tried::NoPin).contains("engineer"));
+        assert!(text(Tried::NoServer).contains("does not answer"));
     }
 
     #[test]
@@ -675,8 +579,14 @@ mod tests {
 
     #[test]
     fn pin_change_errors_are_readable() {
-        assert_eq!(change_pin_error(400), "PIN must be exactly 4 digits");
-        assert_eq!(change_pin_error(401), "Wrong current PIN");
-        assert_eq!(change_pin_error(500), "Server error: 500");
+        assert_eq!(change_pin_error(400, None), "PIN must be exactly 4 digits");
+        assert_eq!(change_pin_error(401, None), "Wrong current PIN");
+        assert_eq!(change_pin_error(500, None), "Server error: 500");
+        for (wait, seconds) in [(Some("7"), 7), (Some("soon"), 1), (None, 1)] {
+            assert_eq!(
+                change_pin_error(429, wait),
+                format!("Too many attempts. Try again in {seconds} s")
+            );
+        }
     }
 }

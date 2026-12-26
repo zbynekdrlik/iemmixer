@@ -55,8 +55,8 @@ pub fn on_missing_hello(now: f64, last_reload: Option<f64>) -> Decision {
 
 /// The WS URL of the mixer page `page` (`proto` tells the server which UI
 /// protocol this page speaks).
-pub fn mixer_ws_url(scheme: &str, host: &str, page: &str, token: &str) -> String {
-    format!("{scheme}://{host}/ws/{page}?token={token}&proto={OUR_PROTO}")
+pub fn mixer_ws_url(scheme: &str, host: &str, page: &str) -> String {
+    format!("{scheme}://{host}/ws/{page}?proto={OUR_PROTO}")
 }
 
 /// The last handshake reload time from local storage.
@@ -118,8 +118,8 @@ mod tests {
     #[test]
     fn the_mixer_url_carries_the_protocol() {
         assert_eq!(
-            mixer_ws_url("wss", "mixer.example.org", "member3", "tok"),
-            "wss://mixer.example.org/ws/member3?token=tok&proto=3"
+            mixer_ws_url("wss", "mixer.example.org", "member3"),
+            "wss://mixer.example.org/ws/member3?proto=3"
         );
         assert_eq!(OUR_PROTO, iem_core::UI_PROTO);
         assert_eq!(HELLO_TIMEOUT_MS, 3_000.0);

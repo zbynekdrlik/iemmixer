@@ -5,7 +5,7 @@ import { Desk } from "./desk";
 import { relaySockets, type Relay } from "./relay";
 
 // The live specs' `test`: the zero-console fixture of every spec (its lines
-// redacted: a console line can name the host or a socket URL with its token,
+// redacted: a console line can name the host or a socket URL,
 // P6), plus the burst watch, the socket relay and the desk as fixtures, so
 // their teardown runs even after a timeout (a test body's `finally` does
 // not): the watch's socket closes, the relay's rules are checked after every

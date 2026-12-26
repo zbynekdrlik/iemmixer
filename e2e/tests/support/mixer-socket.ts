@@ -59,14 +59,13 @@ export class MixerSocket {
     });
   }
 
-  /** Opens `/ws/<page>` with `token` and waits for the server's hello. */
-  static async open(baseURL: string | undefined, page: string, token: string): Promise<MixerSocket> {
+  /** Opens `/ws/<page>` with `cookie` (`Auth.cookie`) and waits for the server's hello. */
+  static async open(baseURL: string | undefined, page: string, cookie: string): Promise<MixerSocket> {
     if (!baseURL) throw new Error("baseURL is not set (playwright.config.ts use.baseURL)");
     const url = new URL(`/ws/${page}`, baseURL);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    url.searchParams.set("token", token);
     url.searchParams.set("proto", "3");
-    const socket = new MixerSocket(new NodeWebSocket(url.toString()));
+    const socket = new MixerSocket(new NodeWebSocket(url.toString(), { headers: { Cookie: cookie } }));
     await socket.after(0, (m) => m.event === "Hello", "Hello");
     return socket;
   }
@@ -168,10 +167,10 @@ export class MixerSocket {
 export async function withSocket<T>(
   baseURL: string | undefined,
   page: string,
-  token: string,
+  cookie: string,
   fn: (s: MixerSocket) => Promise<T>,
 ): Promise<T> {
-  const socket = await MixerSocket.open(baseURL, page, token);
+  const socket = await MixerSocket.open(baseURL, page, cookie);
   try {
     return await fn(socket);
   } finally {

@@ -32,8 +32,8 @@ pub enum TalkState {
 }
 
 /// The talkback socket URL: bound to the held lock by its talk id (X6).
-pub fn talkback_url(ws_scheme: &str, host: &str, token: &str, talk_id: &str) -> String {
-    format!("{ws_scheme}//{host}/ws/talkback?token={token}&talk={talk_id}")
+pub fn talkback_url(ws_scheme: &str, host: &str, talk_id: &str) -> String {
+    format!("{ws_scheme}//{host}/ws/talkback?talk={talk_id}")
 }
 
 /// Push-to-talk button for engineer talkback.
@@ -129,8 +129,7 @@ pub fn TalkButton(
         let protocol = location.protocol().ok()?;
         let host = location.host().ok()?;
         let ws_protocol = if protocol == "https:" { "wss:" } else { "ws:" };
-        let token = crate::auth::get_token()?;
-        Some(talkback_url(ws_protocol, &host, &token, talk))
+        Some(talkback_url(ws_protocol, &host, talk))
     };
 
     // The lock is ours: open the talkback socket with its id and start the mic.
@@ -268,8 +267,8 @@ mod tests {
     #[test]
     fn the_talkback_url_carries_the_talk_id() {
         assert_eq!(
-            talkback_url("wss:", "mixer.example.org", "tok", "ab12"),
-            "wss://mixer.example.org/ws/talkback?token=tok&talk=ab12"
+            talkback_url("wss:", "mixer.example.org", "ab12"),
+            "wss://mixer.example.org/ws/talkback?talk=ab12"
         );
     }
 }

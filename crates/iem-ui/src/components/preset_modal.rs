@@ -6,7 +6,6 @@ use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
 
-use crate::auth::get_token;
 use crate::components::confirm_dialog::ConfirmDialog;
 
 /// Preset info from the server API (the mix itself stays on the server: it
@@ -42,11 +41,9 @@ fn format_timestamp(ts: i64) -> String {
 
 /// Fetch all presets from server
 async fn fetch_presets(member_id: &str) -> Result<Vec<PresetInfo>, String> {
-    let token = get_token().ok_or("Not authenticated")?;
     let url = format!("/api/presets/{}", member_id);
 
     let resp = gloo_net::http::Request::get(&url)
-        .header("Authorization", &format!("Bearer {}", token))
         .send()
         .await
         .map_err(|e| format!("Network error: {}", e))?;
@@ -60,11 +57,9 @@ async fn fetch_presets(member_id: &str) -> Result<Vec<PresetInfo>, String> {
 
 /// Save the current mix as a new preset
 async fn save_preset_api(member_id: &str, name: &str) -> Result<(), String> {
-    let token = get_token().ok_or("Not authenticated")?;
     let url = format!("/api/presets/{}", member_id);
 
     let resp = gloo_net::http::Request::post(&url)
-        .header("Authorization", &format!("Bearer {}", token))
         .json(&SavePresetRequest {
             name: name.to_string(),
         })
@@ -85,11 +80,9 @@ async fn save_preset_api(member_id: &str, name: &str) -> Result<(), String> {
 
 /// Overwrite a preset with the current mix
 async fn update_preset_api(member_id: &str, name: &str) -> Result<(), String> {
-    let token = get_token().ok_or("Not authenticated")?;
     let url = format!("/api/presets/{}/{}", member_id, encode_name(name));
 
     let resp = gloo_net::http::Request::put(&url)
-        .header("Authorization", &format!("Bearer {}", token))
         .send()
         .await
         .map_err(|_| "Chyba siete — preset sa neuložil.".to_string())?;
@@ -106,11 +99,9 @@ async fn update_preset_api(member_id: &str, name: &str) -> Result<(), String> {
 
 /// Load a preset: the server ramps the page's mix to it (50 ms)
 async fn restore_preset_api(member_id: &str, name: &str) -> Result<(), String> {
-    let token = get_token().ok_or("Not authenticated")?;
     let url = format!("/api/presets/{}/{}/restore", member_id, encode_name(name));
 
     let resp = gloo_net::http::Request::post(&url)
-        .header("Authorization", &format!("Bearer {}", token))
         .send()
         .await
         .map_err(|e| format!("Network error: {}", e))?;
@@ -124,11 +115,9 @@ async fn restore_preset_api(member_id: &str, name: &str) -> Result<(), String> {
 
 /// Delete a preset from server
 async fn delete_preset_api(member_id: &str, name: &str) -> Result<(), String> {
-    let token = get_token().ok_or("Not authenticated")?;
     let url = format!("/api/presets/{}/{}", member_id, encode_name(name));
 
     let resp = gloo_net::http::Request::delete(&url)
-        .header("Authorization", &format!("Bearer {}", token))
         .send()
         .await
         .map_err(|e| format!("Network error: {}", e))?;

@@ -1,6 +1,7 @@
 import type { APIRequestContext, Response } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import { MEMBER_PIN, wrongPin } from "./support/pins";
+import { tryLogin } from "./support/session";
 
 // Each test acts as a tunnel client from its own TEST-NET-3 address
 // (CF-Connecting-IP from a loopback peer is trusted), so its failures never
@@ -19,28 +20,28 @@ test.describe("Login protection", () => {
     const headers = tunnelClient(11);
     const member = await firstMember(request);
     for (let i = 0; i < 3; i++) {
-      const failed = await request.post("/api/auth", { headers, data: { member, pin: wrongPin() } });
+      const failed = await tryLogin(request, member, wrongPin(), headers);
       expect(failed.status()).toBe(401);
     }
-    const throttled = await request.post("/api/auth", { headers, data: { member, pin: MEMBER_PIN } });
+    const throttled = await tryLogin(request, member, MEMBER_PIN, headers);
     expect(throttled.status()).toBe(429);
     const retryAfter = Number(throttled.headers()["retry-after"]);
     expect(retryAfter).toBeGreaterThanOrEqual(1);
     expect(retryAfter).toBeLessThanOrEqual(60);
     await new Promise((resolve) => setTimeout(resolve, retryAfter * 1000 + 200));
-    const ok = await request.post("/api/auth", { headers, data: { member, pin: MEMBER_PIN } });
+    const ok = await tryLogin(request, member, MEMBER_PIN, headers);
     expect(ok.status()).toBe(200);
   });
 
   test("someone else's failures do not slow another client", async ({ request }) => {
     const member = await firstMember(request);
     for (let i = 0; i < 3; i++) {
-      const failed = await request.post("/api/auth", { headers: tunnelClient(12), data: { member, pin: wrongPin() } });
+      const failed = await tryLogin(request, member, wrongPin(), tunnelClient(12));
       expect(failed.status()).toBe(401);
     }
-    const other = await request.post("/api/auth", { headers: tunnelClient(13), data: { member, pin: MEMBER_PIN } });
+    const other = await tryLogin(request, member, MEMBER_PIN, tunnelClient(13));
     expect(other.status()).toBe(200);
-    const lan = await request.post("/api/auth", { data: { member, pin: MEMBER_PIN } });
+    const lan = await tryLogin(request, member, MEMBER_PIN);
     expect(lan.status()).toBe(200);
   });
 
@@ -55,7 +56,7 @@ test.describe("Login protection", () => {
       await page.goto(`/login?member=${member}&next=/${member}`);
       await expect(page.locator(".numpad")).toBeVisible({ timeout: 10000 });
       const wrong = wrongPin();
-      const isLogin = (r: Response) => r.url().endsWith("/api/auth") && r.request().method() === "POST";
+      const isLogin = (r: Response) => r.url().endsWith("/api/login") && r.request().method() === "POST";
       // Wait for each attempt's own response (a still-visible "Invalid PIN"
       // would race the next request). Three free failures, then 1, 2, 4 s:
       // the attempt typed right after the third failure is normally throttled;

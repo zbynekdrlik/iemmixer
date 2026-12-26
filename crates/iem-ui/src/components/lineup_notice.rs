@@ -4,7 +4,7 @@
 //! leader switches back to main without playing in it). The page reads
 //! the band again now and then, so it turns back into the mixer once a
 //! switch brings the person's band. The same page, with [`NO_PAGE`], stands
-//! for a page the token may not open or the site lacks (#61 second review
+//! for a page the login may not open or the site lacks (#61 second review
 //! m3): no socket, no reconnect.
 
 use iem_core::LineupInfo;
@@ -13,7 +13,7 @@ use leptos::prelude::*;
 use crate::components::lineup_switch::LineupSwitch;
 
 /// The page of a page that is in no band now (a person the roster dropped,
-/// a page the token may not open).
+/// a page the login may not open).
 pub const NO_PAGE: &str = "Táto stránka teraz nie je v žiadnej kapele.";
 
 /// The notice's sentence.

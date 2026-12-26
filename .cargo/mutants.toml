@@ -26,7 +26,7 @@ exclude_globs = [
 ]
 
 exclude_re = [
-  # Server bootstrap and WebSocket handlers need a bound server, a JWT and a
+  # Server bootstrap and WebSocket handlers need a bound server, a login and a
   # WS client; the Playwright suite covers them (whole-body replacements only).
   "replace start_server -> ",
   "replace run_server -> ",
@@ -42,6 +42,8 @@ exclude_re = [
   # The console's background loops (100 ms meters, 250 ms janitor): their steps
   # are tested functions (MeterMerge, SoloJanitor, TalkLock).
   "iem-server/src/console\\.rs.*\\b(spawn_tasks|meter_task|janitor_task)\\b",
+  # When the audit log stops keeping refusals: one line in the server's log.
+  "iem-server/src/login\\.rs.*replace == with != in Hour::is_kept",
   # Test-only constructors.
   "new_for_test",
   # Tunnel watchdog loop.
@@ -53,13 +55,18 @@ exclude_re = [
   # (the band's read and switch, #58; their answers are the tested
   # lineup_answer and switch_answer).
   "iem-ui/src/api\\.rs.*replace (login|get_site_links|change_pin|get_lineup|switch_lineup) ",
-  # The PIN change's whole fetch, its answer check and the new token it
-  # stores (#72) too; e2e/tests/pin-change.spec.ts drives every branch.
-  "iem-ui/src/api\\.rs.* in change_pin\\b",
-  # The token check's browser-only fetch; its verdict on the answer is the
-  # tested token_refused, and e2e/tests/header.spec.ts drives it (502 while
-  # the server is gone, 200 after the reconnect).
-  "iem-ui/src/api\\.rs.*\\bverify_token_valid\\b",
+  # The login's and the PIN change's whole fetch and their answer's check
+  # (#72, #189) too; login.spec.ts and pin-change.spec.ts drive every branch.
+  "iem-ui/src/api\\.rs.* in (login|change_pin)\\b",
+  # Browser-only fetches of Mute All, photos and backups (the server side is
+  # tested; member-photo.spec.ts, backup and mixer specs click them).
+  "iem-ui/src/api\\.rs.*replace (batch_mute_all|upload_photo|delete_photo|list_backups|preview_restore|apply_restore) ",
+  # Who is in, asked in the browser: fetches, localStorage, reload, timers.
+  # What a login opens is tested here; e2e/tests/login.spec.ts,
+  # auto-redirect.spec.ts and header.spec.ts drive these.
+  "iem-ui/src/auth\\.rs.*\\b(ask|is_older_server|drop_old_token|ended|log_out|within)\\b",
+  # Browser-only fetches of the history modal (the server side is tested).
+  "iem-ui/src/components/snapshot_modal\\.rs.*replace (fetch|create|delete|restore|pin|unpin)_snapshots? ",
   # Leptos component bodies: a PascalCase function is a component; its
   # body is DOM event closures and effects that native tests cannot mount. The
   # E2E suites drive them; their pure logic lives in tested helpers.
@@ -72,7 +79,7 @@ exclude_re = [
   # no-op off the browser).
   "iem-ui/src/components/console_section\\.rs.*(replace send with \\(\\)| in send$)",
   # The usage log's browser side (#150): document listeners, pointer events,
-  # the fetch and its token. Its rules are the mutated iem_core::usage;
+  # the fetch. Its rules are the mutated iem_core::usage;
   # e2e/tests/usage.spec.ts and mobile.spec.ts drive clicks, changes, drags,
   # a scroll, two fingers, the logout and an automated browser.
   "iem-ui/src/usage\\.rs",
@@ -114,7 +121,7 @@ exclude_re = [
   "iem-ui/src/pages/mixer/connection\\.rs.*(setup_connection|connect_websocket|read_lineup)",
   "iem-ui/src/pages/mixer/helpers\\.rs.*ws_send",
   # Push subscription through the service worker's PushManager.
-  "iem-ui/src/pages/mixer/push\\.rs.*subscribe_to_push",
+  "iem-ui/src/pages/mixer/push\\.rs.*\\b(un)?subscribe_(to|from)_push\\b",
   # Engine: effects with no observable outcome through the engine's API.
   # The fsync of a file and of the state directory (persist/files.rs, the
   # file system behind the #32 seam): durability shows only across a power

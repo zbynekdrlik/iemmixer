@@ -123,7 +123,7 @@ fn files_of(root: &Path, id: &str) -> io::Result<Vec<(String, &'static str, Path
 /// others are deleted all the same; then the first such error is returned,
 /// so the caller names the person as not removed; what is left is deleted by the next start or reload
 /// (`roster_watch::follow_people` looks through [`held_ids`]).
-pub fn remove_person(config_dir: &Path, pins: &mut PinStore, id: &str) -> io::Result<bool> {
+pub fn remove_person(config_dir: &Path, pins: &PinStore, id: &str) -> io::Result<bool> {
     if !valid_person_id(id) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

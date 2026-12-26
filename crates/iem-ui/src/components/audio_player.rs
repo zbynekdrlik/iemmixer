@@ -332,16 +332,11 @@ fn start_listening(
     set_intentional_stop: WriteSignal<bool>,
 ) {
     // Build WebSocket URL
-    let auth = match crate::auth::get_auth() {
-        Some(a) => a,
-        None => return,
-    };
-
     let location = web_sys::window().unwrap().location();
     let protocol = location.protocol().unwrap_or_default();
     let host = location.host().unwrap_or_default();
     let ws_protocol = if protocol == "https:" { "wss:" } else { "ws:" };
-    let url = format!("{}//{}/ws/audio?token={}", ws_protocol, host, auth.token);
+    let url = format!("{ws_protocol}//{host}/ws/audio");
 
     // Init audio player NOW — in the click handler's call stack.
     // Mobile browsers require AudioContext to be created from a user gesture.

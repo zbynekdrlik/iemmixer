@@ -62,7 +62,7 @@ test.describe("Talkback (F18)", () => {
 
     const diagnostics = async (): Promise<TalkDiagnostics> => {
       const resp = await page.request.get("/api/talkback/diagnostics", {
-        headers: { Authorization: `Bearer ${auth.token}` },
+        headers: { Cookie: auth.cookie },
       });
       expect(resp.status()).toBe(200);
       return resp.json();
@@ -70,7 +70,7 @@ test.describe("Talkback (F18)", () => {
 
     // The runner watches the engineer's page for eng_mic's meter and sets
     // the input from the console.
-    const watch = await PageSocket.open(baseURL, "engineer", auth.token);
+    const watch = await PageSocket.open(baseURL, "engineer", auth.cookie);
     const before = (await watch.console()).inputs.find((i: { id: string }) => i.id === "eng_mic");
     expect(before, "eng_mic is on the console").toBeTruthy();
     const talkFramesSent: number[] = [];
@@ -231,7 +231,7 @@ test.describe("Talkback (F18)", () => {
         });
         const packetsIn = async (): Promise<number> => {
           const resp = await page.request.get("/api/talkback/diagnostics", {
-            headers: { Authorization: `Bearer ${auth.token}` },
+            headers: { Cookie: auth.cookie },
           });
           expect(resp.status()).toBe(200);
           return (await resp.json()).packets_in;
@@ -341,7 +341,7 @@ test.describe("Talkback (F18)", () => {
       await tab(page, "Mics");
       const packetsIn = async (): Promise<number> => {
         const resp = await page.request.get("/api/talkback/diagnostics", {
-          headers: { Authorization: `Bearer ${auth.token}` },
+          headers: { Cookie: auth.cookie },
         });
         expect(resp.status()).toBe(200);
         return (await resp.json()).packets_in;

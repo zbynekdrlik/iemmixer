@@ -10,7 +10,7 @@ An in-ear-monitor mixer for a band: a native Rust audio engine with its own Dant
 ## Playbook router
 
 - Public-repo hygiene, denylist → `.claude/rules/public-repo-hygiene.md`
-- Login protection, PIN hashing, pepper, secrets, provisioning → `.claude/rules/security-baseline.md`
+- Login (`wstack-login`: cookie, PINs, passes of the gates), pepper, secrets, provisioning → `.claude/rules/security-baseline.md`
 - Playwright E2E (console guard, env PINs, login budgets) → `.claude/rules/e2e.md`
 - CI Rust toolchain, `--locked`, mutation gate → `.claude/rules/ci-rust-toolchain.md`
 - Leptos `view!` gotchas and disposal safety → `.claude/rules/leptos-view-macro.md`
