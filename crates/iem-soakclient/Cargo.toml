@@ -16,7 +16,7 @@ description = "iemmixer soak harness: one mixer socket and one listen socket on 
 iem-core = { path = "../iem-core", default-features = false, features = ["pass-key"] }
 # The pass itself and the login's addresses: what the server takes, from the
 # crate that takes it.
-wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.6.2", features = ["serve"] }
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.7.0", features = ["serve"] }
 # The listen frames are the server's Opus (X4); the server's own codec crate.
 opus = "0.4"
 serde = { version = "1.0", features = ["derive"] }

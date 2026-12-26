@@ -5058,8 +5058,8 @@ checksum = "9edde0db4769d2dc68579893f2306b26c6ecfbe0ef499b013d731b7b9247e0b9"
 
 [[package]]
 name = "wstack-https"
-version = "0.6.2"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.6.2#87ea66014e0e23746985b1f5082f762b41bfa87c"
+version = "0.7.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.7.0#b19f6ac8565278e0d10769ba4cd949f26e9365ee"
 dependencies = [
  "axum",
  "axum-server",
@@ -5080,8 +5080,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-listen"
-version = "0.6.2"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.6.2#87ea66014e0e23746985b1f5082f762b41bfa87c"
+version = "0.7.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.7.0#b19f6ac8565278e0d10769ba4cd949f26e9365ee"
 dependencies = [
  "js-sys",
  "opus",
@@ -5092,8 +5092,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-login"
-version = "0.6.2"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.6.2#87ea66014e0e23746985b1f5082f762b41bfa87c"
+version = "0.7.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.7.0#b19f6ac8565278e0d10769ba4cd949f26e9365ee"
 dependencies = [
  "argon2",
  "axum",
@@ -5110,8 +5110,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-look"
-version = "0.6.2"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.6.2#87ea66014e0e23746985b1f5082f762b41bfa87c"
+version = "0.7.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.7.0#b19f6ac8565278e0d10769ba4cd949f26e9365ee"
 
 [[package]]
 name = "x509-parser"
