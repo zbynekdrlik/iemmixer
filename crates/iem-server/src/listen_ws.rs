@@ -480,6 +480,20 @@ mod tests {
         assert_eq!(slot_of(&state, &MixId::new("member1")), 1);
     }
 
+    /// What the page and the soak client read, letter for letter.
+    #[test]
+    fn a_status_on_the_wire() {
+        let read = |text: String| serde_json::from_str::<serde_json::Value>(&text).unwrap();
+        assert_eq!(
+            read(status_text("listening", Some("member1".into()))),
+            serde_json::json!({"event": "AudioStatus", "data": {"status": "listening", "target": "member1"}})
+        );
+        assert_eq!(
+            read(status_text("no_source", None))["data"]["status"],
+            "no_source"
+        );
+    }
+
     #[test]
     fn the_query_reads_hil() {
         let query = |q: &str| {
