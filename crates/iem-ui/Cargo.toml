@@ -17,8 +17,8 @@ iem-core = { path = "../iem-core", default-features = false }
 astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.3.0" }
 
 # Leptos with CSR (client-side rendering)
-leptos = { version = "0.7", features = ["csr"] }
-leptos_router = "0.7"
+leptos = { version = "0.8", features = ["csr"] }
+leptos_router = "0.8"
 
 # WASM support
 wasm-bindgen = "0.2"

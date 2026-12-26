@@ -15,7 +15,13 @@ The `view!` macro tokenizes `>` / `>=` / `<` as tag boundaries. An inline compar
 
 ## Write `connected` before a view change that unmounts the mixer
 
-Effects run after the turn, in the order they were woken. A write that unmounts a subtree (the notice's view takes the mixer's place, `<Show>` drops its children) followed in the same turn by a write the subtree reads (`connected`) wakes the subtree's render effects after the unmount was scheduled: they run on disposed locals (`is_fader_active`) and panic, "Tried to access a reactive value that has already been disposed", then "RefCell already borrowed" (#61 second review C1, CI run 39700306928). So write `connected` before the view (`pages/mixer/helpers.rs` `lineup_writes`, pinned by its test), and make no write that changes nothing: `try_set` notifies even when the value is the same. That order is what reactive_graph 0.1.8 does, not a documented guarantee, so the fader class closures also read their own `is_fader_active` with `try_get().unwrap_or(false)`: a closure that outlives its fader reads nothing instead of panicking. Re-check both whenever Leptos is upgraded; the 4003 E2E (`lineups.spec.ts`, `expectNotice`) catches a recurrence.
+Effects run after the turn, in the order they were woken. A write that unmounts a subtree (the notice's view takes the mixer's place, `<Show>` drops its children) followed in the same turn by a write the subtree reads (`connected`) wakes the subtree's render effects after the unmount was scheduled: they run on disposed locals (`is_fader_active`) and panic, "Tried to access a reactive value that has already been disposed", then "RefCell already borrowed" (#61 second review C1, CI run 39700306928). So write `connected` before the view (`pages/mixer/helpers.rs` `lineup_writes`, pinned by its test), and make no write that changes nothing: `try_set` notifies even when the value is the same. That order is what reactive_graph does (0.1.8, and 0.2.16 of Leptos 0.8: a closure's or `<Show>`'s old scope goes at once, only a route's at the end of the queue), not a documented guarantee, so the fader class closures also read their own `is_fader_active` with `try_get().unwrap_or(false)`: a closure that outlives its fader reads nothing instead of panicking. Re-check both whenever Leptos is upgraded; the 4003 E2E (`lineups.spec.ts`, `expectNotice`) catches a recurrence.
+
+## What Leptos 0.8 does otherwise than 0.7 (#189)
+
+- An event handler runs in its component's scope: a signal made in one lives until the component goes, no longer.
+- `prop:value` reaches the element in a microtask of its own, after the effects of the turn.
+- Navigating to the address that is open adds nothing to the history.
 
 ## A control that a finger drags asks `Grip` (`components/grip.rs`, #190)
 
