@@ -884,31 +884,18 @@ async fn a_socket_opens_only_to_who_may() {
 /// Stands in for the login token of a page before #189.
 const PLACEHOLDER: &str = "old";
 
-/// A page that was open during the update to #189 comes back with its token
-/// in the address: it is told to load anew, whatever the token is.
+/// Such a page's token, in the address or as a header, lets nobody in and
+/// is answered like any request without a login.
 #[tokio::test]
-async fn a_page_from_before_the_update_is_told_to_reload() {
-    let (_dir, state, _api) = site();
+async fn a_token_of_a_page_before_the_cookie_opens_nothing() {
+    let (_dir, state, api) = site();
     let port = served(&state).await;
     let path = format!("/ws/member1?token={PLACEHOLDER}&proto=3");
-    let socket = open(port, &path, &[]).await.unwrap();
-    assert_eq!(close_code(socket).await, 4001);
-}
-
-/// Before it opens that socket it asks for the band, after failed ones for
-/// its mixer, with its token as a header. A 401 would send it to its own
-/// login, which has no server any more.
-#[tokio::test]
-async fn a_page_from_before_the_update_is_not_sent_to_its_login() {
-    let (_dir, _state, api) = site();
-    for (uri, want) in [
-        ("/api/lineup?page=member1", StatusCode::NO_CONTENT),
-        ("/api/mixer/member1", StatusCode::SERVICE_UNAVAILABLE),
-    ] {
+    assert_eq!(open(port, &path, &[]).await.err(), Some(401));
+    for uri in ["/api/lineup?page=member1", "/api/mixer/member1"] {
         let old = [("authorization", PLACEHOLDER)];
         let resp = send(&api, "GET", uri, &old, None).await;
-        assert_eq!(resp.status(), want, "{uri}");
-        assert_eq!(get(&api, uri, "").await, StatusCode::UNAUTHORIZED, "{uri}");
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{uri}");
     }
 }
 

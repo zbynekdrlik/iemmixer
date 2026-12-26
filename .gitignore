@@ -17,6 +17,8 @@ Thumbs.db
 # Runtime data and secrets are created on the PC, never committed
 # (exact file names: a `pepper.*` glob would also hide src/pepper.rs)
 secrets/
+pins.json
+logins.json
 pin_hashes.json
 pepper.dpapi
 pepper.test

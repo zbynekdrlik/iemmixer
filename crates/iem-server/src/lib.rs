@@ -25,7 +25,6 @@ pub mod login;
 pub mod meters;
 pub mod mixer_ws;
 pub mod notify;
-pub mod old_pins;
 pub mod peer_route;
 pub mod people_removal;
 pub mod pepper;

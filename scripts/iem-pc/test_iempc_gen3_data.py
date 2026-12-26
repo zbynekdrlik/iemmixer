@@ -27,7 +27,7 @@ HOST = "admin@192.0.2.40"
 PEPPER = bytes(range(32))
 BAND = {
     "server/secrets/jwt_secret": b"zyxqw-jwt",
-    "server/secrets/pin_hashes.json": b'{"members": {}}',
+    "server/secrets/pins.json": b"{}",
     "server/lineups/zyxqw/state.json": b"{}",
     "server/photos/member1.jpg": b"\xff\xd8zyxqw",
     "engine/current.json": b'{"rev": 7}',
@@ -157,6 +157,20 @@ class BoxSideTests(unittest.TestCase):
             data.unpack(ip, answer({k: v for k, v in BAND.items() if k != "engine/current.json"}), "the box")
         with self.assertRaisesRegex(ip.StepError, "is not the band's zip"):
             data.unpack(ip, "not json", "the box")
+
+    def test_what_3_5_0_sent_reaches_the_box_without_the_older_files(self) -> None:
+        # Its zip holds the PINs twice (#189); the receiver takes `pins.json` only.
+        raw, manifest = data.unpack(ip, answer({**BAND, **{name: b"zyxqw" for name in data.OLDER}}), "the backup")
+        self.assertEqual(sorted(manifest), sorted(BAND))
+        self.assertEqual(data.receive(ip, HOST, raw, manifest), manifest)
+        self.assertEqual([p.name for p in (self.site / "secrets").iterdir() if "pin_hashes" in p.name], [])
+
+    def test_pins_of_before_3_5_0_alone_are_refused_before_the_box(self) -> None:
+        older = {k: v for k, v in BAND.items() if k != data.PINS} | {data.OLDER_PINS: b"zyxqw"}
+        with self.assertRaisesRegex(ip.StepError, "before 3.5.0") as refused:
+            data.unpack(ip, answer(older), "the backup")
+        self.assertNotIn("zyxqw", str(refused.exception))
+        self.assertEqual(self.commands(), [])
 
     def test_a_receiver_refusal_fails(self) -> None:
         raw, manifest = data.unpack(ip, answer({**BAND, "server/site.toml": b"x"}), "the box")   # the box takes no site

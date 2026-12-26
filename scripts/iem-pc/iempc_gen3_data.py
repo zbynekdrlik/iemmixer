@@ -25,11 +25,32 @@ STAT = f"sudo -n stat -c %a.%U.%s {CREDENTIAL}"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 BOX_S = 120
 PEPPER_LEN = 32
+PINS = "server/secrets/pins.json"
+OLDER_PINS = "server/secrets/pin_hashes.json"
+# What band_send.py sent up to 3.5.0 and band_receive.py no longer takes (#189).
+OLDER = (OLDER_PINS, "server/secrets/pin_hashes_carried.json", "server/secrets/token_floor.json")
+
+
+def without_older(ip, raw: bytes, manifest: dict[str, str], source: str) -> tuple[bytes, dict[str, str]]:
+    """The zip and its manifest without the files of a server before 3.5.0,
+    which 3.5.0 sent beside `pins.json`. With them alone the data would leave
+    nobody a PIN: refused, before any of it is sent."""
+    if not any(name in manifest for name in OLDER):
+        return raw, manifest
+    if OLDER_PINS in manifest and PINS not in manifest:
+        raise ip.StepError(f"the band's data: {source}'s PINs are of a server before 3.5.0: put it on a box with "
+                           "version 3.5.0, start that once, then deploy this one")
+    kept = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as old, zipfile.ZipFile(kept, "w", zipfile.ZIP_DEFLATED) as new:
+        for info in old.infolist():
+            if info.filename not in OLDER:
+                new.writestr(info, old.read(info))
+    return kept.getvalue(), {name: digest for name, digest in manifest.items() if name not in OLDER}
 
 
 def unpack(ip, out: str, source: str) -> tuple[bytes, dict[str, str]]:
     """`source`'s one JSON line as its zip and manifest, every member's sha256
-    checked here (the box's band_send.py)."""
+    checked here (the box's band_send.py), the older servers' files left out."""
     lines = [line for line in out.splitlines() if line.strip()]
     try:
         doc = json.loads(lines[-1]) if lines else None
@@ -43,7 +64,7 @@ def unpack(ip, out: str, source: str) -> tuple[bytes, dict[str, str]]:
         raise ip.StepError(f"the band's data: {source}'s zip does not match its own manifest")
     if "engine/current.json" not in got:
         raise ip.StepError(f"the band's data: {source}'s zip holds no engine/current.json")
-    return raw, manifest
+    return without_older(ip, raw, manifest, source)
 
 
 STILL_RUNNING = 124   # box()'s exit for a command past its bound, left running (never ended by force)

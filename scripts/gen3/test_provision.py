@@ -98,6 +98,8 @@ INTERRUPTS = f"""            CPU0       CPU1       CPU2       CPU3
  NMI:          0          0          0          0   Non-maskable interrupts
 """
 SWAPS_HEADER = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"
+# The test pepper and every file of the hashes made with it.
+PHASE_C_PINS = ("pepper.test", "pins.json", "pin_hashes.json", "pin_hashes_carried.json")
 STEPS = ("user", "folders", "state", "pepper", "phase-c", "journal", "realtime", "apt", "sleep", "swap", "clock",
          "nic-standard", "napi", "display", "idle", "mdns_cap", "stack", "sudoers")
 CHECKS = ("user", "units", "boot", "sudoers", "pepper", "no_test_pepper", "state", "journal", "realtime", "apt",
@@ -900,7 +902,7 @@ class World(unittest.TestCase):
         # subscriptions and lineups, the engine's persistence, the device's
         # state file and its phase B copy.
         secrets = r / "var/lib/iemmixer/site/secrets"
-        for leaf in ("pepper.test", "pin_hashes.json", "jwt_secret", "vapid_private"):
+        for leaf in (*PHASE_C_PINS, "jwt_secret", "vapid_private"):
             write(secrets / leaf, f"synthetic {leaf}\n", 0o600)
         for rel, mode in (("site/iemmixer.toml", 0o644), ("site/roster.toml", 0o644),
                           ("site/roster.status.json", 0o644), ("site/push_subscriptions.json", 0o600),
@@ -1247,7 +1249,7 @@ class ProvisionRootTests(World):
         after = self.state()
         # Nothing deleted but phase C's test pepper and its PIN hashes (the
         # phase-c step); mint is the folders step's.
-        gone = {f"var/lib/iemmixer/site/secrets/{leaf}" for leaf in ("pepper.test", "pin_hashes.json")}
+        gone = {f"var/lib/iemmixer/site/secrets/{leaf}" for leaf in PHASE_C_PINS}
         self.assertEqual(set(after), (set(before) - gone) | {"var/lib/iemmixer/mint"})
         self.assertEqual({owner for _mode, owner in after.values()}, {"iemmixer iemmixer"})
         # The two folders 0750 (the stack shares the group), every other mode
@@ -1278,6 +1280,16 @@ class ProvisionRootTests(World):
                 self.assertEqual(self.steps(r).get("state"), "changed")
                 self.assertEqual(self.writes(), [CHOWN_STATE])
                 self.assertEqual(self.state(), after)
+
+    def test_the_band_s_pins_stay_when_no_test_pepper_lies_beside_them(self) -> None:
+        # With the test pepper the PINs go too (made with it, the test above);
+        # without it they are the band's.
+        self.provisioned()
+        pins = self.root / "var/lib/iemmixer/site/secrets/pins.json"
+        write(pins, "the band's\n", 0o600)
+        self.set_owner("var/lib/iemmixer/site/secrets/pins.json", "iemmixer iemmixer")
+        self.assertEqual(self.steps(self.provisioned()).get("phase-c"), "unchanged")
+        self.assertEqual(pins.read_text(), "the band's\n")
 
     def test_a_state_folder_that_is_a_link_is_refused_never_followed(self) -> None:
         elsewhere = self.root / "srv/zyxstate"

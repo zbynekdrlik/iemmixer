@@ -34,7 +34,7 @@ fn run_pin(dir: &std::path::Path, args: &[&str], stdin: &str) -> Output {
 }
 
 fn stored(dir: &std::path::Path) -> serde_json::Value {
-    let text = std::fs::read_to_string(dir.join("secrets").join("pin_hashes.json")).unwrap();
+    let text = std::fs::read_to_string(dir.join("secrets").join("pins.json")).unwrap();
     serde_json::from_str(&text).unwrap()
 }
 
@@ -53,7 +53,7 @@ fn set_engineer_stores_only_a_hash() {
             .unwrap()
             .starts_with("$argon2id$")
     );
-    let text = std::fs::read_to_string(dir.path().join("secrets").join("pin_hashes.json")).unwrap();
+    let text = std::fs::read_to_string(dir.path().join("secrets").join("pins.json")).unwrap();
     assert!(!text.contains("\"2468\""));
 }
 
@@ -67,7 +67,7 @@ fn set_member_stores_the_member_hash() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        stored(dir.path())["members"]["member1"]
+        stored(dir.path())["member1"]
             .as_str()
             .unwrap()
             .starts_with("$argon2id$")
@@ -93,7 +93,7 @@ fn set_member_accepts_a_roster_person() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        stored(dir.path())["members"]["member10"]
+        stored(dir.path())["member10"]
             .as_str()
             .unwrap()
             .starts_with("$argon2id$")
@@ -105,7 +105,7 @@ fn set_member_accepts_a_roster_person() {
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(stored(dir.path())["members"].get("member1").is_none());
+    assert!(stored(dir.path()).get("member1").is_none());
 }
 
 #[test]
@@ -113,7 +113,22 @@ fn an_invalid_pin_is_rejected_with_exit_2() {
     let dir = site_dir();
     let out = run_pin(dir.path(), &["pin", "set-engineer"], "12a4\n");
     assert_eq!(out.status.code(), Some(2));
-    assert!(!dir.path().join("secrets").join("pin_hashes.json").exists());
+    assert!(!dir.path().join("secrets").join("pins.json").exists());
+}
+
+/// #189: one PIN set in the folder of a server before 3.5.0 would make a
+/// `pins.json` that holds nobody else's: refused, nothing written.
+#[test]
+fn no_pin_is_set_in_a_folder_of_an_older_server() {
+    let dir = site_dir();
+    let secrets = dir.path().join("secrets");
+    std::fs::create_dir(&secrets).unwrap();
+    std::fs::write(secrets.join("pin_hashes.json"), "{}").unwrap();
+    let out = run_pin(dir.path(), &["pin", "set-engineer"], "2468\n");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+    assert!(stderr.contains("3.5.0"), "stderr: {stderr}");
+    assert_eq!(std::fs::read_dir(&secrets).unwrap().count(), 1);
 }
 
 #[test]

@@ -74,12 +74,7 @@ fn a_removal_deletes_the_pin_hash_the_photo_and_every_lineups_files() {
     assert!(!photos.exists("member5"));
     assert!(!pins.has("member5").unwrap());
     // Nothing of theirs is kept anywhere under the config directory.
-    // For one release their id stays beside the second from which an older
-    // server takes tokens again (`old_pins`).
     for (path, bytes) in all_files(d) {
-        if path.ends_with(crate::old_pins::TOKEN_FLOOR_FILE) {
-            continue;
-        }
         for theirs in ["member5's data", "member5's photo", "\"member5\""] {
             assert!(!holds(&bytes, theirs), "{}: {theirs}", path.display());
         }

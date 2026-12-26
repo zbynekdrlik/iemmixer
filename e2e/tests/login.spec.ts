@@ -195,22 +195,6 @@ test.describe("Without the server", () => {
     await expect(page.locator(".member-card").first()).toBeVisible();
   });
 
-  test("back on a server of before #189 an open page loads anew, once", async ({ page }) => {
-    await openMixer(page, "member2");
-    let loads = 0;
-    page.on("load", () => (loads += 1));
-    // Such a server refuses the read of the band and answers the question
-    // who is in with the page.
-    const html = { status: 200, contentType: "text/html", body: "<html></html>" };
-    await page.route(/\/api\/session$/, (route) => route.fulfill(html));
-    await page.route(/\/api\/lineup\?/, (route) => route.fulfill({ status: 401, json: {} }));
-    await page.evaluate(() => fetch("/api/logout", { method: "POST" }));
-    await expect.poll(() => loads, { timeout: 15_000 }).toBe(1);
-    await expect(page.locator(".network-error h2")).toHaveText("Connection Failed");
-    await page.waitForTimeout(3_000);
-    expect(loads, "no loop").toBe(1);
-  });
-
   test("a logout the server did not hear of is none, and the page says so", async ({ page }) => {
     await openMixer(page, "member2");
     let isGone = true;

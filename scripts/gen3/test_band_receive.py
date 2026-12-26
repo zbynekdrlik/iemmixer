@@ -35,7 +35,6 @@ def archive(members: dict[str, bytes], links: tuple[str, ...] = ()) -> bytes:
 
 BAND = {
     "server/secrets/jwt_secret": b"zyxqw-new-jwt",
-    "server/secrets/pin_hashes.json": b'{"members": {}}',
     "server/secrets/pins.json": b"{}",
     "server/secrets/logins.json": b"{}",
     "server/roster.toml": b"[[people]]\nid = 'member1'\n",
@@ -95,19 +94,6 @@ class ReceiveTests(unittest.TestCase):
                                                        f"secrets/.jwt_secret.before-{STAMP}"]))
         self.assertEqual([p.name for p in self.root.rglob("*.incoming")], [])
 
-    def test_the_pins_of_a_backup_from_before_the_new_login_come_alone(self) -> None:
-        # The server takes them over at its start (#189): no pins.json of the box may stand beside them.
-        new = ("pins.json", "logins.json", "pin_hashes_carried.json")
-        for leaf in new:
-            (self.site / "secrets" / leaf).write_text("{}", encoding="utf-8")
-        older = {k: v for k, v in BAND.items() if Path(k).name not in new}
-        code, _, err = self.run_main(archive(older))
-        self.assertEqual(code, 0, err)
-        there = sorted(p.name for p in (self.site / "secrets").iterdir() if not p.name.startswith("."))
-        self.assertEqual(there, ["jwt_secret", "pin_hashes.json"])
-        for leaf in new:
-            self.assertTrue((self.site / "secrets" / f".{leaf}.before-{STAMP}").is_file())
-
     def test_a_second_run_in_the_same_second_keeps_both_old_versions(self) -> None:
         self.assertEqual(self.run_main(archive(BAND))[0], 0)
         code, doc, err = self.run_main(archive({**BAND, "engine/current.json": b'{"rev": 6}'}))
@@ -121,6 +107,7 @@ class ReceiveTests(unittest.TestCase):
         bad = [{"/server/roster.toml": b"x"}, {"server/../escape": b"x"}, {"server\\roster.toml": b"x"},
                {"server/site.toml": b"x"}, {"server/key.pem": b"x"}, {"server/cert.pem": b"x"},
                {"server/secrets/pepper.dpapi": b"x"}, {"server/stale-secrets-x/jwt_secret": b"x"},
+               {"server/secrets/pin_hashes.json": b"x"},
                {"server/lineups": b"x"}, {"engine/engine.lock": b""}, {"engine/save.tmp": b"x"},
                {"engine/current.json.damaged-1": b"x"}, {"engine/current.json.rev-x": b""},
                {"engine/sub/gen-1.json": b"x"}, {"engine/baseline.json": b"x"}, {"other/x": b"x"},

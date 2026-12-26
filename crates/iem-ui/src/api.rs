@@ -224,10 +224,6 @@ pub async fn get_members_with_timeout() -> Result<Vec<MemberInfo>, String> {
 /// Logs in with a PIN on `member`'s tile; the page remembers who is in.
 pub async fn login(member: &str, pin: &str) -> Result<(), String> {
     let tried = page::enter(Some(member), pin).await;
-    if tried == Tried::NoServer {
-        // An older server is there again: the page loads anew.
-        crate::auth::ask().await;
-    }
     match login_error_message(&tried) {
         Some(why) => Err(why),
         None => {

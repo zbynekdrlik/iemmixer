@@ -399,11 +399,9 @@ fn lineup_file(dir: &Path, lineup: &str, kind: &str, id: &str) -> std::path::Pat
         .join(format!("{id}.json"))
 }
 
-/// The PIN hashes under `dir` as they are on disk, those for an older
-/// server too.
+/// The PIN hashes under `dir` as they are on disk.
 fn pin_file(dir: &Path) -> String {
-    let secrets = dir.join("secrets");
-    read(&secrets.join(PINS_FILE)) + &read(&secrets.join(crate::old_pins::PIN_HASHES_FILE))
+    read(&dir.join("secrets").join(PINS_FILE))
 }
 
 /// #58, the owner's ruling (2026-10-24): a person the roster removes is
@@ -501,18 +499,19 @@ fn a_delete_that_fails_is_named_and_the_rest_is_deleted() {
 }
 
 /// Nothing an older server archived comes back: a person of the roster
-/// with files and a PIN hash in its archive starts fresh, and the PIN
-/// hashes it archived are deleted.
+/// with files in its archive and a PIN in its file starts fresh.
 #[test]
 fn nothing_an_older_server_archived_comes_back() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     let secrets = d.join("secrets");
     put(
-        &secrets.join(crate::old_pins::PIN_HASHES_FILE),
-        &format!(
-            r#"{{"members":{{"member2":"{PHC}"}},"archived":{{"member9":"{PHC}","member12":"{PHC}"}}}}"#
-        ),
+        &secrets.join(PINS_FILE),
+        &format!(r#"{{"member2":"{PHC}"}}"#),
+    );
+    put(
+        &secrets.join(crate::pin_store::OLDER_FILE),
+        &format!(r#"{{"members":{{"member9":"{PHC}"}}}}"#),
     );
     let old = d.join("archive").join("member9");
     put(&old.join("photo.jpg"), "jpeg");
@@ -527,10 +526,6 @@ fn nothing_an_older_server_archived_comes_back() {
     assert!(!pins.has("member9").unwrap(), "no PIN comes back");
     assert!(!crate::photo_store::PhotoStore::new(d).exists("member9"));
     assert!(!lineup_file(d, "main", "presets", "member9").exists());
-    let text = pin_file(d);
-    for gone in ["archived", "member9", "member12"] {
-        assert!(!text.contains(gone), "{gone}: {text}");
-    }
     let reloaded = PinStore::load(&secrets, PEPPER_1).unwrap();
     assert!(reloaded.has("member2").unwrap());
     assert!(!reloaded.has("member9").unwrap());

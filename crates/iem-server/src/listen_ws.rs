@@ -508,7 +508,6 @@ mod tests {
     #[test]
     fn only_hil_1_asks_for_the_probe() {
         let query = |hil| WsQuery {
-            token: None,
             proto: None,
             talk: None,
             hil,

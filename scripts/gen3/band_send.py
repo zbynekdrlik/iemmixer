@@ -31,7 +31,6 @@ from pathlib import Path
 
 # The same lists as band_receive.py.
 SERVER_FILES = ("secrets/jwt_secret", "secrets/vapid_private", "secrets/pins.json", "secrets/logins.json",
-                "secrets/pin_hashes.json", "secrets/token_floor.json", "secrets/pin_hashes_carried.json",
                 "roster.toml", "push_subscriptions.json", "push_subs_v2_migrated", "alarm_subscriptions.json")
 SERVER_FOLDERS = ("lineups", "photos", "presets", "snapshots", "customizations", "backups")
 ENGINE_NAME = re.compile(r"current\.json|current\.json\.rev-[0-9]+|gen-.*\.json")
@@ -67,6 +66,9 @@ def send(site: Path, engine: Path) -> dict:
     for folder in (site, engine):
         if folder.is_symlink() or not folder.is_dir():
             raise Refused("a source folder is missing or a link")
+    # The PINs of a server before 3.5.0 (#189) are not sent: without a word the copy would hold nobody's.
+    if (site / "secrets/pin_hashes.json").exists() and not (site / "secrets/pins.json").exists():
+        raise Refused("the PINs are of a server before 3.5.0: start version 3.5.0 once")
     buffer, manifest = io.BytesIO(), {}
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, path in members(site, engine):
