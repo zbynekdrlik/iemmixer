@@ -1694,7 +1694,7 @@ dependencies = [
 
 [[package]]
 name = "iem-audio-io"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
  "assert_no_alloc",
  "dstack-audio-io",
@@ -1702,7 +1702,7 @@ dependencies = [
 
 [[package]]
 name = "iem-core"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
  "base64 0.22.1",
  "hmac",
@@ -1719,7 +1719,7 @@ dependencies = [
 
 [[package]]
 name = "iem-dante-dev"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
  "dstack",
  "serde",
@@ -1728,7 +1728,7 @@ dependencies = [
 
 [[package]]
 name = "iem-engine"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "iem-engine-proto"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
  "astack-eq",
  "astack-pan",
@@ -1765,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "iem-golden"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -1775,7 +1775,7 @@ dependencies = [
 
 [[package]]
 name = "iem-limiter-mga"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
  "assert_no_alloc",
  "iem-golden",
@@ -1783,7 +1783,7 @@ dependencies = [
 
 [[package]]
 name = "iem-server"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1828,7 +1828,7 @@ dependencies = [
 
 [[package]]
 name = "iem-soakclient"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
  "iem-core",
  "iem-engine-proto",
@@ -1842,7 +1842,7 @@ dependencies = [
 
 [[package]]
 name = "iem-ui"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
  "astack-eq",
  "base64 0.22.1",

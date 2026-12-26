@@ -1,6 +1,6 @@
 //! The pan law a file's volumes are written for (#186).
 //!
-//! Up to 3.3.18 a sound at a side was up to 3 dB quieter at the same volume
+//! Before 3.4.0 a sound at a side was up to 3 dB quieter at the same volume
 //! than the constant-power law makes it (REAPER's law). A file with volumes
 //! and pans names its law since; one that names none is from before, and its
 //! volumes are moved over as it is read, so that it sounds the same. What is

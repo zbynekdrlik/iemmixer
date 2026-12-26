@@ -14,4 +14,6 @@ serde_json = "1.0"
 astack-pan = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.3.0" }
 
 [dev-dependencies]
+# What is written reads back bit for bit, as in the engine and the server
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.3.0" }
