@@ -194,9 +194,16 @@ pub fn LoginPage() -> impl IntoView {
     }
 }
 
-/// Where the login leads: `next`, or the tiles.
+/// Where the login leads: a page of ours, or the tiles. `next` stands in a
+/// link that anybody can make, and the router follows one to another site,
+/// also one that runs a script.
 fn way_on(next: Option<String>) -> String {
-    next.unwrap_or_else(|| "/".into())
+    next.filter(|to| {
+        to.starts_with('/')
+            && !to.contains("//")
+            && !to.contains(|c: char| c == '\\' || c.is_control())
+    })
+    .unwrap_or_else(|| "/".into())
 }
 
 #[cfg(test)]
