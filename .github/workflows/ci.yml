@@ -706,8 +706,10 @@ jobs:
       - name: As many shards as the diff's mutants need
         id: plan
         env:
-          # Mutants one shard tests within its 20-minute budget, setup included.
-          MUTANTS_PER_SHARD: "12"
+          # Mutants one shard tests within its 20-minute budget, setup included:
+          # 12 of iem-server took up to 17 minutes and left no time to look
+          # again at what a timeout caught.
+          MUTANTS_PER_SHARD: "8"
         run: |
           set -euo pipefail
           git diff "origin/${{ github.base_ref }}...HEAD" -- '*.rs' > "$RUNNER_TEMP/pr.diff"

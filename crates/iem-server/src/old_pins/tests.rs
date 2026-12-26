@@ -241,6 +241,7 @@ fn an_old_file_that_holds_no_hashes_is_an_error() {
 }
 
 /// The band is served although the way back cannot be written.
+#[tracing_test::traced_test]
 #[test]
 fn files_of_the_way_back_that_cannot_be_written_stop_nothing() {
     let dir = tempfile::tempdir().unwrap();
@@ -253,6 +254,7 @@ fn files_of_the_way_back_that_cannot_be_written_stop_nothing() {
         !d.join(PIN_HASHES_FILE).exists(),
         "no PIN without its floor"
     );
+    assert!(logs_contain("would not know the PINs as they are now"));
 }
 
 #[test]
