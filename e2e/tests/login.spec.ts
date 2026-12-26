@@ -133,6 +133,26 @@ test.describe("A login that ends", () => {
     expect(problems, "the other tab's console").toEqual([]);
   });
 
+  test("a logout leads to the tiles, also when the server's answer comes after the socket closed", async ({ page }) => {
+    await openMixer(page, "member2");
+    await page.route(/\/api\/logout$/, async (route) => {
+      const response = await route.fetch();
+      // The server closes the socket within a second of the logout.
+      await new Promise((done) => setTimeout(done, 3_000));
+      await route.fulfill({ response });
+    });
+    const been: string[] = [];
+    page.on("framenavigated", (frame) => been.push(new URL(frame.url()).pathname));
+    await page.locator(".settings-btn").click();
+    await page.locator(".settings-modal .logout-btn").click();
+    await expect.poll(() => been.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    await expect(page.locator(".member-card").first()).toBeVisible();
+    // Whoever would still send the page to the login has had the time.
+    await page.waitForTimeout(1_000);
+    expect(been).toEqual(["/"]);
+    expect(await isSignedIn(page)).toBe(false);
+  });
+
   test("a person taken off the roster is out at once, on the page that is open", async ({ page, request }) => {
     test.setTimeout(90_000);
     const guest = "guest1";
