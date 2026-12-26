@@ -624,6 +624,30 @@ mod tests {
     }
 
     #[test]
+    fn a_state_file_from_before_is_moved_over_once() {
+        // #186: as the versions before 3.4.0 wrote it, without a pan law; the
+        // checksum is of the payload as it is on the disk.
+        let payload =
+            r#"{"rev":7,"state":{"mixes":{"a":{"inputs":{"b":{"gain_db":0.0,"pan":1.0}}}}}}"#;
+        let file = format!(
+            r#"{{"format":"{FORMAT}","schema":{SCHEMA},"sha256":"{}","payload":{payload}}}"#,
+            digest(payload)
+        );
+        let read = decode(file.as_bytes()).unwrap();
+        let level = read
+            .state
+            .mixes
+            .values()
+            .next()
+            .unwrap()
+            .inputs
+            .values()
+            .next();
+        assert!((level.unwrap().gain_db + 10.0 * 2f64.log10()).abs() < 1e-12);
+        assert_eq!(decode(&encode(&read).unwrap()).unwrap(), read);
+    }
+
+    #[test]
     fn encode_decode_is_bit_exact_and_tamper_evident() {
         let p = sample(3);
         let bytes = encode(&p).unwrap();

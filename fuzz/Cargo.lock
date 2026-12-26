@@ -25,21 +25,21 @@ checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
 
 [[package]]
 name = "astack-core"
-version = "0.2.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.2.0#4455285a00253cbc02d3425e9cd383cc93122909"
+version = "0.3.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.3.0#2b24db6a1f135ea2215340de8f66947e4526d874"
 
 [[package]]
 name = "astack-eq"
-version = "0.2.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.2.0#4455285a00253cbc02d3425e9cd383cc93122909"
+version = "0.3.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.3.0#2b24db6a1f135ea2215340de8f66947e4526d874"
 dependencies = [
  "astack-core",
 ]
 
 [[package]]
 name = "astack-pan"
-version = "0.2.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.2.0#4455285a00253cbc02d3425e9cd383cc93122909"
+version = "0.3.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.3.0#2b24db6a1f135ea2215340de8f66947e4526d874"
 dependencies = [
  "astack-core",
 ]
@@ -241,14 +241,14 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
 name = "iem-audio-io"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
  "dstack-audio-io",
 ]
 
 [[package]]
 name = "iem-engine"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
  "astack-core",
  "astack-eq",
@@ -271,8 +271,9 @@ dependencies = [
 
 [[package]]
 name = "iem-engine-proto"
-version = "3.3.18"
+version = "3.4.0"
 dependencies = [
+ "astack-pan",
  "serde",
  "serde_json",
 ]
@@ -288,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "iem-limiter-mga"
-version = "3.3.18"
+version = "3.4.0"
 
 [[package]]
 name = "if-addrs"

@@ -22,7 +22,7 @@ use astack_core::meter::PeakMeter;
 use astack_core::ramp::{EQ_MS, GAIN_MS, MUTE_MS, Ramp, samples};
 use astack_core::sanitize::Trips;
 use astack_eq::Equalizer;
-use astack_pan::reaper::StereoGain;
+use astack_pan::constant_power::StereoGain;
 use iem_audio_io::{Block, Process};
 use iem_engine_proto::{MixState, db_to_lin};
 use iem_limiter_mga::{DISABLE_MS, Limiter, Mga, Sliders};

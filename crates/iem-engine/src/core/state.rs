@@ -108,6 +108,7 @@ pub fn to_state(topo: &Topology, r: &Reconciled) -> MixState {
             .map(|(n, s)| (n.id.clone(), *s))
             .collect(),
         mixes,
+        ..MixState::default()
     }
 }
 

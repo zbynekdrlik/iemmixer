@@ -36,13 +36,12 @@ async fn site_links_come_from_the_site_config() {
 }
 
 #[tokio::test]
-async fn site_links_carry_the_acme_keepers_status() {
+async fn site_links_carry_how_it_stands_with_the_certificate() {
     let dir = tempfile::tempdir().unwrap();
     let state = AppState::new(iem_core::Config::default(), dir.path());
     *state.cert_status.write().unwrap() = Some(iem_core::tunnel::CertStatus {
         expires: Some(1_900_000_000),
         last_error: Some("HTTP 500".to_string()),
-        failures: 3,
     });
     let app = Router::new()
         .route("/api/site", get(get_site_links))
@@ -60,6 +59,6 @@ async fn site_links_carry_the_acme_keepers_status() {
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         json["certificate"],
-        serde_json::json!({"expires": 1_900_000_000, "last_error": "HTTP 500", "failures": 3})
+        serde_json::json!({"expires": 1_900_000_000, "last_error": "HTTP 500"})
     );
 }

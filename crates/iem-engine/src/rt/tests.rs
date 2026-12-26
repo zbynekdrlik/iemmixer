@@ -5,7 +5,7 @@ use crate::cmd::push_group;
 use crate::core::{Core, Flags};
 use crate::site::parse;
 use crate::topology::compile;
-use astack_pan::reaper::gains;
+use astack_pan::constant_power::gains;
 use iem_audio_io::{Offline, Planar};
 use iem_engine_proto::{Cmd, EqTarget, GroupId, InputId, MixId, Source};
 use std::time::Duration;
@@ -397,11 +397,12 @@ fn a_mono_mix_is_the_half_sum_on_one_channel() {
         pan: Some(-1.0),
         muted: None,
     }]);
-    let out = left.run(&rx(&[0.4], 256), 64);
+    // Below the limiter (-6 dB): a side has 3 dB more than the middle.
+    let out = left.run(&rx(&[0.3], 256), 64);
     let (gl, gr) = gains(-1.0);
     assert_eq!(gr, 0.0);
     assert!(
-        close(out.channel(TR)[255], (0.4 * gl * g0()) * 0.5, 1e-15),
+        close(out.channel(TR)[255], (0.3 * gl * g0()) * 0.5, 1e-15),
         "{}",
         out.channel(TR)[255]
     );

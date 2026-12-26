@@ -197,6 +197,27 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_from_before_is_moved_over_with_its_lineups_once() {
+        // #186: as the versions before 3.4.0 wrote it, without a pan law.
+        let state =
+            r#"{"inputs":{},"mixes":{"member1":{"inputs":{"mic1":{"gain_db":-6.0,"pan":-1.0}}}}}"#;
+        let head = r#""format":"iemmixer-backup","version":2"#;
+        let old = format!(
+            r#"{{{head},"state":{state},"lineups":{{"youth":{{{head},"state":{state}}}}}}}"#
+        );
+        let read = MixerBackup::parse(&old).unwrap();
+        let want = -6.0 - 10.0 * 2f64.log10();
+        let mic1 = |b: &MixerBackup| {
+            b.state.mixes[&MixId::new("member1")].inputs[&InputId::new("mic1")].gain_db
+        };
+        for b in [&read, &read.lineups["youth"]] {
+            assert!((mic1(b) - want).abs() < 1e-12, "{}", mic1(b));
+        }
+        let written = serde_json::to_string(&read).unwrap();
+        assert_eq!(MixerBackup::parse(&written).unwrap(), read);
+    }
+
+    #[test]
     fn a_backup_round_trips_with_its_header() {
         let b = sample();
         let json = serde_json::to_string(&b).unwrap();

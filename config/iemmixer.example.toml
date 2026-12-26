@@ -31,17 +31,15 @@ tunnel_ready_url = "http://127.0.0.1:20241/ready"
 backup_schedule = ["13:00", "21:00"]
 backup_retention_days = 60
 
-# The server keeps https_domain's certificate itself (#91): ACME DNS-01
-# through the Cloudflare DNS API, renewed when under 30 days are left, written
-# to tls_cert/tls_key and loaded without a restart. Needs tls = true and
+# The server gets https_domain's certificate from Let's Encrypt itself and
+# renews it when under 30 days are left, without a restart (ACME DNS-01
+# through the Cloudflare DNS API). It is kept in secrets/https/; one in
+# tls_cert/tls_key is taken over at the first start. Needs tls = true and
 # https_domain. The Cloudflare token (Zone > DNS > Edit on the name's zone)
 # is never in this file: it is the systemd credential `iemmixer-cloudflare`
 # (`iem-server cloudflare set-token` names the command). Absent: the
 # certificate files are served as they are.
 # [acme]
-# directory = "https://acme-v02.api.letsencrypt.org/directory"  # the default
-# contact = "owner@example.org"                                 # optional
-# propagation_s = 20                                            # at most 600
 
 # Band members and the engineer (login grid). `id` is the URL and the login
 # (keep the predecessor's ids: tokens stay valid), `name` the tile label,

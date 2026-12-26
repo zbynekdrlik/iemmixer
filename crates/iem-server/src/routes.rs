@@ -49,7 +49,7 @@ async fn get_version() -> Json<VersionInfo> {
 }
 
 /// `GET /api/site` — where the mixer is reachable (LAN URL, public host), for
-/// the UI's tunnel banner and reconnect hint, and the ACME keeper's status of
+/// the UI's tunnel banner and reconnect hint, and the keeper's status of
 /// the public host's certificate while one runs (#91: `certificate`). Public:
 /// it holds no secret (an attempt's error names calls and statuses, never
 /// the token or a key).

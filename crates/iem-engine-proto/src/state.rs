@@ -216,8 +216,10 @@ impl Mix {
 
 /// Everything the engine persists about the mix (§2.4).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "crate::pan_law::Stored")]
 pub struct MixState {
+    /// What its volumes are for; one read from a file without it is moved over.
+    pub pan_law: crate::pan_law::Law,
     pub inputs: BTreeMap<InputId, InputState>,
     pub mixes: BTreeMap<MixId, Mix>,
 }
