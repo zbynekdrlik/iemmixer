@@ -23,13 +23,7 @@ pub fn LoginPage() -> impl IntoView {
             .map(|s| s.to_string())
             .unwrap_or_default()
     };
-    let next = move || {
-        query
-            .get()
-            .get("next")
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| "/".to_string())
-    };
+    let next = move || way_on(query.get().get("next"));
 
     // PIN state
     let (pin, set_pin) = signal(String::new());
@@ -197,5 +191,36 @@ pub fn LoginPage() -> impl IntoView {
                 </div>
             </main>
         </div>
+    }
+}
+
+/// Where the login leads: `next`, or the tiles.
+fn way_on(next: Option<String>) -> String {
+    next.unwrap_or_else(|| "/".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_login_leads_only_to_a_page_of_ours() {
+        let to = |next: &str| way_on(Some(next.into()));
+        assert_eq!(way_on(None), "/");
+        for ours in ["/", "/member1", "/unknown-route-12345", "/member1?a=b"] {
+            assert_eq!(to(ours), ours);
+        }
+        for other in [
+            "",
+            "member1",
+            "https://example.org/",
+            "//example.org",
+            "/\\example.org",
+            "/\t/example.org",
+            "/.//example.org",
+            "javascript://%0aalert(1)",
+        ] {
+            assert_eq!(to(other), "/", "{other:?}");
+        }
     }
 }
