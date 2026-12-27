@@ -117,6 +117,7 @@ fn topology() -> Arc<Topology> {
 /// The device, built in code: 6 RX, 4 TX, 96 kHz, 24 bits, 1 ms.
 fn device(dir: &Path) -> Device {
     Device::load(DeviceConfig {
+        main_audio: false,
         name: DEVICE.into(),
         manufacturer: "iemmixer".into(),
         model: "iem-dante".into(),

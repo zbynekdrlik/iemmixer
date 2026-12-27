@@ -323,3 +323,64 @@ fn an_ended_flow_is_not_behind() {
     let unnamed = written(40, 502, 60).replace(r#""rx_channels":[1],"#, "");
     assert_eq!(judged(&judge_line(&unnamed)), healthy);
 }
+
+/// `STATUS` with the stage rack's flow (4-sample packets, from `source`)
+/// that has had `packets` packets and `gap_frames` samples missing.
+fn counted(source: &str, packets: u64, gap_frames: u64) -> String {
+    STATUS.replace(
+        r#""rx_channels":[1],"delay":16"#,
+        &format!(
+            r#""source":"{source}","rx_channels":[1],"delay":16,"fpp":4,"packets":{packets},"gap_frames":{gap_frames}"#
+        ),
+    )
+}
+
+fn judge_two(before: &str, now: &str) -> Verdict {
+    judge(&engine_up(), &engine_reads(), &same()).with_latency(
+        &GuardRead::Read(box_guard(128)),
+        latency::Reads {
+            shown: Some(now),
+            before: Some(before),
+        },
+    )
+}
+
+/// #195: the rack skipped 15 % of one flow's packets for 48 minutes, and
+/// health read healthy.
+#[test]
+fn a_flow_that_loses_its_packets_is_degraded() {
+    let before = counted("a:1", 1_000_000, 40_000);
+    let v = judge_two(&before, &counted("a:1", 1_020_350, 54_600));
+    assert_eq!(v.state, State::Degraded);
+    assert!(
+        v.line().contains(r#""reasons":["rx_losing"]"#),
+        "{}",
+        v.line()
+    );
+    // One of a hundred packets is the first that counts, one of 101 is not.
+    let of = |packets: u64| judge_two(&before, &counted("a:1", 1_000_000 + packets, 40_004)).state;
+    assert_eq!(of(99), State::Degraded);
+    assert_eq!(of(100), State::Healthy);
+    // A flow that brings nothing but gaps.
+    assert_eq!(of(0), State::Degraded);
+}
+
+/// What was lost before the first read is over, and an engine started anew
+/// or another transmitter in the slot has no count to compare with.
+#[test]
+fn an_earlier_loss_and_new_counts_are_not_losing() {
+    let healthy = (State::Healthy, vec![]);
+    let before = counted("a:1", 1_000_000, 40_000);
+    for now in [
+        before.clone(),
+        counted("a:1", 1_024_000, 40_000),
+        counted("a:1", 24_000, 4_000),
+        counted("a:2", 1_024_000, 80_000),
+        counted("a:1", 1_024_000, 80_000).replace(r#""flow":4"#, r#""flow":6"#),
+        counted("a:1", 1_020_000, 56_000).replace(r#""fpp":4"#, r#""fpp":0"#),
+        STATUS.to_string(),
+    ] {
+        assert_eq!(judged(&judge_two(&before, &now)), healthy, "{now}");
+    }
+    assert_eq!(judged(&judge_two(STATUS, &before)), healthy);
+}
