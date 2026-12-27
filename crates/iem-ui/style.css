@@ -425,11 +425,18 @@ body {
   border-radius: var(--radius-sm, 6px);
   color: var(--text-primary);
   font-size: 1.3em;
-  width: auto;
-  height: auto;
+  font-weight: 500;
   padding: 14px;
   cursor: pointer;
+  transition: background 0.1s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   -webkit-tap-highlight-color: transparent;
+}
+
+.pin-numpad .numpad-btn:hover {
+  background: var(--border-subtle);
 }
 
 .pin-numpad .numpad-btn:active {
@@ -1651,7 +1658,7 @@ body {
 }
 
 /* ================================================================
-   Login Page
+   A box in the middle of a page (not found)
    ================================================================ */
 .login-container {
   display: flex;
@@ -1681,81 +1688,24 @@ body {
   margin-bottom: 24px;
 }
 
-/* PIN numpad */
-.pin-display {
-  display: flex;
-  justify-content: center;
-  gap: 12px;
-  margin-bottom: 24px;
+/* ================================================================
+   Login page: wstack's PinPage brings its own styles
+   ================================================================ */
+/* Its letters, in place of the body's above. */
+.ws-pin {
+  font: 600 16px/1.45 var(--ui);
+  color: var(--text);
 }
 
-.pin-display .pin-dot {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--bg-channel);
-  border: 2px solid var(--border-subtle);
-  transition:
-    background 0.15s,
-    border-color 0.15s;
-}
-
-.pin-display .pin-dot.filled {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
-.pin-display .pin-dot.error {
-  background: var(--mute-red);
-  border-color: var(--mute-red);
-}
-
-.numpad {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-  max-width: 240px;
-  margin: 0 auto;
-}
-
-.numpad-btn {
-  width: 64px;
-  height: 64px;
-  border-radius: var(--radius-sm);
-  border: none;
-  background: var(--bg-channel);
-  color: var(--text-primary);
-  font-size: 1.5rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.1s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.numpad-btn:hover {
-  background: var(--border-subtle);
-}
-
-.numpad-btn:active {
-  background: var(--accent);
-}
-
-.numpad-btn.clear {
-  font-size: 1rem;
-  color: var(--solo-yellow);
-}
-
-.numpad-btn.backspace {
-  font-size: 1.25rem;
-  color: var(--text-secondary);
-}
-
-.login-error {
-  color: var(--mute-red);
-  margin-top: 16px;
-  font-size: 0.875rem;
+/* The way back, over the page. */
+.ws-key.login-back {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  font-size: 20px;
 }
 
 /* ================================================================
@@ -1849,10 +1799,6 @@ body {
   }
   .pan-slider {
     width: 60px;
-  }
-  .numpad-btn {
-    width: 56px;
-    height: 56px;
   }
 }
 

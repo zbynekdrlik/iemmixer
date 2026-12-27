@@ -33,7 +33,7 @@ backup_schedule = ["13:00", "21:00"]
 backup_retention_days = 60
 
 # The server gets https_domain's certificate from Let's Encrypt itself and
-# renews it when under 30 days are left, without a restart (ACME DNS-01
+# renews it in time (a third of its life left), without a restart (ACME DNS-01
 # through the Cloudflare DNS API). It is kept in secrets/https/; one in
 # tls_cert/tls_key is taken over at the first start. Needs tls = true and
 # https_domain. The Cloudflare token (Zone > DNS > Edit on the name's zone)

@@ -1,6 +1,7 @@
 import type { Page, Response } from "@playwright/test";
 import { collectConsole, test, expect } from "./support/fixtures";
 import { ENGINEER_PIN, MEMBER_PIN, wrongPin } from "./support/pins";
+import { isLoginAnswer, isReady, isRefused } from "./support/pin-page";
 import { login, openMixer, tryLogin } from "./support/session";
 
 // A real PIN change, through the PIN dialog and the login page. PINs are
@@ -15,7 +16,6 @@ function tunnelClient(n: number): Record<string, string> {
 }
 
 const isChange = (r: Response) => r.url().endsWith("/api/auth/change-pin") && r.request().method() === "POST";
-const isLogin = (r: Response) => r.url().endsWith("/api/login") && r.request().method() === "POST";
 
 async function openDialog(page: Page) {
   await page.locator(".settings-btn").click();
@@ -45,7 +45,7 @@ async function closeSuccess(page: Page) {
 
 /** The login page's own attempt: its status, the PIN typed on the keyboard. */
 async function typeLogin(page: Page, pin: string): Promise<number> {
-  const answered = page.waitForResponse(isLogin);
+  const answered = page.waitForResponse(isLoginAnswer);
   for (const digit of pin) await page.keyboard.press(digit);
   return (await answered).status();
 }
@@ -89,10 +89,9 @@ test.describe("A member changes their PIN", () => {
       await expect(page).toHaveURL(/\/$/);
 
       await page.goto(`/login?member=${MEMBER}&next=/${MEMBER}`);
-      await expect(page.locator(".numpad")).toBeVisible({ timeout: 10_000 });
+      await isReady(page);
       expect(await typeLogin(page, MEMBER_PIN)).toBe(401);
-      await expect(page.getByText("Invalid PIN")).toBeVisible();
-      await expect(page.locator(".pin-dot.filled")).toHaveCount(0);
+      await isRefused(page);
 
       expect(await typeLogin(page, NEW_PIN)).toBe(200);
       await expect(page).toHaveURL(new RegExp(`/${MEMBER}$`));
