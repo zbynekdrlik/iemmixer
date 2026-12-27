@@ -23,7 +23,9 @@
 //! not read as flows. [`Reason::RxBehind`] (#167) is the box's own lateness:
 //! a flow whose least network latency and the box's largest write delay of
 //! the last minute together pass its playout and packet length, so samples
-//! it received in time were written too late to play. Pure; [`read_guard`] reads the file.
+//! it received in time were written too late to play. [`Reason::RxLosing`]
+//! (#195) is a flow that lost at least [`LOSING_PERCENT`] of its packets
+//! between the two reads. Pure; [`read_guard`] reads the file.
 
 use std::path::Path;
 
@@ -33,6 +35,10 @@ use super::Reason;
 
 /// Where deploy.sh installs the guard's numbers (0644, root's).
 pub const GUARD: &str = "/etc/iemmixer/latency-guard.json";
+
+/// The share of a flow's packets missing between two reads from which it is
+/// losing, percent: a single packet of a second's 6 000 and more is none.
+pub const LOSING_PERCENT: u64 = 1;
 
 /// The guard's numbers (`gen3_latency.guard`): the device's rate, the
 /// in-ear TX channels and every guarded input's RX channels with its
@@ -106,13 +112,22 @@ pub struct Engine {
     pub offset: Option<u64>,
 }
 
-/// An `rx[]` row: the RX channels it feeds (absent for a slot without a
-/// flow now), its delay, packet length and playout in samples, the largest
-/// time from a packet's arrival to its write in the last minute and the
-/// least network latency in the last second, µs (dstack #234; absent
-/// without a packet).
+/// An `rx[]` row: its slot and transmitter's address, its packets and the
+/// samples missing from it since its grant, the RX channels it feeds
+/// (absent for a slot without a flow now), its delay, packet length and
+/// playout in samples, the largest time from a packet's arrival to its
+/// write in the last minute and the least network latency in the last
+/// second, µs (dstack #234; absent without a packet).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct RxFlow {
+    #[serde(default)]
+    pub flow: Option<u64>,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub packets: u64,
+    #[serde(default)]
+    pub gap_frames: u64,
     #[serde(default)]
     pub rx_channels: Option<Vec<u64>>,
     #[serde(default)]
@@ -227,6 +242,31 @@ fn behind(flow: &RxFlow, rate: u64) -> bool {
     network <= until && network.saturating_add(write) > until
 }
 
+/// Whether a flow of `now` lost packets since `before`, a read of the same
+/// flow (slot, transmitter's address, counters not begun anew), at
+/// [`LOSING_PERCENT`] or more of those it should have had.
+fn losing(before: &Flows, now: &Flows) -> bool {
+    now.rx.iter().any(|flow| {
+        let Some(was) = before
+            .rx
+            .iter()
+            .find(|b| b.source.is_some() && (b.flow, &b.source) == (flow.flow, &flow.source))
+        else {
+            return false;
+        };
+        let (Some(came), Some(missing), Some(fpp)) = (
+            flow.packets.checked_sub(was.packets),
+            flow.gap_frames.checked_sub(was.gap_frames),
+            flow.fpp.filter(|&n| n > 0),
+        ) else {
+            return false;
+        };
+        let lost = missing / fpp;
+        lost > 0
+            && lost.saturating_mul(100) >= came.saturating_add(lost).saturating_mul(LOSING_PERCENT)
+    })
+}
+
 /// The guard against one status read's flows (`None`: the line did not
 /// read as flows).
 pub fn judge(guard: &Guard, flows: Option<&Flows>) -> Judgment {
@@ -307,12 +347,20 @@ pub fn assess(guard: &GuardRead, reads: Reads<'_>) -> (Option<Line>, Vec<Reason>
             // No read at all: health names it (`no_status`), nothing more here.
             None => (Some(judge(guard, Some(&Flows::default())).line), Vec::new()),
             Some(text) => {
-                let mut j = judge(guard, parse_flows(text).as_ref());
+                let now = parse_flows(text);
+                let mut j = judge(guard, now.as_ref());
                 let before = reads.before.and_then(parse_flows);
                 if j.line.unread_tx > 0
-                    && before.is_some_and(|b| judge(guard, Some(&b)).line.unread_tx == 0)
+                    && before
+                        .as_ref()
+                        .is_some_and(|b| judge(guard, Some(b)).line.unread_tx == 0)
                 {
                     j.reasons.retain(|&r| r != Reason::LatencyUnread);
+                }
+                if let (Some(before), Some(now)) = (&before, &now)
+                    && losing(before, now)
+                {
+                    j.reasons.push(Reason::RxLosing);
                 }
                 (Some(j.line), j.reasons)
             }

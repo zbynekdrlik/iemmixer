@@ -301,6 +301,9 @@ pub enum Reason {
     /// With the engine active, the box wrote a flow's packets later than it
     /// plays them, within the last minute (#167, [`latency`]).
     RxBehind,
+    /// With the engine active, a flow lost packets between the reads that
+    /// never reached the box (#195, [`latency`]).
+    RxLosing,
 }
 
 impl From<DeviceReason> for Reason {
@@ -383,7 +386,8 @@ fn fails(reason: Reason, clock_grace: bool) -> bool {
         | Reason::BuildMismatch
         | Reason::LatencyOverBudget
         | Reason::LatencyUnread
-        | Reason::RxBehind => false,
+        | Reason::RxBehind
+        | Reason::RxLosing => false,
     }
 }
 

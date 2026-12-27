@@ -372,6 +372,7 @@ fn an_earlier_loss_and_a_new_flow_are_not_losing() {
     let healthy = (State::Healthy, vec![]);
     let before = counted("a:1", 1_000_000, 40_000);
     for now in [
+        before.clone(),
         counted("a:1", 1_024_000, 40_000),
         counted("a:1", 24_000, 4_000),
         counted("a:2", 1_024_000, 80_000),
