@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test, expect, Page } from "./support/fixtures";
 import { MEMBER_PIN } from "./support/pins";
+import { isLoginAnswer, isReady, pressPin } from "./support/pin-page";
 import { isSignedIn, openMixer } from "./support/session";
 
 // The settings modal: the fader preference (F23), the engineer's listen
@@ -66,23 +67,19 @@ test.describe("Settings of a band member", () => {
     await expect(page.getByTestId("console-section")).toHaveCount(0);
   });
 
-  /** Signs in on the login page's numpad, as a band member does. */
-  async function numpadLogin(page: Page, member: string): Promise<void> {
+  /** Signs in on the login page's keypad, as a band member does. */
+  async function keypadLogin(page: Page, member: string): Promise<void> {
     await page.goto(`/login?member=${member}&next=/${member}`);
-    await expect(page.locator(".numpad")).toBeVisible({ timeout: 10_000 });
-    const answer = page.waitForResponse(
-      (r) => r.url().endsWith("/api/login") && r.request().method() === "POST",
-    );
-    for (const digit of MEMBER_PIN) {
-      await page.locator(".numpad-btn", { hasText: new RegExp(`^${digit}$`) }).click();
-    }
+    await isReady(page);
+    const answer = page.waitForResponse(isLoginAnswer);
+    await pressPin(page, MEMBER_PIN);
     expect((await answer).status()).toBe(200);
     await page.waitForURL(`**/${member}`);
     await expect(page.getByTestId("global-volume-fader")).toBeVisible({ timeout: 15_000 });
   }
 
   test("the settings have a Logout button", async ({ page }) => {
-    await numpadLogin(page, "member7");
+    await keypadLogin(page, "member7");
     const modal = await openSettings(page);
     const logout = modal.locator(".logout-btn");
     await expect(logout).toBeVisible();
@@ -90,7 +87,7 @@ test.describe("Settings of a band member", () => {
   });
 
   test("Logout forgets the login and returns to the landing page", async ({ page }) => {
-    await numpadLogin(page, "member7");
+    await keypadLogin(page, "member7");
     expect(await isSignedIn(page)).toBe(true);
     const modal = await openSettings(page);
     await modal.locator(".logout-btn").click();

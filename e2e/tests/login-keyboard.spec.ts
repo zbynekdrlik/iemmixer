@@ -1,5 +1,6 @@
 import { MEMBER_PIN } from "./support/pins";
 import { test, expect } from "./support/fixtures";
+import { isReady, isTyped } from "./support/pin-page";
 
 test.describe("Issue #106 - PIN Keyboard Input", () => {
   test("can enter PIN digits using keyboard number keys", async ({ page }) => {
@@ -12,26 +13,23 @@ test.describe("Issue #106 - PIN Keyboard Input", () => {
     const member = members[0].id;
     await page.goto(`/login?member=${member}&next=/${member}`);
 
-    // Wait for numpad to render (WASM hydration)
-    const numpad = page.locator(".numpad");
-    await expect(numpad).toBeVisible({ timeout: 10000 });
+    await isReady(page);
 
     // Type 2 digits via keyboard
     await page.keyboard.press("4");
     await page.keyboard.press("4");
 
-    // Verify 2 dots filled
-    const filled = page.locator(".pin-dot.filled");
-    await expect(filled).toHaveCount(2);
+    // Two digits are typed
+    await isTyped(page, 2);
 
     // Backspace removes last digit
     await page.keyboard.press("Backspace");
-    await expect(filled).toHaveCount(1);
+    await isTyped(page, 1);
 
     // Escape clears all
     await page.keyboard.press("4");
     await page.keyboard.press("Escape");
-    await expect(filled).toHaveCount(0);
+    await isTyped(page, 0);
   });
 
   test("keyboard ignores non-digit keys", async ({ page }) => {
@@ -43,8 +41,7 @@ test.describe("Issue #106 - PIN Keyboard Input", () => {
     const member = members[0].id;
     await page.goto(`/login?member=${member}&next=/${member}`);
 
-    const numpad = page.locator(".numpad");
-    await expect(numpad).toBeVisible({ timeout: 10000 });
+    await isReady(page);
 
     // Press non-digit keys — should not enter any digits
     await page.keyboard.press("a");
@@ -52,8 +49,7 @@ test.describe("Issue #106 - PIN Keyboard Input", () => {
     await page.keyboard.press(" ");
     await page.keyboard.press("F1");
 
-    const filled = page.locator(".pin-dot.filled");
-    await expect(filled).toHaveCount(0);
+    await isTyped(page, 0);
   });
 
   test("Delete key clears PIN", async ({ page }) => {
@@ -65,19 +61,17 @@ test.describe("Issue #106 - PIN Keyboard Input", () => {
     const member = members[0].id;
     await page.goto(`/login?member=${member}&next=/${member}`);
 
-    const numpad = page.locator(".numpad");
-    await expect(numpad).toBeVisible({ timeout: 10000 });
+    await isReady(page);
 
     // Enter 3 digits then Delete to clear
     await page.keyboard.press("1");
     await page.keyboard.press("2");
     await page.keyboard.press("3");
 
-    const filled = page.locator(".pin-dot.filled");
-    await expect(filled).toHaveCount(3);
+    await isTyped(page, 3);
 
     await page.keyboard.press("Delete");
-    await expect(filled).toHaveCount(0);
+    await isTyped(page, 0);
   });
 
   test("full keyboard PIN entry triggers auto-submit", async ({ page }) => {
@@ -89,8 +83,7 @@ test.describe("Issue #106 - PIN Keyboard Input", () => {
     const member = members[0].id;
     await page.goto(`/login?member=${member}&next=/${member}`);
 
-    const numpad = page.locator(".numpad");
-    await expect(numpad).toBeVisible({ timeout: 10000 });
+    await isReady(page);
 
     // Type the member PIN — four digits auto-submit and redirect
     for (const digit of MEMBER_PIN) {

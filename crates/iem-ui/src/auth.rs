@@ -102,8 +102,8 @@ pub fn drop_old_token() {
     LocalStorage::delete(OLD_TOKEN);
 }
 
-/// Held while this page changes a PIN: the server ends the old login before
-/// its answer brings the new one.
+/// Held while this page ends its own login, by a new PIN or a logout: the
+/// server closes the sockets before its answer says what comes after it.
 pub struct Changing;
 
 impl Changing {
@@ -134,8 +134,10 @@ pub async fn ended(page: &str) -> bool {
 }
 
 /// Logs out: whether the server did it. The push subscription and the usage
-/// log go first, because they need the login.
+/// log go first, because they need the login. Whoever calls it leaves the
+/// page at once; an ended socket would lead to the login ([`ended`]).
 pub async fn log_out() -> bool {
+    let _changing = Changing::start();
     let before = async {
         crate::pages::mixer::push::unsubscribe_from_push().await;
         crate::usage::flushed().await;
