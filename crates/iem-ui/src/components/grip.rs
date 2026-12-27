@@ -287,6 +287,15 @@ impl Grip {
     }
 }
 
+/// Keeps the browser from its own use of this touch (a scroll, a zoom, a
+/// click), when it still can be kept: a scroll that is on its way cannot, and
+/// Chrome logs each try.
+pub fn keep_from_browser(ev: &TouchEvent) {
+    if ev.cancelable() {
+        ev.prevent_default();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

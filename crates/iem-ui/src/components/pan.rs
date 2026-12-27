@@ -14,7 +14,7 @@ use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlInputElement, TouchEvent};
 
-use super::grip::{DoubleTap, Grip, Move, Press};
+use super::grip::{DoubleTap, Grip, Move, Press, keep_from_browser};
 
 /// Activation delay in milliseconds — reduced from 300ms for snappier stage feel
 const ACTIVATION_DELAY_MS: u32 = 150;
@@ -199,7 +199,7 @@ pub fn PanKnob(
         let _ = set_is_activated.try_set(false);
 
         if press == Press::Double {
-            ev.prevent_default();
+            keep_from_browser(&ev);
             let _ = set_is_touch_interaction.try_set(true);
             start_animation_ts();
             return;
@@ -236,7 +236,7 @@ pub fn PanKnob(
             }
             Move::Drag { all, .. } => {
                 // Pan is activated - prevent scroll and use RELATIVE positioning
-                ev.prevent_default();
+                keep_from_browser(&ev);
 
                 if let Some(target) = ev.target()
                     && let Ok(input) = target.dyn_into::<HtmlInputElement>()

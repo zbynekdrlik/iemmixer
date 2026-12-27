@@ -7,6 +7,7 @@ pub mod auth;
 pub mod components;
 pub mod handshake;
 pub mod lifecycle;
+pub mod no_zoom;
 pub mod pages;
 pub mod router;
 pub mod usage;
@@ -21,6 +22,9 @@ pub fn main() {
 
     // Which controls are used (#150)
     usage::install();
+
+    // Two fingers on two faders do not zoom the page (#190)
+    no_zoom::install();
 
     auth::drop_old_token();
 
