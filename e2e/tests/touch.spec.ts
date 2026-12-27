@@ -118,6 +118,50 @@ test.describe("Fingers (#190)", () => {
     expect(await level(page, "mic2")).toBe(LEVEL.mic2);
   });
 
+  /** How far two fingers that go apart enlarge the page, `held` ms after they came down. */
+  async function pinched(page: Page, a: Point, b: Point, held = 0): Promise<number> {
+    const fingers = await Fingers.on(page);
+    await fingers.to(1, a);
+    await fingers.to(2, b);
+    await page.waitForTimeout(held);
+    for (let d = 6; d <= 60; d += 6) {
+      await fingers.to(1, { x: a.x - d, y: a.y - d });
+      await fingers.to(2, { x: b.x + d, y: b.y + d });
+      await page.waitForTimeout(16);
+    }
+    await fingers.up(1);
+    await fingers.up(2);
+    await page.waitForTimeout(200);
+    return page.evaluate(() => {
+      const { scale } = window.visualViewport!;
+      return Math.round(scale * 100) / 100;
+    });
+  }
+
+  // A phone may overrule the page's `user-scalable=no` (iOS always, Android
+  // with "force enable zoom"), and then its `touch-action` too.
+  for (const [name, style] of [
+    ["the page's own style", ""],
+    ["a style the browser overrules", "* { touch-action: auto !important }"],
+  ] as const) {
+    test(`two fingers do not zoom the page: ${name}`, async ({ page }) => {
+      await page.evaluate(() =>
+        document
+          .querySelector('meta[name="viewport"]')!
+          .setAttribute("content", "width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes"),
+      );
+      if (style) await page.addStyleTag({ content: style });
+      const [a, b] = [await centre(fader(page, "mic2")), await centre(fader(page, "mic3"))];
+      const beside = (await fader(page, "mic3").evaluate((el) => {
+        const strip = el.closest(".channel")!.getBoundingClientRect();
+        return { x: strip.x + 30, y: strip.y + 12 };
+      })) as Point;
+      expect.soft(await pinched(page, a, b), "on two faders, at once").toBe(1);
+      expect.soft(await pinched(page, a, b, HELD_MS), "on two held faders").toBe(1);
+      expect.soft(await pinched(page, a, beside), "on a fader and beside one").toBe(1);
+    });
+  }
+
   test("a second finger on the same fader does nothing", async ({ page }) => {
     const fingers = await Fingers.on(page);
     const at = await centre(fader(page, "mic3"));
