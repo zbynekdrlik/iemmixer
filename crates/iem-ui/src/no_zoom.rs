@@ -8,7 +8,8 @@
 //! one matters when the first already moves: the browser may have taken its
 //! moves for a scroll, and those cannot be cancelled any more. The price is
 //! that a further finger's tap is no click (Chrome makes none of it anyway);
-//! faders, pan, EQ, limiter and Talk do not live from clicks.
+//! faders, pan, EQ, limiter and Talk do not live from clicks. Nor does a
+//! finger scroll a list while another one rests on the glass.
 
 use crate::components::grip::keep_from_browser;
 use wasm_bindgen::JsCast;

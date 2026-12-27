@@ -129,6 +129,11 @@ test.describe("Fingers (#190)", () => {
       await fingers.to(1, { x: a.x + (first.x * i) / 5, y: a.y + (first.y * i) / 5 });
       await page.waitForTimeout(16);
     }
+    if (first.y) {
+      const scrolled = () => page.locator(".channels-scroll").evaluate((el) => el.scrollTop);
+      await expect.poll(scrolled, "the first finger scrolls").toBeGreaterThan(0);
+    }
+    a = { x: a.x + first.x, y: a.y + first.y };
     await fingers.to(2, b);
     await page.waitForTimeout(held);
     for (let d = 6; d <= 60; d += 6) {
