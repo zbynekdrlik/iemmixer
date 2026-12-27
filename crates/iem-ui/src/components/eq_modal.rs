@@ -20,7 +20,7 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wstack_look::Scale;
 
-use super::grip::{DoubleTap, Grip, Move, Press};
+use super::grip::{DoubleTap, Grip, Move, Press, keep_from_browser};
 
 /// Activation delay in milliseconds (matches fader.rs pattern)
 const ACTIVATION_DELAY_MS: u32 = 150;
@@ -892,7 +892,7 @@ fn EqSlider(
         }
         let_go_ts();
         if let (Press::Double, Some(def)) = (press, default_value) {
-            ev.prevent_default();
+            keep_from_browser(&ev);
             let _ = local_value.try_set(def);
             on_change.run(def);
             return;
@@ -924,7 +924,7 @@ fn EqSlider(
             let _ = set_is_pending.try_set(false);
         }
         Move::Drag { by, .. } => {
-            ev.prevent_default();
+            keep_from_browser(&ev);
             drag_by(by);
         }
     };

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use web_sys::TouchEvent;
 
-use super::grip::{DoubleTap, Grip, Move, Press};
+use super::grip::{DoubleTap, Grip, Move, Press, keep_from_browser};
 
 /// Activation delay in milliseconds — reduced from 300ms for snappier stage feel
 const ACTIVATION_DELAY_MS: u32 = 150;
@@ -329,7 +329,7 @@ pub fn Fader(
         let _ = set_is_touch_interaction.try_set(true);
 
         if press == Press::Double {
-            ev.prevent_default();
+            keep_from_browser(&ev);
             start_animation_ts();
             return;
         }
@@ -368,7 +368,7 @@ pub fn Fader(
             }
             Move::Drag { by, .. } => {
                 // Activated — prevent scroll and use relative positioning
-                ev.prevent_default();
+                keep_from_browser(&ev);
                 drag_by(by);
             }
         }
