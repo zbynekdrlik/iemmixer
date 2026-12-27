@@ -11,7 +11,7 @@ import {
 } from "@playwright/test";
 import { test as base, expect } from "./support/live";
 import { guardConsole } from "./support/console";
-import { apiPost, expectBuild, openLive } from "./support/env";
+import { apiPost, expectBuild, isSignedIn, openLive } from "./support/env";
 import { relaySockets, type Relay } from "./support/relay";
 import { USER_AGENT } from "./support/socket";
 import { PushLedger, SUBSCRIBE, UNSUBSCRIBE, bodyOf, browserEndpoint, endpointOf, isPostTo } from "./support/push";
@@ -164,6 +164,7 @@ test.describe("push unsubscribe on the real PC (S7)", () => {
     expect((await browserEndpoint(page)) === endpoint, "the browser holds the subscription it posted").toBe(true);
 
     const unsubscribing = awaiting(page, UNSUBSCRIBE, UNSUBSCRIBE_MS);
+    expect(await isSignedIn(page.context()), "the login's cookie before the logout").toBe(true);
     await page.locator(".settings-btn").click();
     await expect(page.locator(".settings-modal")).toBeVisible();
     await page.locator(".logout-btn").click();
@@ -178,7 +179,7 @@ test.describe("push unsubscribe on the real PC (S7)", () => {
       .poll(() => new URL(page.url()).pathname === "/", { message: "the logout lands on the start page" })
       .toBe(true);
     await expect(page.locator(".member-card").first()).toBeVisible();
-    expect((await page.context().cookies()).length === 0, "the login's cookie is gone").toBe(true);
+    expect(await isSignedIn(page.context()), "the login's cookie is still there").toBe(false);
     await expect
       .poll(async () => (await browserEndpoint(page)) === null, { message: "the browser's subscription is gone" })
       .toBe(true);
