@@ -531,6 +531,7 @@ const WORDS: &[&str] = &[
     "latency_over_budget",
     "latency_unread",
     "rx_behind",
+    "rx_losing",
     "latency",
     "inputs",
     "known",
