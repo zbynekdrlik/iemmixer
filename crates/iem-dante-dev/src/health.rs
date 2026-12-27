@@ -301,8 +301,9 @@ pub enum Reason {
     /// With the engine active, the box wrote a flow's packets later than it
     /// plays them, within the last minute (#167, [`latency`]).
     RxBehind,
-    /// With the engine active, a flow lost packets between the reads that
-    /// never reached the box (#195, [`latency`]).
+    /// With the engine active, packets of a flow are missing between the
+    /// reads (#195, [`latency`]): not sent, lost on the way, or dropped at
+    /// our own socket (the status's `socket_drops` rises then).
     RxLosing,
 }
 

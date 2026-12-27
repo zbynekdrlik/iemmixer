@@ -115,6 +115,9 @@ was not, within the window (`recovered`).
   unknown or unsubscribed, a TX flow carrying an in-ear output unread or unmapped, or its reads failed (`gate.latency`, gen3_latency.py,
   #122; the line's `latency`).
 Channels in GEN3_OPTIONAL_RX fail neither (gate.optional_rx).
+A health read whose only reason is rx_losing (#195) is information too, the
+line's `rx_losing`: it names no channel, and rx_holes judges every hole of
+the required ones.
 Information only: the longest block since the engine started (`max_process_us`), the worst RX flow lateness of a second in
 samples (`lateness_max`). A rise is summed read to read; a count that went
 back counts its new value from 0.
@@ -340,6 +343,7 @@ class Watch:
     clock_tried: bool = False   # the restart's moment came (sent or refused)
     clock_at: float | None = None   # monotonic: right before the restart was sent; None when it was not
     clock_health: int = 0   # health reads inside the window with only the restart's reasons
+    losing: int = 0   # degraded health reads whose only reason is rx_losing
     clock_reasons: set[str] = field(default_factory=set)   # their reasons (CLOCK_HEALTH words)
 
     def in_window(self, t: float) -> bool:
@@ -436,7 +440,8 @@ def line(w: Watch, conclusion: str | None = None) -> dict:
         "client_result": (w.unit.result if w.unit.result in RESULTS else "other") if ended else None,
         "harness": {"problems": problems, **numbers},
         "reads": len(w.samples), "failed_reads": w.failed_reads, "poll_hole_s": status_hole,
-        "health_reads": len(w.health_times), "not_healthy": w.not_healthy, "health_reasons": sorted(w.reasons),
+        "health_reads": len(w.health_times), "not_healthy": w.not_healthy, "rx_losing": w.losing,
+        "health_reasons": sorted(w.reasons),
         "health_hole_s": health_hole,
         **j, "clock_restart": clock, "receivers": w.receivers.numbers(), "latency": w.latency,
         "unit_restarts": restarts, "left_job": int(w.left_job), "left_soak": int(w.left_soak),
@@ -636,6 +641,8 @@ def read_health(box: gate.Box, w: Watch) -> None:
         if w.in_window(t) and isinstance(reasons, list) and reasons and all(r in CLOCK_HEALTH for r in reasons):
             w.clock_health += 1   # only the restart's own reasons, inside its window (#130)
             w.clock_reasons.update(reasons)
+        elif reasons == ["rx_losing"]:
+            w.losing += 1   # `rx_holes` judges each hole of the required channels (#195)
         else:
             w.not_healthy += 1
             w.reasons.update(known)

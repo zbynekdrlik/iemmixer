@@ -113,7 +113,7 @@ pub struct Engine {
 }
 
 /// An `rx[]` row: its slot and transmitter's address, its packets and the
-/// samples missing from it since its grant, the RX channels it feeds
+/// samples missing from it since the engine's start, the RX channels it feeds
 /// (absent for a slot without a flow now), its delay, packet length and
 /// playout in samples, the largest time from a packet's arrival to its
 /// write in the last minute and the least network latency in the last

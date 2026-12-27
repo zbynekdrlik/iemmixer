@@ -365,10 +365,10 @@ fn a_flow_that_loses_its_packets_is_degraded() {
     assert_eq!(of(0), State::Degraded);
 }
 
-/// What was lost before the first read is over, and a flow asked for again
-/// counts anew: neither is a loss now.
+/// What was lost before the first read is over, and an engine started anew
+/// or another transmitter in the slot has no count to compare with.
 #[test]
-fn an_earlier_loss_and_a_new_flow_are_not_losing() {
+fn an_earlier_loss_and_new_counts_are_not_losing() {
     let healthy = (State::Healthy, vec![]);
     let before = counted("a:1", 1_000_000, 40_000);
     for now in [

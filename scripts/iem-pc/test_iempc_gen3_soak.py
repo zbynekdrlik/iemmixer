@@ -305,7 +305,7 @@ SOAK_SSH = gt.FAKE_SSH.replace(ANCHOR, SOAK_PART.replace("@DANTE_IP@", gt.DANTE_
 PASS = {"pass": 1, "conclusion": "success", "minutes": 120, "client_exit": 0, "client_result": "success",
         "harness": {"problems": [], "seconds": 7200.5, "frames": 360_025, "expected_frames": 360_025, "gaps": 0,
                     "reconnects": 0, "decode_errors": 0, "meter_frames": 72_000},
-        "reads": 3, "failed_reads": 0, "health_reads": 2, "not_healthy": 0, "health_reasons": [],
+        "reads": 3, "failed_reads": 0, "health_reads": 2, "not_healthy": 0, "rx_losing": 0, "health_reasons": [],
         "pump_late": 0, "pump_missed": 0, "pump_overruns": 0, "pump_rebootstraps": 0, "pump_stalled": 0,
         "max_process_us": 210, "clock_not_ready": 0, "holdovers": 0, "in_holdover": 0, "re_anchors": 0,
         "rx_late": 0, "tx_holes": 0, "rx_holes": 0, "rx_off": 0, "lateness_max": 16, "counts_back": 0,
