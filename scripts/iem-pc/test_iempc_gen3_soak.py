@@ -236,7 +236,7 @@ if line == f"{DANTE} health || true":
         # "1": a holdover; else the reasons it names, comma-separated; an unknown word beside them.
         named = os.environ["FAKE_SOAK_DEGRADED"]
         reasons = ["holdover"] if named == "1" else named.split(",")
-        print(json.dumps({"health": {"state": "degraded", "reasons": [*reasons, "zyxqword"], "units": []}}))
+        print(json.dumps({"health": {"state": "degraded", "reasons": reasons + ["zyxqword"] * (named != "rx_losing"), "units": []}}))
     elif d["holdover"] or d["not_ready"]:
         reasons = ["holdover"] if d["holdover"] else ["clock_not_ready", "pump_free"]
         print(json.dumps({"health": {"state": "degraded", "reasons": reasons, "units": []}}))
@@ -514,6 +514,15 @@ class CriteriaTests(SoakBase):
         doc = self.line(docs)
         self.assertEqual(doc["health_reasons"], ["latency_over_budget", "latency_unread", "rx_behind", "rx_losing"])
         self.assertIn("health", doc["failed"])
+
+    def test_a_flow_that_loses_is_judged_by_its_channels_holes(self) -> None:
+        # #195: health names a losing flow whatever it feeds, a GEN3_OPTIONAL_RX source too, which
+        # fails no gate; a required channel's holes fail the soak as `rx_holes`.
+        code, docs, err = self.gate_run(FAKE_SOAK_DEGRADED="rx_losing")
+        self.assertEqual(code, 0, err)
+        doc = self.line(docs)
+        self.assertEqual((doc["not_healthy"], doc["health_reasons"]), (0, []))
+        self.assertGreater(doc["rx_losing"], 0)
 
     def test_an_engine_restart_by_itself_counts_in_the_hil_gate_s_budget(self) -> None:
         code, docs, err = self.gate_run(FAKE_UNIT_RESTART="iem-engine.service")
