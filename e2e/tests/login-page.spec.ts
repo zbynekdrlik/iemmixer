@@ -127,7 +127,7 @@ test.describe("refused", () => {
 });
 
 test.describe("without the server", () => {
-  test.use({ allowedConsole: [[/status of 502/, /^protocol handshake: /], { scope: "test" }] });
+  test.use({ allowedConsole: [/status of 502/] });
 
   test("a server that does not answer is told, and the next try counts", async ({ page }) => {
     await open(page);

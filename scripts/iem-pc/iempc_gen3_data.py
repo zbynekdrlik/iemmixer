@@ -27,13 +27,13 @@ BOX_S = 120
 PEPPER_LEN = 32
 PINS = "server/secrets/pins.json"
 OLDER_PINS = "server/secrets/pin_hashes.json"
-# What band_send.py sent up to 3.5.0 and band_receive.py no longer takes (#189).
+# What band_send.py sent up to 3.7.1 and band_receive.py no longer takes (#189).
 OLDER = (OLDER_PINS, "server/secrets/pin_hashes_carried.json", "server/secrets/token_floor.json")
 
 
 def without_older(ip, raw: bytes, manifest: dict[str, str], source: str) -> tuple[bytes, dict[str, str]]:
     """The zip and its manifest without the files of a server before 3.5.0,
-    which 3.5.0 sent beside `pins.json`. With them alone the data would leave
+    which 3.5.0 to 3.7.1 sent beside `pins.json`. With them alone the data would leave
     nobody a PIN: refused, before any of it is sent."""
     if not any(name in manifest for name in OLDER):
         return raw, manifest

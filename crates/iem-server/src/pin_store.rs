@@ -10,7 +10,7 @@ use wstack_login::{PEPPER, PinError, Pins};
 
 /// The PINs' file inside the secrets directory.
 pub const PINS_FILE: &str = "pins.json";
-/// The PINs' file of a server before 3.5.0. Only 3.5.0 takes it over.
+/// The PINs' file of a server before 3.5.0. 3.5.0 to 3.7.1 take it over.
 pub const OLDER_FILE: &str = "pin_hashes.json";
 /// Member id of the engineer; its PIN is the engineer PIN.
 pub const ENGINEER_ID: &str = "engineer";

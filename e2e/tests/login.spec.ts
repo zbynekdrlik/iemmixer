@@ -196,7 +196,7 @@ test("a page that is open stays as it is (no second mount)", async ({ page }) =>
 });
 
 test.describe("Without the server", () => {
-  test.use({ allowedConsole: [[/status of 502/, /net::ERR_FAILED/, /status of 401/, /^protocol handshake: /], { scope: "test" }] });
+  test.use({ allowedConsole: [[/status of 502/, /net::ERR_FAILED/], { scope: "test" }] });
 
   test("a page that cannot learn who is in says so, and goes on when it can", async ({ page }) => {
     let isGone = true;
