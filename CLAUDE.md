@@ -3,7 +3,7 @@
 An in-ear-monitor mixer for a band: a native Rust audio engine with its own Dante device, a server and a phone UI, on one Linux box (Gen 3). **Public repository** — site data never enters it (program spec P6).
 
 - Design: `docs/superpowers/specs/2026-10-24-gen3-linux-dante-design.md`; the principles and invariants the code cites (P6, I7, I8 …) are in `docs/superpowers/specs/2026-09-24-iemmixer-gen2-program.md`. A new sub-project gets a design note and a plan in `docs/superpowers/` before code; a finished plan is removed.
-- Tickets: this repository's issues. Predecessor issues are written `reaperiem#N`; `#N` always means this repository.
+- Tickets: this repository's issues. Predecessor issues are written `reaperiem#N`; that repository is deleted (2026-12-28), so `gh` does not answer for them: read them in the private copy in `~/.claude/work-products/reaperiem-tickets-*.md` (internal data, never into this repository). `#N` always means this repository.
 
 <!-- airuleset:tray=n/a a server on a headless Linux box, no desktop -->
 
@@ -30,7 +30,7 @@ An in-ear-monitor mixer for a band: a native Rust audio engine with its own Dant
 
 **Owner event signals.** The owner's signals are the only gate: never ask whether an event is running. Nothing is ever force-killed. The box serves the band at every event, and a reboot serves the band. "ide event" → `python3 scripts/iem-pc/iempc.py event`: it writes `~/.config/iemmixer/EVENT-NOW`, which freezes dev-time work, and leaves the box alone. "event skončil" → remove the flag.
 
-**Predecessor boundary.** Never push to `zbynekdrlik/reaperiem`, never change its code, config or deployment; read it only through `~/devel/reaperiem` at a pinned SHA.
+**Predecessor boundary.** The repository `reaperiem` is deleted on GitHub; `~/devel/reaperiem` is the copy of its code that is left. Never change or delete it; read it at a pinned SHA.
 
 **Site data (P6).** Never commit names, hosts, IPs, Dante channel numbers, real track names, PINs, keys or tokens. Real site values live only in the private `zbynekdrlik/iemmixer-ops` (credential strings not even there: only in `~/.config/iemmixer/` and the CI secret). Every clone installs the pre-push hook (gitleaks + private denylist + allowed commit identities); CI repeats all three.
 
