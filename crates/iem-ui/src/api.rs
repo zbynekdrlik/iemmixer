@@ -225,13 +225,8 @@ pub async fn get_members_with_timeout() -> Result<Vec<MemberInfo>, String> {
 /// answer is what [`Tried::refused`] says of the try: nothing for whoever is in.
 pub async fn login(member: &str, pin: &str) -> Option<(String, u64)> {
     let tried = page::enter(Some(member), pin).await;
-    match &tried {
-        Tried::In(name) => crate::auth::set(Some(name.clone())),
-        // An older server is there again: the page loads anew.
-        Tried::NoServer => {
-            crate::auth::ask().await;
-        }
-        _ => {}
+    if let Tried::In(name) = &tried {
+        crate::auth::set(Some(name.clone()));
     }
     tried.refused()
 }

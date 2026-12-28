@@ -640,7 +640,10 @@ step_phase_c() {
     systemctl daemon-reload
   fi
   if [ -e "$R$SECRETS/pepper.test" ] || [ -L "$R$SECRETS/pepper.test" ]; then
-    rm -f -- "$R$SECRETS/pepper.test" "$R$SECRETS/pin_hashes.json"
+    # The files of a server before 3.5.0 too: alone they stop every PIN command
+    # (#189). The pepper last, so a run that was cut short does it again.
+    rm -f -- "$R$SECRETS/pins.json" "$R$SECRETS/pin_hashes.json" "$R$SECRETS/pin_hashes_carried.json"
+    rm -f -- "$R$SECRETS/pepper.test"
     changed=1
     echo "phase-c: the plain test pepper and the PIN hashes made with it are gone: deploy.sh --pins gives every PIN again"
   fi

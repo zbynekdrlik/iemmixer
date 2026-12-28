@@ -16,14 +16,50 @@ async fn start_refuses_a_plaintext_pin_store() {
     let secrets_dir = dir.path().join(secrets::SECRETS_DIR);
     std::fs::create_dir_all(&secrets_dir).unwrap();
     std::fs::write(
-        secrets_dir.join(old_pins::PIN_HASHES_FILE),
-        r#"{"members":{"member1":"1357"}}"#,
+        secrets_dir.join(pin_store::PINS_FILE),
+        r#"{"member1":"1357"}"#,
     )
     .unwrap();
     let err = start_server(server_config(dir.path()), None)
         .await
         .unwrap_err();
-    assert!(format!("{err:#}").contains("argon2id"), "{err:#}");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("pins.json") && msg.contains("no hash"),
+        "{msg}"
+    );
+    assert!(!msg.contains("1357"), "{msg}");
+}
+
+/// #189: the folder of a server before 3.5.0 (an old backup) stops the start
+/// with the way out in its message, with its pepper and without it. The same
+/// file beside `pins.json`, where it lies until it is deleted, does not.
+#[tokio::test]
+async fn start_refuses_a_folder_of_an_older_server() {
+    const HASHES: &str =
+        r#"{"engineer":"$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo"}"#;
+    for has_pepper in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets_dir = dir.path().join(secrets::SECRETS_DIR);
+        std::fs::create_dir_all(&secrets_dir).unwrap();
+        if has_pepper {
+            std::fs::write(secrets_dir.join(pepper::PEPPER_FILE), [7; 32]).unwrap();
+        }
+        std::fs::write(secrets_dir.join(pin_store::OLDER_FILE), HASHES).unwrap();
+        let err = start_server(server_config(dir.path()), None)
+            .await
+            .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("Start version 3.5.0 once"), "{msg}");
+        assert!(!msg.contains("argon2id"), "{msg}");
+        assert_eq!(secrets_dir.join(pepper::PEPPER_FILE).exists(), has_pepper);
+        assert!(!secrets_dir.join(pin_store::PINS_FILE).exists());
+        if has_pepper {
+            std::fs::write(secrets_dir.join(pin_store::PINS_FILE), HASHES).unwrap();
+            let state = AppState::try_new(Config::default(), dir.path()).unwrap();
+            assert!(state.pin_store.has(pin_store::ENGINEER_ID).unwrap());
+        }
+    }
 }
 
 #[tokio::test]
@@ -33,7 +69,7 @@ async fn start_refuses_a_missing_pepper_next_to_pin_hashes() {
     let secrets_dir = dir.path().join(secrets::SECRETS_DIR);
     std::fs::create_dir_all(&secrets_dir).unwrap();
     std::fs::write(
-        secrets_dir.join(old_pins::PIN_HASHES_FILE),
+        secrets_dir.join(pin_store::PINS_FILE),
         r#"{"engineer":"$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo"}"#,
     )
     .unwrap();

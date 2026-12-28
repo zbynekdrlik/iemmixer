@@ -31,7 +31,7 @@ class SendTests(unittest.TestCase):
                        self.other / "engine"):
             folder.mkdir(parents=True)
         (self.site / "secrets" / "jwt_secret").write_text("synthetic")
-        for leaf in ("pins.json", "logins.json", "pepper.test"):
+        for leaf in ("pins.json", "logins.json", "pepper.test", "pin_hashes.json", "token_floor.json"):
             (self.site / "secrets" / leaf).write_text("{}")
         (self.site / "roster.toml").write_text("[[people]]\n")
         (self.site / "iemmixer.toml").write_text("the site's own")
@@ -65,6 +65,11 @@ class SendTests(unittest.TestCase):
         raw = base64.b64decode(doc["zip"])
         out = band_receive.receive(raw, self.other / "site", self.other / "engine", "20260101T000000")
         self.assertEqual(out["written"], doc["manifest"])
+
+    def test_a_folder_with_an_older_server_s_pins_alone_is_refused(self) -> None:
+        (self.site / "secrets" / "pins.json").unlink()
+        with self.assertRaisesRegex(band_send.Refused, "before 3.5.0"):
+            self.sent()
 
     def test_a_link_is_never_followed(self) -> None:
         os.symlink(self.site / "iemmixer.toml", self.site / "presets" / "link.json")

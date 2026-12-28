@@ -61,10 +61,10 @@ exclude_re = [
   # Browser-only fetches of Mute All, photos and backups (the server side is
   # tested; member-photo.spec.ts, backup and mixer specs click them).
   "iem-ui/src/api\\.rs.*replace (batch_mute_all|upload_photo|delete_photo|list_backups|preview_restore|apply_restore) ",
-  # Who is in, asked in the browser: fetches, localStorage, reload, timers.
+  # Who is in, asked in the browser: fetches, localStorage, timers.
   # What a login opens is tested here; e2e/tests/login.spec.ts,
   # auto-redirect.spec.ts and header.spec.ts drive these.
-  "iem-ui/src/auth\\.rs.*\\b(ask|is_older_server|drop_old_token|ended|log_out|within)\\b",
+  "iem-ui/src/auth\\.rs.*\\b(ask|drop_old_token|ended|log_out|within)\\b",
   # Browser-only fetches of the history modal (the server side is tested).
   "iem-ui/src/components/snapshot_modal\\.rs.*replace (fetch|create|delete|restore|pin|unpin)_snapshots? ",
   # Leptos component bodies: a PascalCase function is a component; its

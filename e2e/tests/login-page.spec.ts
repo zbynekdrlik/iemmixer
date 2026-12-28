@@ -127,7 +127,7 @@ test.describe("refused", () => {
 });
 
 test.describe("without the server", () => {
-  test.use({ allowedConsole: [[/status of 502/, /^protocol handshake: /], { scope: "test" }] });
+  test.use({ allowedConsole: [/status of 502/] });
 
   test("a server that does not answer is told, and the next try counts", async ({ page }) => {
     await open(page);
@@ -137,27 +137,6 @@ test.describe("without the server", () => {
     await isTyped(page, 0);
     await pressPin(page, MEMBER_PIN);
     await isIn(page);
-  });
-
-  test("a try on a server of before #189 loads the page anew, once", async ({ page }) => {
-    await open(page);
-    let loads = 0;
-    page.on("load", () => (loads += 1));
-    // Such a server answers the question who is in with the page. This one
-    // asks twice, who and whether that was the page, and then loads.
-    let asked = 0;
-    await page.route(/\/api\/session$/, (route) => {
-      asked += 1;
-      return asked <= 2
-        ? route.fulfill({ status: 200, contentType: "text/html", body: "<html></html>" })
-        : route.continue();
-    });
-    await tries(page, (route) => route.fulfill({ status: 502 }));
-    await pressPin(page, MEMBER_PIN);
-    await expect.poll(() => loads, { timeout: 10_000 }).toBe(1);
-    await isReady(page);
-    expect(asked).toBeGreaterThan(2);
-    expect(page.url()).toContain(`/login?member=${MEMBER}&next=/${MEMBER}`);
   });
 
   test("whoever leaves during a try stays on the tiles when it fails", async ({ page }) => {

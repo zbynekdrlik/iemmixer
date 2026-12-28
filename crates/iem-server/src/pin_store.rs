@@ -1,17 +1,17 @@
 //! Whose PIN is whose: `wstack_login::Pins` in `<config dir>/secrets/`
 //! (`pins.json`, a name → argon2id hash), where the engineer is one name
-//! among the others ([`ENGINEER_ID`]). For one release each change also goes
-//! to the files of the servers before it ([`crate::old_pins`], #189).
+//! among the others ([`ENGINEER_ID`]). The file of a server before 3.5.0
+//! ([`OLDER_FILE`]) is never read; alone it is an error (#189).
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use wstack_login::{PEPPER, PinError, Pins};
 
-use crate::old_pins;
-
 /// The PINs' file inside the secrets directory.
 pub const PINS_FILE: &str = "pins.json";
+/// The PINs' file of a server before 3.5.0. 3.5.0 to 3.7.1 take it over.
+pub const OLDER_FILE: &str = "pin_hashes.json";
 /// Member id of the engineer; its PIN is the engineer PIN.
 pub const ENGINEER_ID: &str = "engineer";
 /// PIN length: the login's keypad sends at the fourth digit.
@@ -22,27 +22,52 @@ pub fn is_valid_pin_format(pin: &str) -> bool {
     pin.len() == PIN_LEN && pin.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// An error when `dir` holds the PINs of a server before 3.5.0 alone, as a
+/// backup of one does: read as a folder without PINs it would cost everybody
+/// theirs. Beside [`PINS_FILE`] the older file means nothing.
+fn no_older_folder(dir: &Path) -> io::Result<()> {
+    let older = dir.join(OLDER_FILE);
+    if dir.join(PINS_FILE).try_exists()? || !older.try_exists()? {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "{} is there without {PINS_FILE}: this folder is of a server before 3.5.0. Start \
+             version 3.5.0 once, which takes its PINs over (or move the file away to give every \
+             PIN again)",
+            older.display()
+        ),
+    ))
+}
+
+/// Whether anybody has a PIN in `dir`: a new pepper would void each of them.
+///
+/// # Errors
+///
+/// As [`PinStore::load`].
+pub fn any_pin(dir: &Path) -> io::Result<bool> {
+    no_older_folder(dir)?;
+    Ok(!Pins::new(dir, None).names()?.is_empty())
+}
+
 /// The PINs, to set and to remove them. The login looks at them by itself
 /// (`wstack_login::Login`), so a change counts at once and ends the logins
 /// made with the PIN before.
 #[derive(Debug)]
 pub struct PinStore {
     pins: Pins,
-    dir: PathBuf,
 }
 
 impl PinStore {
-    /// Those of `secrets_dir`, once the files of an older server are carried
-    /// over ([`old_pins::carry`]). A file that cannot be read, or that holds
-    /// anything but argon2id hashes, is an error.
+    /// Those of `secrets_dir`. A file that cannot be read, or that holds
+    /// anything but argon2id hashes, is an error, and so is a folder of a
+    /// server before 3.5.0.
     pub fn load(secrets_dir: &Path, pepper: [u8; PEPPER]) -> io::Result<Self> {
-        old_pins::carry(secrets_dir)?;
+        no_older_folder(secrets_dir)?;
         let pins = Pins::new(secrets_dir, Some(pepper));
         pins.names()?;
-        Ok(Self {
-            pins,
-            dir: secrets_dir.to_path_buf(),
-        })
+        Ok(Self { pins })
     }
 
     /// Makes `pin` the one of `name` (a member's id or [`ENGINEER_ID`]).
@@ -52,9 +77,7 @@ impl PinStore {
         if !is_valid_pin_format(pin) {
             return Err(PinError::Digits);
         }
-        self.pins.set(name, pin)?;
-        old_pins::hand_back(&self.dir);
-        Ok(())
+        self.pins.set(name, pin)
     }
 
     /// Deletes a member's PIN (#58: a person the roster removes is removed,
@@ -72,9 +95,7 @@ impl PinStore {
         if !self.has(member_id)? {
             return Ok(false);
         }
-        let was = self.pins.remove(member_id)?;
-        old_pins::hand_back(&self.dir);
-        Ok(was)
+        self.pins.remove(member_id)
     }
 
     /// Whether `name` has a PIN.
@@ -135,6 +156,12 @@ pub(crate) mod tests {
         assert!(!is_of(dir.path(), "member1", "2468"));
         let text = std::fs::read_to_string(dir.path().join(PINS_FILE)).unwrap();
         assert!(!text.contains("\"2468\"") && !text.contains("\"1357\""));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = std::fs::metadata(dir.path().join(PINS_FILE)).unwrap();
+            assert_eq!(file.permissions().mode() & 0o777, 0o600);
+        }
     }
 
     #[test]
@@ -161,10 +188,8 @@ pub(crate) mod tests {
         one.set("member2", "2468").unwrap();
         assert!(one.remove_member("member1").unwrap());
         assert_eq!(store(dir.path()).member_ids().unwrap(), ["member2"]);
-        for file in [PINS_FILE, old_pins::PIN_HASHES_FILE] {
-            let text = std::fs::read_to_string(dir.path().join(file)).unwrap();
-            assert!(!text.contains("member1"), "{file}: {text}");
-        }
+        let text = std::fs::read_to_string(dir.path().join(PINS_FILE)).unwrap();
+        assert!(!text.contains("member1"), "{text}");
         let before = std::fs::read(dir.path().join(PINS_FILE)).unwrap();
         assert!(!one.remove_member("member3").unwrap());
         assert_eq!(std::fs::read(dir.path().join(PINS_FILE)).unwrap(), before);
@@ -178,51 +203,93 @@ pub(crate) mod tests {
     /// PINs yet".
     #[test]
     fn what_holds_no_hashes_is_a_load_error() {
-        for text in [r#"{"member1":"1357"}"#, "{not json", ""] {
+        for text in [
+            r#"{"member1":"1357"}"#,
+            r#"{"member1":1357}"#,
+            "{not json",
+            "",
+        ] {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(dir.path().join(PINS_FILE), text).unwrap();
-            let err = PinStore::load(dir.path(), PEPPER_1).unwrap_err();
-            assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{text}");
-            assert!(!err.to_string().contains("1357"), "{err}");
+            for err in [
+                PinStore::load(dir.path(), PEPPER_1).unwrap_err(),
+                any_pin(dir.path()).unwrap_err(),
+            ] {
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{text}");
+                assert!(!err.to_string().contains("1357"), "{err}");
+            }
         }
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(PINS_FILE)).unwrap();
         assert!(PinStore::load(dir.path(), PEPPER_1).is_err());
+        assert!(any_pin(dir.path()).is_err());
     }
 
-    /// The PIN is changed even when the older servers' files cannot be
-    /// written now; the next change brings both there.
+    /// #189: a folder of a server before 3.5.0 (an old backup) is never read
+    /// as one where nobody has a PIN, whatever its file holds; nothing in it
+    /// changes and nothing of it is shown.
     #[test]
-    fn a_change_the_old_files_missed_reaches_them_with_the_next() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = store(dir.path());
-        store.set("member1", "1357").unwrap();
-        let blocked = dir.path().join("token_floor.new");
-        std::fs::create_dir(&blocked).unwrap();
-        let old = dir.path().join(old_pins::PIN_HASHES_FILE);
-        let before = std::fs::read_to_string(&old).unwrap();
-        store.set("member1", "2468").unwrap();
-        assert!(is_of(dir.path(), "member1", "2468"));
-        assert_eq!(std::fs::read_to_string(&old).unwrap(), before);
-        std::fs::remove_dir(&blocked).unwrap();
-        store.set("member2", "8642").unwrap();
-        let after = std::fs::read_to_string(&old).unwrap();
-        assert!(after.contains("member2") && after != before);
-        assert!(is_of(dir.path(), "member1", "2468"));
+    fn a_folder_of_an_older_server_is_an_error() {
+        for text in [r#"{"engineer":"1357"}"#, r#"{"members":{}}"#, "{}", ""] {
+            let dir = tempfile::tempdir().unwrap();
+            let older = dir.path().join(OLDER_FILE);
+            std::fs::write(&older, text).unwrap();
+            for err in [
+                PinStore::load(dir.path(), PEPPER_1).unwrap_err(),
+                any_pin(dir.path()).unwrap_err(),
+            ] {
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{text}");
+                let said = err.to_string();
+                assert!(said.contains("Start version 3.5.0 once"), "{said}");
+                assert!(!said.contains("1357"), "{said}");
+            }
+            assert_eq!(std::fs::read_to_string(&older).unwrap(), text);
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 
-    /// Changes go one way while the server runs: what the older servers'
-    /// files say is news only at a start, also when a write there was cut
-    /// short between two changes of one PIN.
+    /// #189: beside `pins.json` the older servers' files are neither read
+    /// nor written, until somebody deletes them.
     #[test]
-    fn two_changes_in_a_row_end_at_the_second() {
+    fn older_files_beside_the_pins_mean_nothing() {
         let dir = tempfile::tempdir().unwrap();
+        let first = store(dir.path());
+        first.set("member1", "1357").unwrap();
+        let older = [OLDER_FILE, "pin_hashes_carried.json", "token_floor.json"];
+        for file in older {
+            std::fs::write(dir.path().join(file), "{not json").unwrap();
+        }
+        assert!(any_pin(dir.path()).unwrap());
         let store = store(dir.path());
-        store.set("member1", "1111").unwrap();
-        let blocked = dir.path().join("pin_hashes_carried.new");
-        std::fs::create_dir(&blocked).unwrap();
-        store.set("member1", "2222").unwrap();
-        store.set("member1", "3333").unwrap();
-        assert!(is_of(dir.path(), "member1", "3333"));
+        assert!(store.is_of("member1", "1357"));
+        store.set("member2", "2468").unwrap();
+        assert!(store.remove_member("member1").unwrap());
+        assert_eq!(store.member_ids().unwrap(), ["member2"]);
+        for file in older {
+            let text = std::fs::read_to_string(dir.path().join(file)).unwrap();
+            assert_eq!(text, "{not json", "{file}");
+        }
+    }
+
+    /// Two programs at once: neither loses the other's PIN.
+    #[test]
+    fn changes_at_the_same_time_all_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::thread::scope(|s| {
+            for i in 1..=4 {
+                s.spawn(move || store(d).set(&format!("member{i}"), "1357").unwrap());
+            }
+        });
+        assert_eq!(store(d).member_ids().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_is_not_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = dir.path().join("secrets");
+        assert!(store(&secrets).member_ids().unwrap().is_empty());
+        assert!(!any_pin(&secrets).unwrap());
+        assert!(!secrets.exists());
     }
 }

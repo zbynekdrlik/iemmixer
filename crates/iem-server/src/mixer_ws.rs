@@ -41,9 +41,6 @@ pub const CLOSE_SIGNED_OUT: u16 = 4004;
 /// Query parameters of the page and media sockets.
 #[derive(Debug, serde::Deserialize)]
 pub struct WsQuery {
-    /// Only a page from before #189 sends one: it is told to reload.
-    #[serde(default)]
-    pub token: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     pub proto: Option<u16>,
     #[serde(default)]
@@ -74,10 +71,6 @@ pub async fn ws_mixer(
     device: crate::audit::Device,
     headers: axum::http::HeaderMap,
 ) -> Result<axum::response::Response, Reject> {
-    if query.token.is_some() {
-        tracing::info!(page = %page_id, "WS of a page from before the update: asking it to reload");
-        return Ok(ws.on_upgrade(close_reload).into_response());
-    }
     let viewer = login::page_viewer(&state, &headers, &page_id)?;
     let network_mode = {
         let config = state.config.read().await;

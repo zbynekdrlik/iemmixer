@@ -629,12 +629,9 @@ fn a_former_member_who_is_back_is_not_removed_when_the_work_is_finished() {
     assert!(!d.join(PENDING_FILE).exists());
 }
 
-/// The PIN hashes under `dir` as they are on disk, those for an older
-/// server too.
+/// The PIN hashes under `dir` as they are on disk.
 fn pin_file(dir: &Path) -> String {
-    let secrets = dir.join("secrets");
-    read(&secrets.join(crate::pin_store::PINS_FILE))
-        + &read(&secrets.join(crate::old_pins::PIN_HASHES_FILE))
+    read(&dir.join("secrets").join(crate::pin_store::PINS_FILE))
 }
 
 /// #58, the owner's ruling (2026-10-24): a former member who is no person

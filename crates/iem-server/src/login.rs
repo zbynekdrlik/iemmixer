@@ -106,22 +106,11 @@ fn known(state: &AppState, name: String) -> Option<Viewer> {
 }
 
 /// Whose request it is: 401 for nobody's, 403 for one that a foreign page
-/// asks for, 503 for an old page's.
+/// asks for.
 pub fn viewer(state: &AppState, headers: &HeaderMap) -> Result<Viewer, Reject> {
     match state.door.who(headers) {
         Ok(name) => known(state, name).ok_or_else(unauthorized),
         Err(StatusCode::FORBIDDEN) => Err(forbidden("asked for by the page of another server")),
-        // For one release (goes with `old_pins`): only a page of before the
-        // update sends this header. Told 401 it would go to its own login,
-        // which no longer works; so it goes on to its socket, whose close
-        // makes it load anew (`mixer_ws`).
-        Err(_) if headers.contains_key(header::AUTHORIZATION) => Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(ApiError::new(
-                "OLD_PAGE",
-                "This page is of before an update: load it again",
-            )),
-        )),
         Err(_) => Err(unauthorized()),
     }
 }

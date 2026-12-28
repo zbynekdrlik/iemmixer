@@ -109,14 +109,7 @@ async fn get_lineup(
     headers: HeaderMap,
     Query(query): Query<LineupQuery>,
 ) -> Result<Response, Reject> {
-    let by = match crate::login::viewer(&state, &headers) {
-        // A page of before the update: told that there are no bands it opens
-        // its socket, also from the notice, and the close loads it anew.
-        Err((StatusCode::SERVICE_UNAVAILABLE, _)) => {
-            return Ok(StatusCode::NO_CONTENT.into_response());
-        }
-        by => by?,
-    };
+    let by = crate::login::viewer(&state, &headers)?;
     let Some(roster) = state.roster() else {
         return Ok(StatusCode::NO_CONTENT.into_response());
     };

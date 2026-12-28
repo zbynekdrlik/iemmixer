@@ -196,7 +196,7 @@ test("a page that is open stays as it is (no second mount)", async ({ page }) =>
 });
 
 test.describe("Without the server", () => {
-  test.use({ allowedConsole: [[/status of 502/, /net::ERR_FAILED/, /status of 401/, /^protocol handshake: /], { scope: "test" }] });
+  test.use({ allowedConsole: [[/status of 502/, /net::ERR_FAILED/], { scope: "test" }] });
 
   test("a page that cannot learn who is in says so, and goes on when it can", async ({ page }) => {
     let isGone = true;
@@ -208,22 +208,6 @@ test.describe("Without the server", () => {
     isGone = false;
     await page.locator(".network-error .retry-btn").click();
     await expect(page.locator(".member-card").first()).toBeVisible();
-  });
-
-  test("back on a server of before #189 an open page loads anew, once", async ({ page }) => {
-    await openMixer(page, "member2");
-    let loads = 0;
-    page.on("load", () => (loads += 1));
-    // Such a server refuses the read of the band and answers the question
-    // who is in with the page.
-    const html = { status: 200, contentType: "text/html", body: "<html></html>" };
-    await page.route(/\/api\/session$/, (route) => route.fulfill(html));
-    await page.route(/\/api\/lineup\?/, (route) => route.fulfill({ status: 401, json: {} }));
-    await page.evaluate(() => fetch("/api/logout", { method: "POST" }));
-    await expect.poll(() => loads, { timeout: 15_000 }).toBe(1);
-    await expect(page.locator(".network-error h2")).toHaveText("Connection Failed");
-    await page.waitForTimeout(3_000);
-    expect(loads, "no loop").toBe(1);
   });
 
   test("a logout the server did not hear of is none, and the page says so", async ({ page }) => {

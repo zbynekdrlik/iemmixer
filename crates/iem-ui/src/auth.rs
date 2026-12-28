@@ -9,9 +9,7 @@ use gloo_storage::{LocalStorage, Storage};
 use gloo_timers::future::sleep;
 use wstack_login::page;
 
-use crate::handshake::{self, Decision};
-
-/// Where a page of before kept its token. It opens nothing any more.
+/// Where a page of before the cookie kept its token. It opens nothing any more.
 const OLD_TOKEN: &str = "iem_token";
 
 const ENGINEER: &str = "engineer";
@@ -67,25 +65,7 @@ pub async fn ask() -> bool {
         set(name);
         return true;
     }
-    if is_older_server().await {
-        let now = js_sys::Date::now();
-        if handshake::on_missing_hello(now, handshake::last_reload()) == Decision::Reload {
-            handshake::reload(now, "a server of before #189");
-            // The page goes.
-            std::future::pending::<()>().await;
-        }
-    }
     false
-}
-
-/// Whether a server of before #189 is there again (`deploy.sh --back`): it
-/// answers the question with the page itself. That page can log in there.
-async fn is_older_server() -> bool {
-    let answer = gloo_net::http::Request::get(wstack_login::SESSION).send();
-    answer.await.is_ok_and(|a| {
-        let kind = a.headers().get("content-type").unwrap_or_default();
-        a.ok() && kind.starts_with("text/html")
-    })
 }
 
 /// Where whoever may not open the mixer page `page` logs in.
@@ -97,7 +77,7 @@ pub fn login_url(page: &str) -> String {
     }
 }
 
-/// Removes the token that a page of before left in this browser.
+/// Removes the token that a page of before the cookie left in this browser.
 pub fn drop_old_token() {
     LocalStorage::delete(OLD_TOKEN);
 }
