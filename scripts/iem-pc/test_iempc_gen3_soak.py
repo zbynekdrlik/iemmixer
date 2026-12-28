@@ -236,7 +236,7 @@ if line == f"{DANTE} health || true":
         # "1": a holdover; else the reasons it names, comma-separated; an unknown word beside them.
         named = os.environ["FAKE_SOAK_DEGRADED"]
         reasons = ["holdover"] if named == "1" else named.split(",")
-        print(json.dumps({"health": {"state": "degraded", "reasons": [*reasons, "zyxqword"], "units": []}}))
+        print(json.dumps({"health": {"state": "degraded", "reasons": reasons + ["zyxqword"] * (named != "rx_losing"), "units": []}}))
     elif d["holdover"] or d["not_ready"]:
         reasons = ["holdover"] if d["holdover"] else ["clock_not_ready", "pump_free"]
         print(json.dumps({"health": {"state": "degraded", "reasons": reasons, "units": []}}))
@@ -305,7 +305,7 @@ SOAK_SSH = gt.FAKE_SSH.replace(ANCHOR, SOAK_PART.replace("@DANTE_IP@", gt.DANTE_
 PASS = {"pass": 1, "conclusion": "success", "minutes": 120, "client_exit": 0, "client_result": "success",
         "harness": {"problems": [], "seconds": 7200.5, "frames": 360_025, "expected_frames": 360_025, "gaps": 0,
                     "reconnects": 0, "decode_errors": 0, "meter_frames": 72_000},
-        "reads": 3, "failed_reads": 0, "health_reads": 2, "not_healthy": 0, "health_reasons": [],
+        "reads": 3, "failed_reads": 0, "health_reads": 2, "not_healthy": 0, "rx_losing": 0, "health_reasons": [],
         "pump_late": 0, "pump_missed": 0, "pump_overruns": 0, "pump_rebootstraps": 0, "pump_stalled": 0,
         "max_process_us": 210, "clock_not_ready": 0, "holdovers": 0, "in_holdover": 0, "re_anchors": 0,
         "rx_late": 0, "tx_holes": 0, "rx_holes": 0, "rx_off": 0, "lateness_max": 16, "counts_back": 0,
@@ -509,11 +509,20 @@ class CriteriaTests(SoakBase):
 
     def test_a_health_degraded_by_the_latency_guard_names_its_reasons(self) -> None:
         # iem-dante-dev health's own latency guard (#122): its two words are known reasons.
-        code, docs, err = self.gate_run(FAKE_SOAK_DEGRADED="latency_unread,rx_behind,latency_over_budget")
+        code, docs, err = self.gate_run(FAKE_SOAK_DEGRADED="latency_unread,rx_losing,rx_behind,latency_over_budget")
         self.assertEqual(code, 1, err)
         doc = self.line(docs)
-        self.assertEqual(doc["health_reasons"], ["latency_over_budget", "latency_unread", "rx_behind"])
+        self.assertEqual(doc["health_reasons"], ["latency_over_budget", "latency_unread", "rx_behind", "rx_losing"])
         self.assertIn("health", doc["failed"])
+
+    def test_a_flow_that_loses_is_judged_by_its_channels_holes(self) -> None:
+        # #195: health names a losing flow whatever it feeds, a GEN3_OPTIONAL_RX source too, which
+        # fails no gate; a required channel's holes fail the soak as `rx_holes`.
+        code, docs, err = self.gate_run(FAKE_SOAK_DEGRADED="rx_losing")
+        self.assertEqual(code, 0, err)
+        doc = self.line(docs)
+        self.assertEqual((doc["not_healthy"], doc["health_reasons"]), (0, []))
+        self.assertGreater(doc["rx_losing"], 0)
 
     def test_an_engine_restart_by_itself_counts_in_the_hil_gate_s_budget(self) -> None:
         code, docs, err = self.gate_run(FAKE_UNIT_RESTART="iem-engine.service")

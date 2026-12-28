@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CI gate: forbid unsafe Leptos signal writes anywhere in iem-ui sources.
 
-Motivation (#153): Leptos 0.7 panics with "tried to access a reactive value
+Motivation (#153): Leptos panics with "tried to access a reactive value
 that has already been disposed" when `.set()` / `.update()` (or their
 untracked variants) is called on a signal whose owning scope has been
 disposed. The original trigger was a `spawn_local` task or a
@@ -102,7 +102,7 @@ UNSAFE_WRITE = re.compile(
 
 # Read-side danger-zone check.
 #
-# Leptos 0.7 `.get_untracked()` / `.with_untracked()` / `.read_untracked()`
+# Leptos `.get_untracked()` / `.with_untracked()` / `.read_untracked()`
 # also panic on a disposed signal, with the exact same message as the
 # write side ("tried to access a reactive value that has already been
 # disposed"). Async tasks (`spawn_local`) and JS callbacks

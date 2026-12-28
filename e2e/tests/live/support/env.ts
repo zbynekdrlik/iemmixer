@@ -174,6 +174,11 @@ export async function expectBuild(request: APIRequestContext): Promise<void> {
 /** The name of the login's cookie over plain HTTP; with `__Host-` before it over HTTPS. */
 const COOKIE = "iemmixer";
 
+/** Whether the browser holds a login. Its other cookie is the device's, for the audit log: it stays after a logout. */
+export async function isSignedIn(context: BrowserContext): Promise<boolean> {
+  return (await context.cookies()).some((c) => c.name === COOKIE || c.name === `__Host-${COOKIE}`);
+}
+
 /** The header `Cookie` that carries the pass `token`; the server reads this name over HTTPS too. */
 export function cookieOf(token: string): string {
   return `${COOKIE}=${token}`;

@@ -1,5 +1,6 @@
 import { test, expect } from "./support/fixtures";
 import { dragFader, openMixer, strip } from "./support/session";
+import { key, pressPin } from "./support/pin-page";
 import { asPerson, count, hide, Row, rows } from "./support/usage";
 
 // The usage log (#150). Counts are compared with a read before: the log is
@@ -43,16 +44,19 @@ test.describe("a person's browser", () => {
     expect(JSON.stringify(after)).not.toContain("member3");
   });
 
-  test("PIN digits are one control", async ({ page }) => {
+  test("PIN digits are one control, and Back and Clear are one each", async ({ page }) => {
     const before = await rows(page);
     await page.goto("/login?member=member3");
-    for (const digit of ["1", "2", "3"]) {
-      await page.locator(".numpad-btn", { hasText: new RegExp(`^${digit}$`) }).click();
-    }
+    await pressPin(page, "123");
+    await key(page, "Back").click();
+    await key(page, "Clear").click();
+    // Beside the keys: no use of a control.
+    await page.mouse.click(5, 300);
     await hide(page);
-    await expect
-      .poll(async () => count(await rows(page), "/login", "pin-digit", "click") - count(before, "/login", "pin-digit", "click"))
-      .toBe(3);
+    const uses = (all: Row[]) =>
+      ["pin-digit", "pin-backspace", "pin-clear"].map((id) => count(all, "/login", id, "click"));
+    const [digits, backs, clears] = uses(before);
+    await expect.poll(async () => uses(await rows(page))).toEqual([digits + 3, backs + 1, clears + 1]);
   });
 
   test("a logout is recorded although it ends the login", async ({ page }) => {

@@ -1,6 +1,7 @@
-import type { APIRequestContext, Response } from "@playwright/test";
+import type { APIRequestContext } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import { MEMBER_PIN, wrongPin } from "./support/pins";
+import { isLoginAnswer, isReady, isRefused, listenTo } from "./support/pin-page";
 import { tryLogin } from "./support/session";
 
 // Each test acts as a tunnel client from its own TEST-NET-3 address
@@ -54,26 +55,25 @@ test.describe("Login protection", () => {
       await page.setExtraHTTPHeaders(tunnelClient(14));
       const member = await firstMember(page.request);
       await page.goto(`/login?member=${member}&next=/${member}`);
-      await expect(page.locator(".numpad")).toBeVisible({ timeout: 10000 });
+      await isReady(page);
+      const told = await listenTo(page);
       const wrong = wrongPin();
-      const isLogin = (r: Response) => r.url().endsWith("/api/login") && r.request().method() === "POST";
-      // Wait for each attempt's own response (a still-visible "Invalid PIN"
-      // would race the next request). Three free failures, then 1, 2, 4 s:
+      // Wait for each attempt's own response (the words of the try
+      // before would race the next request). Three free failures, then 1, 2, 4 s:
       // the attempt typed right after the third failure is normally throttled;
       // on a slow runner the next one is, so allow up to six attempts.
       const statuses: number[] = [];
       while (!statuses.includes(429) && statuses.length < 6) {
-        const response = page.waitForResponse(isLogin);
+        const response = page.waitForResponse(isLoginAnswer);
         for (const digit of wrong) await page.keyboard.press(digit);
         statuses.push((await response).status());
         if (statuses[statuses.length - 1] === 401) {
-          await expect(page.getByText("Invalid PIN")).toBeVisible();
-          await expect(page.locator(".pin-dot.filled")).toHaveCount(0);
+          await isRefused(page);
         }
       }
       expect(statuses.slice(0, 3)).toEqual([401, 401, 401]);
       expect(statuses[statuses.length - 1]).toBe(429);
-      await expect(page.getByText(/Too many attempts\. Try again in \d+ s/)).toBeVisible();
+      await expect.poll(told).toMatch(/Too many tries\. ?Wait \d+ s\./);
     });
   });
 });

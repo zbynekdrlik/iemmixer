@@ -221,31 +221,14 @@ pub async fn get_members_with_timeout() -> Result<Vec<MemberInfo>, String> {
     }
 }
 
-/// Logs in with a PIN on `member`'s tile; the page remembers who is in.
-pub async fn login(member: &str, pin: &str) -> Result<(), String> {
+/// Logs in with a PIN on `member`'s tile; the page remembers who is in. The
+/// answer is what [`Tried::refused`] says of the try: nothing for whoever is in.
+pub async fn login(member: &str, pin: &str) -> Option<(String, u64)> {
     let tried = page::enter(Some(member), pin).await;
-    match login_error_message(&tried) {
-        Some(why) => Err(why),
-        None => {
-            if let Tried::In(name) = tried {
-                crate::auth::set(Some(name));
-            }
-            Ok(())
-        }
+    if let Tried::In(name) = &tried {
+        crate::auth::set(Some(name.clone()));
     }
-}
-
-/// What the login page says of a try; nothing once somebody is in.
-fn login_error_message(tried: &Tried) -> Option<String> {
-    let why = match tried {
-        Tried::In(_) => return None,
-        Tried::Wrong => "Invalid PIN".into(),
-        Tried::Nobody => "This person is no longer in the band".into(),
-        Tried::NoPin => "No PIN is set yet. Ask the engineer".into(),
-        Tried::Wait(seconds) => too_many(Some(*seconds)),
-        Tried::NoServer => "The mixer does not answer. Try again".into(),
-    };
-    Some(why)
+    tried.refused()
 }
 
 fn too_many(seconds: Option<u64>) -> String {
@@ -439,17 +422,6 @@ pub async fn apply_restore(filename: &str) -> Result<iem_core::RestoreResult, St
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn login_errors_are_readable() {
-        let text = |tried: Tried| login_error_message(&tried).unwrap();
-        assert_eq!(login_error_message(&Tried::In("member1".into())), None);
-        assert_eq!(text(Tried::Wrong), "Invalid PIN");
-        assert_eq!(text(Tried::Wait(7)), "Too many attempts. Try again in 7 s");
-        assert!(text(Tried::Nobody).contains("no longer"));
-        assert!(text(Tried::NoPin).contains("engineer"));
-        assert!(text(Tried::NoServer).contains("does not answer"));
-    }
 
     #[test]
     fn lineup_info_reads_and_a_missing_playing_means_playing() {

@@ -18,7 +18,10 @@ struct Made {
 fn made(name: &str, days: i64) -> Made {
     let until = iem_core::unix_now() + days * DAY;
     let mut params = rcgen::CertificateParams::new([name.to_string()]).unwrap();
-    params.not_after = time::OffsetDateTime::from_unix_timestamp(until).unwrap();
+    let at = |second| time::OffsetDateTime::from_unix_timestamp(second).unwrap();
+    // Of 90 days, as Let's Encrypt gives them: the last third is due.
+    params.not_before = at(until - 90 * DAY);
+    params.not_after = at(until);
     let key = rcgen::KeyPair::generate().unwrap();
     Made {
         chain: params.self_signed(&key).unwrap().pem(),
