@@ -1713,7 +1713,7 @@ dependencies = [
 
 [[package]]
 name = "iem-audio-io"
-version = "3.7.2"
+version = "3.8.0"
 dependencies = [
  "assert_no_alloc",
  "dstack-audio-io",
@@ -1721,7 +1721,7 @@ dependencies = [
 
 [[package]]
 name = "iem-core"
-version = "3.7.2"
+version = "3.8.0"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.13.0",
@@ -1738,7 +1738,7 @@ dependencies = [
 
 [[package]]
 name = "iem-dante-dev"
-version = "3.7.2"
+version = "3.8.0"
 dependencies = [
  "dstack",
  "serde",
@@ -1747,7 +1747,7 @@ dependencies = [
 
 [[package]]
 name = "iem-engine"
-version = "3.7.2"
+version = "3.8.0"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "iem-engine-proto"
-version = "3.7.2"
+version = "3.8.0"
 dependencies = [
  "astack-eq",
  "astack-pan",
@@ -1784,7 +1784,7 @@ dependencies = [
 
 [[package]]
 name = "iem-golden"
-version = "3.7.2"
+version = "3.8.0"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "iem-limiter-mga"
-version = "3.7.2"
+version = "3.8.0"
 dependencies = [
  "assert_no_alloc",
  "iem-golden",
@@ -1802,7 +1802,7 @@ dependencies = [
 
 [[package]]
 name = "iem-server"
-version = "3.7.2"
+version = "3.8.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1849,7 +1849,7 @@ dependencies = [
 
 [[package]]
 name = "iem-soakclient"
-version = "3.7.2"
+version = "3.8.0"
 dependencies = [
  "iem-core",
  "iem-engine-proto",
@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "iem-ui"
-version = "3.7.2"
+version = "3.8.0"
 dependencies = [
  "astack-eq",
  "base64 0.22.1",
@@ -5100,8 +5100,8 @@ checksum = "9edde0db4769d2dc68579893f2306b26c6ecfbe0ef499b013d731b7b9247e0b9"
 
 [[package]]
 name = "wstack-https"
-version = "0.13.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.13.0#69850035ed9fd87f0a6421c5a44b65395ee4c73a"
+version = "0.18.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.18.0#06f2d078feb77336f3f8358f5dafe114af3deda4"
 dependencies = [
  "axum",
  "axum-server",
@@ -5122,8 +5122,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-listen"
-version = "0.13.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.13.0#69850035ed9fd87f0a6421c5a44b65395ee4c73a"
+version = "0.18.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.18.0#06f2d078feb77336f3f8358f5dafe114af3deda4"
 dependencies = [
  "js-sys",
  "opus",
@@ -5134,8 +5134,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-login"
-version = "0.13.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.13.0#69850035ed9fd87f0a6421c5a44b65395ee4c73a"
+version = "0.18.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.18.0#06f2d078feb77336f3f8358f5dafe114af3deda4"
 dependencies = [
  "argon2",
  "axum",
@@ -5152,8 +5152,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-look"
-version = "0.13.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.13.0#69850035ed9fd87f0a6421c5a44b65395ee4c73a"
+version = "0.18.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.18.0#06f2d078feb77336f3f8358f5dafe114af3deda4"
 dependencies = [
  "js-sys",
  "leptos",
