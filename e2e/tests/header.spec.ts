@@ -140,11 +140,11 @@ test.describe("Header (F10)", () => {
 
       await expect(banner).toBeVisible({ timeout: 5_000 });
       await expect(banner).toHaveText("Reconnecting...");
-      // Amber (the solo-yellow token), not the old red warning.
+      // Amber (the look's yellow), not the old red warning.
       await expect(page.locator(".disconnected-warning")).toHaveCount(0);
       const colors = await banner.evaluate((el) => {
         const probe = document.createElement("span");
-        probe.style.color = "var(--solo-yellow)";
+        probe.style.color = "var(--yellow)";
         document.body.appendChild(probe);
         const amber = getComputedStyle(probe).color;
         probe.remove();

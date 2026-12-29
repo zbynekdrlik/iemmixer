@@ -114,7 +114,8 @@ test.describe("UX Polish - Issue #20: Mute Button Visibility", () => {
     page,
   }) => {
     await page.goto("/");
-    await page.waitForLoadState("domcontentloaded");
+    // The colours come with the app.
+    await expect(page.locator(".member-card").first()).toBeVisible();
 
     // Inject a test element with the mute-btn off class to check CSS
     const bgColor = await page.evaluate(() => {
@@ -128,7 +129,7 @@ test.describe("UX Polish - Issue #20: Mute Button Visibility", () => {
       return bg;
     });
 
-    // Parse RGB values — should be neutral gray (#2a2a3a), NOT red
+    // Parse RGB values — should be the look's quiet ground, NOT red
     const match = bgColor.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
     expect(match).not.toBeNull();
     const red = parseInt(match![1]);

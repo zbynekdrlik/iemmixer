@@ -38,7 +38,7 @@ See `SECURITY.md`. No credentials are compiled in; PINs are argon2id hashes keye
 
 ## Provenance
 
-The web app was imported from the private predecessor repository `zbynekdrlik/reaperiem` at commit `03be5b97deafdc5d765516014c3f59370edd534b`, scrubbed of site data; its history stays private.
+The web app was imported from the private predecessor repository `reaperiem` (deleted since) at commit `03be5b97deafdc5d765516014c3f59370edd534b`, scrubbed of site data; its history stays private.
 
 ## License
 

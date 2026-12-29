@@ -202,7 +202,7 @@ for (const [name, width, height] of [
   });
 }
 
-test("the look of the login page is its own: the tiles look as if it was never there", async ({ page }) => {
+test("the tiles look the same before the login page and after it", async ({ page }) => {
   /** What the page looks like, where a sheet for a whole page would show. */
   const look = () =>
     page.evaluate(() => {
@@ -224,15 +224,15 @@ test("the look of the login page is its own: the tiles look as if it was never t
   const before = await look();
   await page.locator(`a.member-card[href="/${MEMBER}"]`).click();
   await isReady(page);
-  await expect(key(page, "1")).toHaveCSS("font-family", /Barlow Condensed/);
-  await expect(page.getByText(`PIN for ${MEMBER}`)).toHaveCSS("font-family", /^Barlow/);
+  await expect(key(page, "1")).toHaveCSS("font-family", /^Inter/);
+  await expect(page.getByText(`PIN for ${MEMBER}`)).toHaveCSS("font-family", /^Inter/);
   await back(page).click();
   await expect(page.locator(".member-card").first()).toBeVisible();
   expect(await look()).toEqual(before);
   // And it is there again.
   await page.locator(`a.member-card[href="/${MEMBER}"]`).click();
   await isReady(page);
-  await expect(key(page, "1")).toHaveCSS("font-family", /Barlow Condensed/);
+  await expect(key(page, "1")).toHaveCSS("font-family", /^Inter/);
 });
 
 test("a login that leads to another member's mixer asks for that PIN, on a page with the same look", async ({ page }) => {
@@ -241,6 +241,6 @@ test("a login that leads to another member's mixer asks for that PIN, on a page 
   // The mixer sends on at once: one login page goes, the next one comes.
   await expect(page.getByText("PIN for member2", { exact: true })).toBeVisible();
   await isReady(page);
-  await expect(key(page, "1")).toHaveCSS("font-family", /Barlow Condensed/);
+  await expect(key(page, "1")).toHaveCSS("font-family", /^Inter/);
   await expect(key(page, "1")).toHaveAttribute("data-control", "pin-digit");
 });

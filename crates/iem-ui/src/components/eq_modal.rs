@@ -79,12 +79,11 @@ pub struct EqBandState {
 /// Band type colors for visual distinction on the curve
 fn band_color(band_type: &str) -> &'static str {
     match band_type {
-        "lowshelf" => "#f4d35e",
-        "highshelf" => "#ff6b6b",
-        "highpass" => "#4ecdc4",
+        "lowshelf" => "var(--yellow)",
+        "highshelf" => "var(--red)",
         "lowpass" => "#a06cd5",
         "notch" => "#ff9f43",
-        _ => "#4ecdc4", // "band" = default accent
+        _ => "var(--accent)", // "band", "highpass"
     }
 }
 
@@ -445,7 +444,7 @@ pub fn EQModal(
                                             let curve = curve_memo.get();
                                             format!("{} L{:.1},{:.1} L0,{:.1} Z", curve, svg_width, zero_db_y, zero_db_y)
                                         }
-                                        fill="rgba(78, 205, 196, 0.08)"
+                                        fill="rgba(75, 207, 196, 0.08)"
                                     />
                                 }
                             }
@@ -1057,6 +1056,20 @@ fn EqSlider(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_kind_of_band_has_its_colour() {
+        for (kind, colour) in [
+            ("lowshelf", "var(--yellow)"),
+            ("highshelf", "var(--red)"),
+            ("highpass", "var(--accent)"),
+            ("lowpass", "#a06cd5"),
+            ("notch", "#ff9f43"),
+            ("band", "var(--accent)"),
+        ] {
+            assert_eq!(band_color(kind), colour, "{kind}");
+        }
+    }
 
     #[test]
     fn a_gain_change_switches_on_every_band_but_the_high_pass() {
