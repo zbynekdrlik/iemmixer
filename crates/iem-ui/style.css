@@ -1957,7 +1957,7 @@ button {
 
 .snapshot-type {
   font-size: 0.7em;
-  color: var(--faint);
+  color: var(--soft);
   background: rgba(255, 255, 255, 0.1);
   padding: 1px 6px;
   border-radius: 3px;
@@ -2552,6 +2552,8 @@ button {
 }
 
 .toolbar-btn-talk.in-use {
+  /* It says that somebody else speaks: not dimmed as other disabled buttons. */
+  opacity: 1;
   background: #333;
   border-color: #555;
   color: #999;

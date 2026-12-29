@@ -15,7 +15,9 @@ async function expectLook(page: Page): Promise<void> {
   await expect(body).toHaveCSS("background-color", GROUND);
   await expect(body).toHaveCSS("font-family", /^Inter/);
   // The letters themselves have come, not only their name.
-  await expect.poll(() => page.evaluate(() => document.fonts.check("700 16px Inter"))).toBe(true);
+  const loaded = () =>
+    page.evaluate(() => [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replace(/"/g, "")));
+  await expect.poll(loaded).toContain("Inter");
 }
 
 test("the tiles and the mixer wear the look, their keys too", async ({ page }) => {
@@ -65,6 +67,7 @@ test("a channel's name is seen on every width, a phone on its side too", async (
   await openMixer(page, "member3");
   await tab(page, "Mics");
   const names = page.locator(".channel .ch-name");
+  await expect(names).not.toHaveCount(0);
   for (const width of [375, 667, 740, 900, 1024, 1100, 1200, 1366]) {
     await page.setViewportSize({ width, height: 700 });
     const room = await names.evaluateAll((all) => Math.min(...all.map((e) => e.clientWidth)));
