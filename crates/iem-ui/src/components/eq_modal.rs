@@ -81,10 +81,9 @@ fn band_color(band_type: &str) -> &'static str {
     match band_type {
         "lowshelf" => "var(--yellow)",
         "highshelf" => "var(--red)",
-        "highpass" => "var(--accent)",
         "lowpass" => "#a06cd5",
         "notch" => "#ff9f43",
-        _ => "var(--accent)", // "band" = default accent
+        _ => "var(--accent)", // "band", "highpass"
     }
 }
 
@@ -1057,6 +1056,20 @@ fn EqSlider(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_kind_of_band_has_its_colour() {
+        for (kind, colour) in [
+            ("lowshelf", "var(--yellow)"),
+            ("highshelf", "var(--red)"),
+            ("highpass", "var(--accent)"),
+            ("lowpass", "#a06cd5"),
+            ("notch", "#ff9f43"),
+            ("band", "var(--accent)"),
+        ] {
+            assert_eq!(band_color(kind), colour, "{kind}");
+        }
+    }
 
     #[test]
     fn a_gain_change_switches_on_every_band_but_the_high_pass() {
