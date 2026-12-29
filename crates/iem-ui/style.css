@@ -1,28 +1,16 @@
 /* IEM Mixer - Dark theme optimized for stage use */
 
 :root {
-  --bg-primary: #111119;
-  --bg-secondary: #1a1a28;
-  --bg-channel: #1e1e30;
-  --bg-channel-hover: #252540;
-  --accent: #4ecdc4;
-  --accent-dim: rgba(78, 205, 196, 0.3);
-  --accent-glow: rgba(78, 205, 196, 0.4);
-  --text-primary: #eaeaea;
-  --text-secondary: #888;
-  --text-muted: #555;
-  --mute-red: #e63946;
-  --mute-red-dim: #5a1a1f;
-  --solo-yellow: #f4d35e;
-  /* meter colors replaced by continuous gradient in .meter-fill */
-  --border-subtle: rgba(78, 205, 196, 0.15);
-  --border-active: rgba(78, 205, 196, 0.5);
-  --more-me-bg: rgba(78, 205, 196, 0.08);
-  --fader-track-bg: #0d0d18;
-  --fader-track-border: #2a2a44;
-  --category-mics: #4ecdc4;
+  /* The colours and the letters are wstack's (`look()` in lib.rs): --bg, --bar,
+     --section, --panel, --hi, --track, --line, --text, --soft, --muted, --faint,
+     --accent, --on-accent, --mute, --yellow, --red, --ok, --ui, --mono. Here is
+     only what it has no name for. */
+  --accent-dim: rgba(75, 207, 196, 0.3);
+  --accent-glow: rgba(75, 207, 196, 0.4);
+  --mute-dim: #5a1a1f;
+  --border-active: rgba(75, 207, 196, 0.5);
+  --more-me-bg: rgba(75, 207, 196, 0.08);
   --category-stems: #7c6fff;
-  --category-tech: #f4d35e;
   --touch-min: 44px;
   --radius: 12px;
   --radius-md: 12px;
@@ -45,13 +33,14 @@ body {
 }
 
 body {
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background: var(--bg-primary);
-  color: var(--text-primary);
   line-height: 1.4;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* The look gives a button the letters around it; its height stays its own. */
+button {
+  line-height: normal;
 }
 
 /* App container */
@@ -72,8 +61,8 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 10px 16px;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bar);
+  border-bottom: 1px solid var(--line);
   flex-shrink: 0;
   min-height: 52px;
 }
@@ -89,13 +78,18 @@ body {
   font-weight: 700;
 }
 
+/* The band's name beside it needs the room on a phone. */
+.mixer-header h1 {
+  letter-spacing: 1px;
+}
+
 .mixer-header .back-btn {
   width: 32px;
   height: 32px;
   border-radius: var(--radius-sm);
   border: none;
   background: transparent;
-  color: var(--text-primary);
+  color: var(--text);
   font-size: 1.1rem;
   cursor: pointer;
   padding: 0;
@@ -121,6 +115,7 @@ body {
 
 .header-version-date {
   font-size: 0.55em;
+  word-spacing: 2px;
   color: #fff;
   white-space: nowrap;
 }
@@ -214,7 +209,7 @@ body {
 }
 
 .status-dot.disconnected {
-  background: var(--solo-yellow);
+  background: var(--yellow);
   animation: badge-pulse 2s ease-in-out infinite;
 }
 
@@ -222,7 +217,7 @@ body {
 .settings-btn {
   background: none;
   border: none;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 1.2em;
   padding: 4px 8px;
   cursor: pointer;
@@ -243,7 +238,7 @@ body {
   float: right;
   background: none;
   border: none;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 1.5em;
   cursor: pointer;
   padding: 0 4px;
@@ -258,7 +253,7 @@ body {
   font-size: 0.75em;
   text-transform: uppercase;
   letter-spacing: 1px;
-  color: var(--text-secondary);
+  color: var(--muted);
   margin-bottom: 10px;
 }
 
@@ -267,7 +262,7 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 12px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--line);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
@@ -279,12 +274,12 @@ body {
 
 .settings-name {
   font-size: 0.9em;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .settings-desc {
   font-size: 0.75em;
-  color: var(--text-secondary);
+  color: var(--muted);
   margin-top: 2px;
 }
 
@@ -325,7 +320,7 @@ body {
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 10px;
-  color: var(--text-primary);
+  color: var(--text);
   font-size: 0.9em;
   cursor: pointer;
   text-align: center;
@@ -347,7 +342,7 @@ body {
 }
 
 .pin-modal {
-  background: var(--bg-secondary);
+  background: var(--section);
   border-radius: var(--radius-md, 12px);
   padding: 24px;
   width: min(320px, 90vw);
@@ -358,7 +353,7 @@ body {
 .pin-modal h2 {
   margin: 0 0 16px;
   text-align: center;
-  color: var(--text-primary);
+  color: var(--text);
   font-size: 1.1em;
 }
 
@@ -371,7 +366,7 @@ body {
 
 .pin-form label {
   font-size: 0.75em;
-  color: var(--text-secondary);
+  color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 1px;
 }
@@ -394,8 +389,8 @@ body {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--bg-primary);
-  border: 2px solid var(--border-subtle);
+  background: var(--bg);
+  border: 2px solid var(--line);
   transition:
     background 0.15s,
     border-color 0.15s;
@@ -407,7 +402,7 @@ body {
 }
 
 .pin-error {
-  color: var(--mute-red);
+  color: var(--mute);
   text-align: center;
   font-size: 0.8em;
   margin-bottom: 8px;
@@ -421,10 +416,10 @@ body {
 }
 
 .pin-numpad .numpad-btn {
-  background: var(--bg-primary);
-  border: 1px solid var(--border-subtle);
+  background: var(--bg);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm, 6px);
-  color: var(--text-primary);
+  color: var(--text);
   font-size: 1.3em;
   font-weight: 500;
   padding: 14px;
@@ -437,17 +432,17 @@ body {
 }
 
 .pin-numpad .numpad-btn:hover {
-  background: var(--border-subtle);
+  background: var(--hi);
 }
 
 .pin-numpad .numpad-btn:active {
   background: var(--accent);
-  color: var(--bg-primary);
+  color: var(--on-accent);
 }
 
 .pin-numpad .numpad-btn.save {
   background: var(--accent);
-  color: var(--bg-primary);
+  color: var(--on-accent);
   font-weight: bold;
 }
 
@@ -466,9 +461,9 @@ body {
 
 .pin-cancel {
   background: none;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm, 6px);
-  color: var(--text-secondary);
+  color: var(--muted);
   padding: 8px 24px;
   cursor: pointer;
   font-size: 0.9em;
@@ -486,13 +481,13 @@ body {
 }
 
 .pin-success p {
-  color: var(--text-secondary);
+  color: var(--muted);
   margin: 8px 0 16px;
 }
 
 .pin-done {
   background: var(--accent);
-  color: var(--bg-primary);
+  color: var(--on-accent);
   border: none;
   border-radius: var(--radius-sm, 6px);
   padding: 10px 32px;
@@ -539,8 +534,8 @@ body {
   display: flex;
   gap: 0;
   padding: 0 12px;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bar);
+  border-bottom: 1px solid var(--line);
   flex-shrink: 0;
 }
 
@@ -549,7 +544,7 @@ body {
   padding: 10px 8px;
   border: none;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 0.8em;
   font-weight: 700;
   text-transform: uppercase;
@@ -563,23 +558,23 @@ body {
 }
 
 .category-tab.active {
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .category-tab.main.active {
   border-bottom-color: var(--accent);
 }
 .category-tab.mics.active {
-  border-bottom-color: var(--category-mics);
-  color: var(--category-mics);
+  border-bottom-color: var(--accent);
+  color: var(--accent);
 }
 .category-tab.stems.active {
   border-bottom-color: var(--category-stems);
   color: var(--category-stems);
 }
 .category-tab.tech.active {
-  border-bottom-color: var(--category-tech);
-  color: var(--category-tech);
+  border-bottom-color: var(--yellow);
+  color: var(--yellow);
 }
 
 /* ================================================================
@@ -617,7 +612,7 @@ body {
     "fader  fader  fader  fader  fader  fader";
   gap: 4px 6px;
   padding: 8px 10px;
-  background: var(--bg-channel);
+  background: var(--panel);
   border-radius: 10px;
   border: 1px solid transparent;
   transition:
@@ -631,7 +626,7 @@ body {
 .channel.fader-active {
   border-color: var(--accent);
   box-shadow: 0 0 12px var(--accent-glow);
-  background: var(--bg-channel-hover);
+  background: var(--hi);
 }
 
 .channel.more-me {
@@ -640,8 +635,8 @@ body {
 }
 
 .channel.muted {
-  box-shadow: inset 3px 0 0 var(--mute-red-dim);
-  background: #1a1a28;
+  box-shadow: inset 3px 0 0 var(--mute-dim);
+  background: var(--section);
 }
 
 /* Dim audio elements only — header row stays fully readable */
@@ -652,7 +647,7 @@ body {
   opacity: 0.3;
 }
 .channel.muted .db-display {
-  color: var(--text-muted);
+  color: var(--faint);
 }
 .channel.muted .pan-container {
   opacity: 0.35;
@@ -683,14 +678,14 @@ body {
   top: 52px;
   left: 0;
   right: 0;
-  background: rgba(244, 211, 94, 0.15);
-  color: var(--solo-yellow);
+  background: rgba(245, 213, 71, 0.15);
+  color: var(--yellow);
   text-align: center;
   padding: 8px;
   font-size: 0.8em;
   font-weight: 600;
   z-index: 50;
-  border-bottom: 1px solid rgba(244, 211, 94, 0.3);
+  border-bottom: 1px solid rgba(245, 213, 71, 0.3);
   animation: slide-in 0.3s ease-out;
 }
 
@@ -715,7 +710,7 @@ body {
 
 /* Muted state overrides stereo-pair indicator colour */
 .channel.muted.stereo-pair {
-  box-shadow: inset 3px 0 0 var(--mute-red-dim);
+  box-shadow: inset 3px 0 0 var(--mute-dim);
 }
 
 /* Channel label */
@@ -729,7 +724,7 @@ body {
 .ch-name {
   font-weight: 700;
   font-size: 0.78em;
-  color: var(--text-primary);
+  color: var(--text);
   text-transform: uppercase;
   line-height: 1.2;
   white-space: nowrap;
@@ -739,7 +734,7 @@ body {
 
 .ch-type {
   font-size: 0.65em;
-  color: var(--text-secondary);
+  color: var(--muted);
   text-transform: lowercase;
 }
 
@@ -757,7 +752,7 @@ body {
 .meter-bar {
   width: 100%;
   height: 2px;
-  background: #0d0d18;
+  background: var(--track);
   border-radius: 1px;
   position: relative;
   overflow: hidden;
@@ -802,8 +797,8 @@ body {
   width: 100%;
   position: relative;
   height: 44px;
-  background: var(--fader-track-bg);
-  border: 1px solid var(--fader-track-border);
+  background: var(--track);
+  border: 1px solid var(--line);
   border-radius: 6px;
   touch-action: pan-y;
   cursor: pointer;
@@ -854,7 +849,7 @@ body {
 }
 
 .fader-track.active .fader-fill {
-  background: linear-gradient(90deg, rgba(78, 205, 196, 0.5), var(--accent));
+  background: linear-gradient(90deg, rgba(75, 207, 196, 0.5), var(--accent));
 }
 
 .fader-track.active .fader-handle {
@@ -881,10 +876,10 @@ body {
   grid-area: db;
   min-width: 7.5ch;
   text-align: center;
-  font-family: "SF Mono", "Menlo", "Monaco", "Consolas", monospace;
+  font-family: var(--mono);
   font-size: 0.8em;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--text);
   padding: 0 2px;
   white-space: nowrap;
 }
@@ -907,7 +902,7 @@ body {
   transform: translate(-50%, -50%);
   width: 2px;
   height: 10px;
-  background: var(--text-muted);
+  background: var(--faint);
   pointer-events: none;
   opacity: 0.5;
   border-radius: 1px;
@@ -927,7 +922,7 @@ body {
   background: linear-gradient(
     90deg,
     var(--accent) 0%,
-    var(--text-muted) 50%,
+    var(--faint) 50%,
     var(--accent) 100%
   );
   border-radius: 2px;
@@ -938,7 +933,7 @@ body {
   background: linear-gradient(
     90deg,
     var(--accent) 0%,
-    var(--text-muted) 50%,
+    var(--faint) 50%,
     var(--accent) 100%
   );
   border-radius: 2px;
@@ -948,7 +943,7 @@ body {
   -webkit-appearance: none;
   width: 14px;
   height: 14px;
-  background: var(--text-primary);
+  background: var(--text);
   border-radius: 50%;
   cursor: pointer;
   margin-top: -5px;
@@ -957,7 +952,7 @@ body {
 .pan-slider::-moz-range-thumb {
   width: 14px;
   height: 14px;
-  background: var(--text-primary);
+  background: var(--text);
   border-radius: 50%;
   cursor: pointer;
   border: none;
@@ -980,12 +975,12 @@ body {
 }
 
 .mute-btn.off {
-  background: #2a2a3a;
-  color: #666;
+  background: var(--hi);
+  color: var(--muted);
 }
 
 .mute-btn.on {
-  background: var(--mute-red);
+  background: var(--mute);
   color: #fff;
   box-shadow: 0 0 14px rgba(230, 57, 70, 0.5);
 }
@@ -1006,14 +1001,14 @@ body {
 }
 
 .solo-btn.off {
-  background: rgba(244, 211, 94, 0.15);
+  background: rgba(245, 213, 71, 0.15);
   color: #887740;
 }
 
 .solo-btn.on {
-  background: var(--solo-yellow);
-  color: #1a1a28;
-  box-shadow: 0 2px 10px rgba(244, 211, 94, 0.35);
+  background: var(--yellow);
+  color: var(--bg);
+  box-shadow: 0 2px 10px rgba(245, 213, 71, 0.35);
 }
 
 /* Small EQ button for IEM VOL / STEMS faders */
@@ -1057,18 +1052,18 @@ body {
   gap: 6px;
   padding: 8px 10px;
   padding-bottom: max(8px, env(safe-area-inset-bottom));
-  background: var(--bg-secondary);
-  border-top: 1px solid var(--border-subtle);
+  background: var(--bar);
+  border-top: 1px solid var(--line);
   flex-shrink: 0;
 }
 
 .toolbar-btn {
   flex: 1;
   padding: 12px 6px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--bg-channel);
-  color: var(--text-primary);
+  background: var(--panel);
+  color: var(--text);
   font-size: 0.78em;
   font-weight: 700;
   cursor: pointer;
@@ -1080,7 +1075,7 @@ body {
 
 .toolbar-btn:active {
   background: var(--accent);
-  color: var(--bg-primary);
+  color: var(--on-accent);
 }
 
 .toolbar-btn-listen.listening {
@@ -1116,7 +1111,7 @@ body {
 }
 
 .stream-stats.poor {
-  color: #ff6b6b;
+  color: var(--red);
 }
 
 @keyframes listen-pulse {
@@ -1142,9 +1137,9 @@ body {
   width: 36px;
   height: 36px;
   border-radius: 8px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-primary);
-  color: var(--text-primary);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
   font-size: 1.1em;
   cursor: pointer;
   display: flex;
@@ -1154,16 +1149,16 @@ body {
 
 .listen-boost-stepper .boost-btn:active {
   background: var(--accent);
-  color: var(--bg-primary);
+  color: var(--on-accent);
 }
 
 .listen-boost-stepper .boost-value {
   min-width: 4.5em;
   text-align: center;
-  font-family: "SF Mono", "Menlo", "Monaco", "Consolas", monospace;
+  font-family: var(--mono);
   font-size: 0.85em;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 /* Pan slider touch-safe activation states */
@@ -1233,8 +1228,8 @@ body {
 }
 
 .modal {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-subtle);
+  background: var(--section);
+  border: 1px solid var(--line);
   border-radius: 16px;
   padding: 24px;
   width: 100%;
@@ -1255,7 +1250,7 @@ body {
   float: right;
   background: none;
   border: none;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 1.5em;
   cursor: pointer;
   padding: 0 4px;
@@ -1271,13 +1266,15 @@ body {
 
 .preset-item {
   display: flex;
+  /* The keys go under the name: beside it, nothing was left for it. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding: 12px 14px;
-  background: var(--bg-channel);
+  background: var(--panel);
   border-radius: 10px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line);
   transition: border-color 0.15s;
 }
 
@@ -1286,7 +1283,7 @@ body {
 }
 
 .preset-info {
-  flex: 1;
+  flex: 1 1 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -1304,7 +1301,7 @@ body {
 
 .preset-timestamp {
   font-size: 0.7em;
-  color: var(--text-secondary);
+  color: var(--muted);
 }
 
 .preset-actions {
@@ -1317,18 +1314,18 @@ body {
   color: var(--accent);
   font-size: 0.75em;
   padding: 4px 8px;
-  background: rgba(78, 205, 196, 0.1);
+  background: rgba(75, 207, 196, 0.1);
   border: 1px solid var(--accent);
   border-radius: 4px;
   cursor: pointer;
 }
 
 .preset-item .delete-preset {
-  color: var(--mute-red);
+  color: var(--mute);
   font-size: 0.75em;
   padding: 4px 8px;
   background: none;
-  border: 1px solid var(--mute-red-dim);
+  border: 1px solid var(--mute-dim);
   border-radius: 4px;
   cursor: pointer;
 }
@@ -1343,10 +1340,10 @@ body {
   flex: 1;
   min-width: 0;
   padding: 12px;
-  background: var(--bg-channel);
-  border: 1px solid var(--border-subtle);
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 10px;
-  color: var(--text-primary);
+  color: var(--text);
   font-size: 0.95em;
   outline: none;
 }
@@ -1358,7 +1355,7 @@ body {
 .preset-save-btn {
   padding: 12px 18px;
   background: var(--accent);
-  color: var(--bg-primary);
+  color: var(--on-accent);
   border: none;
   border-radius: 10px;
   font-weight: 700;
@@ -1367,7 +1364,7 @@ body {
 }
 
 .no-presets {
-  color: var(--text-muted);
+  color: var(--faint);
   font-size: 0.85em;
   text-align: center;
   padding: 16px;
@@ -1375,7 +1372,7 @@ body {
 
 /* #206 — primary "Načítať" (load) button on preset rows */
 .preset-item .load-preset {
-  color: var(--bg-primary);
+  color: var(--on-accent);
   background: var(--accent);
   font-size: 0.75em;
   font-weight: 700;
@@ -1402,8 +1399,8 @@ body {
 }
 
 .confirm-dialog {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-subtle);
+  background: var(--section);
+  border: 1px solid var(--line);
   border-radius: 14px;
   padding: 22px;
   width: 100%;
@@ -1419,7 +1416,7 @@ body {
 .confirm-body {
   margin: 0 0 18px;
   font-size: 0.9em;
-  color: var(--text-secondary);
+  color: var(--muted);
   line-height: 1.4;
 }
 
@@ -1435,27 +1432,27 @@ body {
   font-weight: 700;
   font-size: 0.85em;
   cursor: pointer;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line);
 }
 
 .confirm-btn-cancel {
-  background: var(--bg-channel);
-  color: var(--text-primary);
+  background: var(--panel);
+  color: var(--text);
 }
 
 .confirm-btn-confirm {
-  background: var(--mute-red);
+  background: var(--mute);
   color: #fff;
-  border-color: var(--mute-red);
+  border-color: var(--mute);
 }
 
 /* #206 — snapshot pin toggle + history-full notice */
 .snapshot-item .snapshot-pin-btn {
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 0.75em;
   padding: 4px 8px;
   background: none;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line);
   border-radius: 4px;
   cursor: pointer;
 }
@@ -1463,11 +1460,11 @@ body {
 .snapshot-item .snapshot-pin-btn.pinned {
   color: var(--accent);
   border-color: var(--accent);
-  background: rgba(78, 205, 196, 0.1);
+  background: rgba(75, 207, 196, 0.1);
 }
 
 .snapshot-limit-notice {
-  color: var(--text-secondary);
+  color: var(--muted);
   background: rgba(255, 180, 0, 0.12);
   border: 1px solid rgba(255, 180, 0, 0.4);
   border-radius: 8px;
@@ -1478,7 +1475,7 @@ body {
 }
 
 .no-channels {
-  color: var(--text-muted);
+  color: var(--faint);
   font-size: 0.9em;
   text-align: center;
   padding: 32px 16px;
@@ -1508,10 +1505,10 @@ body {
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
-  background: var(--bg-channel);
+  background: var(--panel);
   border-radius: var(--radius);
   text-decoration: none;
-  color: var(--text-primary);
+  color: var(--text);
   transition:
     transform 0.15s,
     background 0.15s;
@@ -1520,7 +1517,7 @@ body {
 }
 
 .member-card:hover {
-  background: var(--bg-secondary);
+  background: var(--section);
   transform: translateY(-2px);
 }
 
@@ -1533,6 +1530,7 @@ body {
   height: 64px;
   border-radius: 50%;
   background: var(--accent);
+  color: var(--on-accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1557,11 +1555,11 @@ body {
 .member-divider {
   grid-column: 1 / -1;
   padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--line);
   font-size: 0.75em;
   text-transform: uppercase;
   letter-spacing: 1px;
-  color: var(--text-secondary);
+  color: var(--muted);
 }
 
 .member-card.not-playing {
@@ -1588,7 +1586,7 @@ body {
 .lineup-notice-text {
   max-width: 320px;
   font-size: 1.1em;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 /* #58: the band switch (settings "Kapela", and a leader's notice). */
@@ -1608,17 +1606,17 @@ body {
   min-width: 0;
   min-height: var(--touch-min);
   padding: 0 10px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--bg-channel);
-  color: var(--text-primary);
+  background: var(--panel);
+  color: var(--text);
   font-size: 0.9em;
 }
 
 .lineup-switch-message {
   margin-top: 8px;
   font-size: 0.85em;
-  color: var(--text-secondary);
+  color: var(--muted);
 }
 
 /* Empty state */
@@ -1640,19 +1638,19 @@ body {
 .empty-state h2 {
   font-size: 1.5rem;
   margin-bottom: 12px;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .empty-state p {
-  color: var(--text-secondary);
+  color: var(--muted);
   margin-bottom: 8px;
 }
 
 .empty-state .hint {
   font-size: 0.875rem;
-  color: var(--text-muted);
-  font-family: "SF Mono", "Monaco", monospace;
-  background: var(--bg-secondary);
+  color: var(--faint);
+  font-family: var(--mono);
+  background: var(--section);
   padding: 8px 16px;
   border-radius: var(--radius-sm);
   margin-top: 16px;
@@ -1673,7 +1671,7 @@ body {
 .login-box {
   width: 100%;
   max-width: 320px;
-  background: var(--bg-secondary);
+  background: var(--section);
   border-radius: var(--radius);
   padding: 32px 24px;
   text-align: center;
@@ -1685,19 +1683,13 @@ body {
 }
 
 .login-box .subtitle {
-  color: var(--text-secondary);
+  color: var(--muted);
   margin-bottom: 24px;
 }
 
 /* ================================================================
-   Login page: wstack's PinPage brings its own styles
+   Login page: wstack's PinPage
    ================================================================ */
-/* Its letters, in place of the body's above. */
-.ws-pin {
-  font: 600 16px/1.45 var(--ui);
-  color: var(--text);
-}
-
 /* The way back, over the page. */
 .ws-key.login-back {
   position: fixed;
@@ -1723,7 +1715,7 @@ body {
 .spinner {
   width: 40px;
   height: 40px;
-  border: 3px solid var(--border-subtle);
+  border: 3px solid var(--line);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -1738,7 +1730,7 @@ body {
 .error-msg {
   text-align: center;
   padding: 20px;
-  color: var(--mute-red);
+  color: var(--mute);
   font-size: 0.9em;
 }
 
@@ -1750,7 +1742,7 @@ body {
   border-radius: var(--radius-sm);
   border: none;
   background: var(--accent);
-  color: var(--bg-primary);
+  color: var(--on-accent);
   font-size: 1rem;
   font-weight: 500;
   cursor: pointer;
@@ -1766,8 +1758,8 @@ body {
 }
 
 .btn-secondary {
-  background: var(--bg-channel);
-  color: var(--text-primary);
+  background: var(--panel);
+  color: var(--text);
 }
 
 /* ================================================================
@@ -1781,7 +1773,7 @@ body {
   }
 }
 
-@media (min-width: 900px) {
+@media (min-width: 1100px) {
   .channels-grid {
     grid-template-columns: 1fr 1fr 1fr;
   }
@@ -1803,8 +1795,15 @@ body {
   }
 }
 
-/* Desktop: Wider pan slider */
+/* Strips beside each other on a narrow screen: the room goes to the name. */
 @media (min-width: 600px) {
+  .pan-slider {
+    width: 60px;
+  }
+}
+
+/* Desktop: Wider pan slider */
+@media (min-width: 1200px) {
   .pan-slider {
     width: 100px;
   }
@@ -1818,7 +1817,7 @@ body {
    ================================================================ */
 .channel.global-volume {
   grid-column: 1 / -1;
-  background: var(--bg-channel-hover);
+  background: var(--hi);
   border: 1px solid var(--border-active);
 }
 
@@ -1849,11 +1848,11 @@ body {
 .network-error h2 {
   font-size: 1.5rem;
   margin-bottom: 16px;
-  color: var(--solo-yellow);
+  color: var(--yellow);
 }
 
 .network-error-message {
-  color: var(--text-secondary);
+  color: var(--muted);
   margin-bottom: 24px;
   line-height: 1.6;
   max-width: 280px;
@@ -1866,7 +1865,7 @@ body {
 .retry-btn {
   padding: 14px 32px;
   background: var(--accent);
-  color: var(--bg-primary);
+  color: var(--on-accent);
   border: none;
   border-radius: var(--radius-sm);
   font-size: 1rem;
@@ -1899,7 +1898,7 @@ body {
 }
 
 .snapshot-error {
-  color: var(--mute-red);
+  color: var(--mute);
   text-align: center;
   padding: 10px;
   font-size: 0.85em;
@@ -1916,13 +1915,15 @@ body {
 
 .snapshot-item {
   display: flex;
+  /* The keys go under the name: beside it, nothing was left for it. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding: 12px 14px;
-  background: var(--bg-channel);
+  background: var(--panel);
   border-radius: 10px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line);
   transition: border-color 0.15s;
 }
 
@@ -1932,7 +1933,7 @@ body {
 }
 
 .snapshot-info {
-  flex: 1;
+  flex: 1 1 100%;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1942,7 +1943,7 @@ body {
 .snapshot-label {
   font-weight: 600;
   font-size: 0.9em;
-  color: var(--text-primary);
+  color: var(--text);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1950,13 +1951,13 @@ body {
 
 .snapshot-channels {
   font-size: 0.75em;
-  color: var(--text-muted);
+  color: var(--faint);
   font-weight: 400;
 }
 
 .snapshot-type {
   font-size: 0.7em;
-  color: var(--text-muted);
+  color: var(--faint);
   background: rgba(255, 255, 255, 0.1);
   padding: 1px 6px;
   border-radius: 3px;
@@ -1971,12 +1972,12 @@ body {
 
 .snapshot-time .relative {
   font-size: 0.75em;
-  color: var(--text-secondary);
+  color: var(--muted);
 }
 
 .snapshot-time .absolute {
   font-size: 0.65em;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .snapshot-actions {
@@ -1989,7 +1990,7 @@ body {
   color: var(--accent);
   font-size: 0.75em;
   padding: 6px 10px;
-  background: rgba(78, 205, 196, 0.1);
+  background: rgba(75, 207, 196, 0.1);
   border: 1px solid var(--accent);
   border-radius: 4px;
   cursor: pointer;
@@ -1998,15 +1999,15 @@ body {
 
 .snapshot-item .restore-btn:active {
   background: var(--accent);
-  color: var(--bg-primary);
+  color: var(--on-accent);
 }
 
 .snapshot-item .delete-btn {
-  color: var(--mute-red);
+  color: var(--mute);
   font-size: 0.75em;
   padding: 6px 8px;
   background: none;
-  border: 1px solid var(--mute-red-dim);
+  border: 1px solid var(--mute-dim);
   border-radius: 4px;
   cursor: pointer;
 }
@@ -2015,7 +2016,7 @@ body {
   width: 100%;
   padding: 14px;
   background: var(--accent);
-  color: var(--bg-primary);
+  color: var(--on-accent);
   border: none;
   border-radius: 10px;
   font-weight: 700;
@@ -2048,9 +2049,9 @@ body {
 }
 
 .network-indicator.local {
-  background: rgba(78, 205, 196, 0.2);
+  background: rgba(75, 207, 196, 0.2);
   color: var(--accent);
-  border: 1px solid rgba(78, 205, 196, 0.4);
+  border: 1px solid rgba(75, 207, 196, 0.4);
 }
 
 .network-indicator.remote {
@@ -2065,9 +2066,9 @@ body {
   width: 28px;
   height: 36px;
   background: none;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line);
   border-radius: 6px;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 1.2em;
   cursor: pointer;
   display: flex;
@@ -2076,8 +2077,8 @@ body {
 }
 .ch-menu-btn:active,
 .ch-menu-btn.open {
-  color: var(--text-primary);
-  border-color: var(--border-subtle);
+  color: var(--text);
+  border-color: var(--line);
   background: rgba(255, 255, 255, 0.06);
 }
 .ch-menu-popup {
@@ -2085,8 +2086,8 @@ body {
   top: 40px;
   left: 8px;
   z-index: 60;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-subtle);
+  background: var(--section);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 4px;
   min-width: 140px;
@@ -2102,7 +2103,7 @@ body {
   background: none;
   border: none;
   border-radius: 8px;
-  color: var(--text-primary);
+  color: var(--text);
   font-size: 0.82em;
   cursor: pointer;
 }
@@ -2115,7 +2116,7 @@ body {
   text-align: center;
 }
 .ch-menu-item.pinned .menu-icon {
-  color: var(--solo-yellow);
+  color: var(--yellow);
 }
 
 /* Hidden category tab — compact width (icon only) */
@@ -2124,8 +2125,8 @@ body {
   padding: 10px 12px;
 }
 .category-tab.hidden.active {
-  border-bottom-color: var(--text-muted);
-  color: var(--text-secondary);
+  border-bottom-color: var(--faint);
+  color: var(--muted);
 }
 
 .category-tab.tab-hidden {
@@ -2160,7 +2161,7 @@ body {
   height: 100%;
   max-width: 900px;
   max-height: 100dvh;
-  background: var(--bg-primary);
+  background: var(--bg);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2175,20 +2176,20 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--line);
   flex-shrink: 0;
 }
 
 .eq-title {
   font-size: 1.1em;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .eq-close-btn {
   background: none;
   border: none;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 1.4em;
   padding: 8px;
   cursor: pointer;
@@ -2200,7 +2201,7 @@ body {
 }
 
 .eq-close-btn:active {
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .eq-loading,
@@ -2209,7 +2210,7 @@ body {
   align-items: center;
   justify-content: center;
   padding: 40px 20px;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 1em;
   flex: 1;
 }
@@ -2223,9 +2224,9 @@ body {
   width: 100%;
   height: auto;
   aspect-ratio: 8 / 3;
-  background: var(--bg-secondary);
+  background: var(--section);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line);
 }
 
 .eq-band-controls {
@@ -2241,7 +2242,7 @@ body {
 }
 
 .eq-band-card {
-  background: var(--bg-channel);
+  background: var(--panel);
   border: 1px solid;
   border-radius: var(--radius-sm);
   padding: 8px 10px;
@@ -2275,12 +2276,12 @@ body {
   border-radius: 50%;
   font-size: 0.75em;
   font-weight: 700;
-  color: var(--bg-primary);
+  color: var(--on-accent);
 }
 
 .eq-band-type {
   font-size: 0.78em;
-  color: #bbb;
+  color: var(--text);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   flex: 1;
@@ -2290,8 +2291,9 @@ body {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 2px solid var(--text-muted);
+  border: 2px solid var(--faint);
   background: transparent;
+  font-size: 0.8em;
   cursor: pointer;
   padding: 0;
   flex-shrink: 0;
@@ -2301,20 +2303,21 @@ body {
 }
 .eq-band-toggle.on {
   background: var(--accent);
+  color: var(--on-accent);
   border-color: var(--accent);
 }
 .eq-band-toggle.off {
   background: transparent;
-  border-color: var(--text-muted);
+  border-color: var(--faint);
 }
 
 .eq-band-reset {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 1px solid var(--text-muted);
+  border: 1px solid var(--faint);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--muted);
   cursor: pointer;
   padding: 0;
   flex-shrink: 0;
@@ -2325,7 +2328,7 @@ body {
   justify-content: center;
 }
 .eq-band-reset:active {
-  background: var(--bg-primary);
+  background: var(--bg);
 }
 
 .eq-param-row {
@@ -2337,9 +2340,9 @@ body {
 
 .eq-param-label {
   font-size: 0.72em;
-  color: #bbb;
+  color: var(--text);
   font-weight: 600;
-  width: 24px;
+  width: 34px;
   flex-shrink: 0;
   text-transform: uppercase;
 }
@@ -2348,7 +2351,7 @@ body {
 .eq-slider-track {
   flex: 1;
   height: 6px;
-  background: var(--fader-track-bg);
+  background: var(--track);
   border-radius: 3px;
   position: relative;
   min-height: var(--touch-min);
@@ -2386,7 +2389,7 @@ body {
 
 .eq-slider-track.active .eq-slider-thumb {
   transform: translate(-50%, -50%) scale(1.3);
-  box-shadow: 0 0 8px rgba(78, 205, 196, 0.5);
+  box-shadow: 0 0 8px rgba(75, 207, 196, 0.5);
 }
 
 .eq-slider-track.activating .eq-slider-thumb {
@@ -2405,19 +2408,20 @@ body {
 
 /* Gain slider variant: yellow thumb */
 .eq-slider-gain .eq-slider-fill {
-  background: #f4d35e;
+  background: var(--yellow);
 }
 .eq-slider-gain .eq-slider-thumb {
-  background: #f4d35e;
+  background: var(--yellow);
 }
 
 .eq-param-value {
   font-size: 0.72em;
-  color: var(--text-primary);
-  width: 44px;
+  color: var(--text);
+  width: 52px;
   text-align: right;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* Alert button — band member SOS (#125) */
@@ -2633,7 +2637,7 @@ body.talk-live-overlay {
 .photo-preview-initial {
   font-size: 1.5rem;
   font-weight: 600;
-  color: white;
+  color: var(--on-accent);
 }
 
 .photo-actions {
@@ -2660,7 +2664,7 @@ body.talk-live-overlay {
   height: 100%;
   max-width: 500px;
   max-height: 100dvh;
-  background: var(--bg-primary);
+  background: var(--bg);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2671,20 +2675,20 @@ body.talk-live-overlay {
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--line);
   flex-shrink: 0;
 }
 
 .limiter-title {
   font-size: 1.1em;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .limiter-close-btn {
   background: none;
   border: none;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 1.4em;
   padding: 8px;
   cursor: pointer;
@@ -2696,7 +2700,7 @@ body.talk-live-overlay {
 }
 
 .limiter-close-btn:active {
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .limiter-loading {
@@ -2704,7 +2708,7 @@ body.talk-live-overlay {
   align-items: center;
   justify-content: center;
   padding: 40px 20px;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 1em;
   flex: 1;
 }
@@ -2726,7 +2730,7 @@ body.talk-live-overlay {
 
 .limiter-param-label {
   font-size: 0.78em;
-  color: var(--text-muted);
+  color: var(--faint);
   width: 48px;
   flex-shrink: 0;
   text-transform: uppercase;
@@ -2736,7 +2740,7 @@ body.talk-live-overlay {
 .limiter-slider-track {
   flex: 1;
   height: 6px;
-  background: var(--fader-track-bg);
+  background: var(--track);
   border-radius: 3px;
   position: relative;
   min-height: var(--touch-min);
@@ -2754,7 +2758,7 @@ body.talk-live-overlay {
   top: 50%;
   transform: translateY(-50%);
   height: 6px;
-  background: #ff6b6b;
+  background: var(--red);
   border-radius: 3px 0 0 3px;
   pointer-events: none;
 }
@@ -2766,7 +2770,7 @@ body.talk-live-overlay {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #ff6b6b;
+  background: var(--red);
   border: 2px solid white;
   pointer-events: none;
   transition: transform 0.1s ease;
@@ -2778,12 +2782,12 @@ body.talk-live-overlay {
 
 .limiter-slider-track.active .limiter-slider-thumb {
   transform: translate(-50%, -50%) scale(1.3);
-  box-shadow: 0 0 8px rgba(255, 107, 107, 0.5);
+  box-shadow: 0 0 8px rgba(255, 107, 120, 0.5);
 }
 
 .limiter-param-value {
   font-size: 0.78em;
-  color: var(--text-secondary);
+  color: var(--muted);
   width: 60px;
   text-align: right;
   flex-shrink: 0;
@@ -2795,7 +2799,7 @@ body.talk-live-overlay {
   align-items: center;
   justify-content: space-between;
   padding: 12px 0;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--line);
 }
 
 .limiter-toggle-btn {
@@ -2810,33 +2814,33 @@ body.talk-live-overlay {
 }
 
 .limiter-toggle-btn.on {
-  background: rgba(76, 175, 80, 0.2);
-  color: #4caf50;
+  background: rgba(76, 195, 138, 0.2);
+  color: var(--ok);
 }
 
 .limiter-toggle-btn.off {
-  background: rgba(255, 107, 107, 0.2);
-  color: #ff6b6b;
+  background: rgba(255, 107, 120, 0.2);
+  color: var(--red);
 }
 
 .limiter-warning {
-  color: #ff6b6b;
+  color: var(--red);
   font-size: 0.75em;
   font-weight: 600;
 }
 
 .limiter-reset-btn {
   padding: 8px 16px;
-  border: 1px solid var(--text-muted);
+  border: 1px solid var(--faint);
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--muted);
   cursor: pointer;
   font-size: 0.85em;
 }
 
 .limiter-reset-btn:active {
-  background: var(--bg-secondary);
+  background: var(--section);
 }
 
 .limiter-btn-small {
@@ -2847,13 +2851,13 @@ body.talk-live-overlay {
   font-weight: 800;
   font-size: 0.6em;
   cursor: pointer;
-  background: rgba(255, 107, 107, 0.15);
-  color: #ff6b6b;
+  background: rgba(255, 107, 120, 0.15);
+  color: var(--red);
   transition: background 0.15s;
 }
 
 .limiter-btn-small:active {
-  background: rgba(255, 107, 107, 0.35);
+  background: rgba(255, 107, 120, 0.35);
 }
 
 .limiter-activity-row {
@@ -2861,22 +2865,22 @@ body.talk-live-overlay {
   align-items: center;
   justify-content: space-between;
   padding: 10px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--line);
   margin-top: 6px;
   font-size: 14px;
 }
 
 .limiter-activity-label {
-  color: #ddd;
+  color: var(--soft);
 }
 
 .limiter-reset-btn:hover {
-  background: var(--bg-secondary);
+  background: var(--section);
 }
 
 .preview-panel.preview-warning {
-  border-left: 3px solid #f0ad4e;
-  background: rgba(240, 173, 78, 0.08);
+  border-left: 3px solid var(--warn);
+  background: rgba(221, 176, 73, 0.08);
   padding: 0.4em 0.8em;
   margin-top: 0.5em;
   border-radius: 2px;
@@ -2896,16 +2900,16 @@ body.talk-live-overlay {
   font-size: 0.72em;
   font-weight: 600;
   text-align: right;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bar);
+  border-bottom: 1px solid var(--line);
 }
 
 .tunnel-status.ok {
-  color: #3ddc84;
+  color: var(--ok);
 }
 
 .tunnel-status.down {
-  color: var(--mute-red);
+  color: var(--mute);
 }
 
 .tunnel-banner {
@@ -2916,14 +2920,14 @@ body.talk-live-overlay {
   text-align: center;
   color: #fff;
   background: rgba(230, 57, 70, 0.85);
-  border-bottom: 1px solid var(--mute-red);
+  border-bottom: 1px solid var(--mute);
   overflow-wrap: anywhere;
 }
 
 .disconnected-banner .lan-hint {
   margin-top: 4px;
   font-weight: 500;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 /* Engineer console in Settings (F29) */

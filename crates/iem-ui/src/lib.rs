@@ -28,6 +28,9 @@ pub fn main() {
 
     auth::drop_old_token();
 
+    // The colours and the letters of our applications (#199); style.css has the rest
+    wstack_look::page::look();
+
     // Mount the app
     leptos::mount::mount_to_body(router::App);
 

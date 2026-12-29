@@ -88,12 +88,12 @@ pub fn BackupSection() -> impl IntoView {
 
             // Error display
             {move || error.get().map(|e| view! {
-                <div class="backup-error" style="color: #ff6b6b; padding: 8px; font-size: 0.85em;">{e}</div>
+                <div class="backup-error" style="color: var(--red); padding: 8px; font-size: 0.85em;">{e}</div>
             })}
 
             // Result display
             {move || result.get().map(|r| view! {
-                <div class="backup-result" style="color: #51cf66; padding: 8px; font-size: 0.85em;">
+                <div class="backup-result" style="color: var(--ok); padding: 8px; font-size: 0.85em;">
                     {result_line(&r)}
                 </div>
             })}
@@ -103,7 +103,7 @@ pub fn BackupSection() -> impl IntoView {
                 {move || {
                     let list = backups.get();
                     if list.is_empty() {
-                        return view! { <div style="color: #888; font-size: 0.85em; padding: 8px;">"No backups available"</div> }.into_any();
+                        return view! { <div style="color: var(--muted); font-size: 0.85em; padding: 8px;">"No backups available"</div> }.into_any();
                     }
                     list.into_iter().map(|b| {
                         let filename = b.filename.clone();
@@ -158,7 +158,7 @@ pub fn BackupSection() -> impl IntoView {
 
             // Loading indicator
             {move || loading.get().then(|| view! {
-                <div style="padding: 8px; color: #888; font-size: 0.85em;">"Loading preview..."</div>
+                <div style="padding: 8px; color: var(--muted); font-size: 0.85em;">"Loading preview..."</div>
             })}
 
             // Preview + Restore button
@@ -168,22 +168,22 @@ pub fn BackupSection() -> impl IntoView {
                 view! {
                     <div class="backup-preview" style="padding: 8px; border-top: 1px solid rgba(255,255,255,0.1); margin-top: 8px;">
                         <div style="font-size: 0.85em; margin-bottom: 8px;">
-                            <div style="color: #51cf66;">
+                            <div style="color: var(--ok);">
                                 {format!("{} values to restore", change_count)}
                             </div>
-                            <div style="color: #888;">
+                            <div style="color: var(--muted);">
                                 {format!("{} unchanged", p.unchanged_count)}
                             </div>
                             {(skipped_count > 0).then(|| view! {
-                                <div style="color: #fcc419;">
+                                <div style="color: var(--warn);">
                                     {format!("{} skipped (not found)", skipped_count)}
                                 </div>
                             })}
                             // What the restore changes, before → after (F31)
                             <div class="backup-diff" data-testid="backup-diff" style="max-height: 220px; overflow-y: auto; margin-top: 6px;">
                                 {preview_groups(&p).into_iter().map(|(label, lines)| view! {
-                                    <div style="color: #ddd; font-weight: bold; margin-top: 6px;">{label}</div>
-                                    <ul style="margin: 0; padding-left: 1.4em; color: #bbb; font-size: 0.85em;">
+                                    <div style="color: var(--text); font-weight: bold; margin-top: 6px;">{label}</div>
+                                    <ul style="margin: 0; padding-left: 1.4em; color: var(--soft); font-size: 0.85em;">
                                         {lines.into_iter().map(|l| view! { <li>{l}</li> }).collect_view()}
                                     </ul>
                                 }).collect_view()}
@@ -192,10 +192,10 @@ pub fn BackupSection() -> impl IntoView {
                                 let names: Vec<String> = p.skipped.iter().map(|s| s.description.clone()).collect();
                                 view! {
                                     <div class="preview-panel preview-warning">
-                                        <div style="color: #f0ad4e; font-weight: bold; margin-top: 6px; margin-bottom: 2px;">
+                                        <div style="color: var(--warn); font-weight: bold; margin-top: 6px; margin-bottom: 2px;">
                                             "\u{26A0} Will skip (not in the current setup)"
                                         </div>
-                                        <ul style="margin: 0; padding-left: 1.4em; color: #c8a050; font-size: 0.85em;">
+                                        <ul style="margin: 0; padding-left: 1.4em; color: var(--soft); font-size: 0.85em;">
                                             {names.into_iter().map(|name| view! {
                                                 <li>{name}</li>
                                             }).collect_view()}
@@ -208,10 +208,10 @@ pub fn BackupSection() -> impl IntoView {
                                 let names: Vec<String> = p.not_in_backup.iter().map(|s| s.description.clone()).collect();
                                 view! {
                                     <div class="preview-panel preview-kept" data-testid="backup-kept">
-                                        <div style="color: #8ab4f8; font-weight: bold; margin-top: 6px; margin-bottom: 2px;">
+                                        <div style="color: var(--link); font-weight: bold; margin-top: 6px; margin-bottom: 2px;">
                                             "Not in this backup (stays as it is)"
                                         </div>
-                                        <ul style="margin: 0; padding-left: 1.4em; color: #9fb8d8; font-size: 0.85em;">
+                                        <ul style="margin: 0; padding-left: 1.4em; color: var(--soft); font-size: 0.85em;">
                                             {names.into_iter().map(|name| view! {
                                                 <li>{name}</li>
                                             }).collect_view()}

@@ -79,12 +79,12 @@ pub struct EqBandState {
 /// Band type colors for visual distinction on the curve
 fn band_color(band_type: &str) -> &'static str {
     match band_type {
-        "lowshelf" => "#f4d35e",
-        "highshelf" => "#ff6b6b",
-        "highpass" => "#4ecdc4",
+        "lowshelf" => "var(--yellow)",
+        "highshelf" => "var(--red)",
+        "highpass" => "var(--accent)",
         "lowpass" => "#a06cd5",
         "notch" => "#ff9f43",
-        _ => "#4ecdc4", // "band" = default accent
+        _ => "var(--accent)", // "band" = default accent
     }
 }
 
@@ -445,7 +445,7 @@ pub fn EQModal(
                                             let curve = curve_memo.get();
                                             format!("{} L{:.1},{:.1} L0,{:.1} Z", curve, svg_width, zero_db_y, zero_db_y)
                                         }
-                                        fill="rgba(78, 205, 196, 0.08)"
+                                        fill="rgba(75, 207, 196, 0.08)"
                                     />
                                 }
                             }
