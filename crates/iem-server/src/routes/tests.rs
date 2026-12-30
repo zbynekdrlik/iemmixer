@@ -1,6 +1,5 @@
 //! The routes' unit tests: private IPs, network mode, content hashes and the push gate.
 
-use super::static_files::has_content_hash;
 use super::*;
 use axum::http::header;
 
@@ -90,73 +89,73 @@ fn test_detect_network_mode_x_forwarded_for_fallback() {
 }
 
 #[test]
-fn test_content_hash_detection_hashed_files() {
-    // Trunk-generated files with content hashes → long cache
-    assert!(has_content_hash("iem-ui-c72f48fccb666eb9.js"));
-    assert!(has_content_hash("iem-ui-c72f48fccb666eb9_bg.wasm"));
-    assert!(has_content_hash("style-ccead50460cc69d.css"));
+fn the_ui_s_addresses_get_the_index_and_the_icon_has_two() {
+    use super::static_files::file_for;
+    for path in ["/", "/login", "/member1"] {
+        assert_eq!(file_for(path), Some("index.html"), "{path}");
+    }
+    assert_eq!(file_for("/favicon.ico"), Some("icon-192.png"));
+    assert_eq!(file_for("/sw.js"), None);
 }
 
-#[test]
-fn test_content_hash_detection_unhashed_files() {
-    // Files without content hashes → no-cache
-    assert!(!has_content_hash("player.js"));
-    assert!(!has_content_hash("sw.js"));
-    assert!(!has_content_hash("manifest.json"));
-    assert!(!has_content_hash("index.html"));
-    assert!(!has_content_hash("icon.svg"));
-    assert!(!has_content_hash("icon-192.png"));
-    assert!(!has_content_hash("icon-512.png"));
-}
-
-#[test]
-fn test_content_hash_detection_with_directory() {
-    // Snippet paths: directory has hash but filename doesn't → no-cache
-    assert!(!has_content_hash(
-        "snippets/wstack-listen-fe2cd2496a8b535b/player.js"
-    ));
-    // Full path with hashed filename → long cache
-    assert!(has_content_hash("assets/iem-ui-c72f48fccb666eb9.js"));
-}
-
-/// The UI's index answers `/` and an SPA route alike, never cached, and
-/// without the CDN header only the service worker carries.
-#[tokio::test]
-async fn the_index_answers_the_root_and_spa_routes_uncached() {
+/// The answer of the static routes to a GET of `uri`, with the `ETag` the
+/// browser has.
+async fn page_file(uri: &str, has: Option<&str>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
     use axum::body::Body;
-    use axum::http::{Request, StatusCode};
+    use axum::http::Request;
     use tower::ServiceExt;
 
     let dir = tempfile::tempdir().unwrap();
     let state = AppState::new(iem_core::Config::default(), dir.path());
+    let mut request = Request::builder().uri(uri);
+    if let Some(has) = has {
+        request = request.header(header::IF_NONE_MATCH, has);
+    }
+    let request = request.body(Body::empty()).unwrap();
     let app = static_routes().with_state(state);
+    let answer = app.oneshot(request).await.unwrap();
+    let (parts, body) = answer.into_parts();
+    let body = axum::body::to_bytes(body, 1 << 20).await.unwrap();
+    (parts.status, parts.headers, body.to_vec())
+}
+
+/// The UI's index answers `/` and the UI's own addresses alike. It is asked
+/// for each time and comes again only when it changed, and it has no header
+/// for the CDN, which only the service worker carries.
+#[tokio::test]
+async fn the_index_answers_the_root_and_the_ui_s_addresses() {
     let mut pages = Vec::new();
-    for uri in ["/", "/member1"] {
-        let resp = app
-            .clone()
-            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK, "{uri}");
-        let headers = resp.headers();
-        assert_eq!(
-            headers.get(header::CONTENT_TYPE).unwrap(),
-            "text/html",
-            "{uri}"
-        );
-        assert_eq!(
-            headers.get(header::CACHE_CONTROL).unwrap(),
-            "no-cache, must-revalidate",
-            "{uri}"
-        );
-        assert!(headers.get("CDN-Cache-Control").is_none(), "{uri}");
-        let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
-            .await
-            .unwrap();
+    for uri in ["/", "/login", "/member1"] {
+        let (status, headers, body) = page_file(uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-cache", "{uri}");
+        assert!(!headers.contains_key("cdn-cache-control"), "{uri}");
         assert!(!body.is_empty(), "{uri}");
+        let mark = headers[header::ETAG].to_str().unwrap();
+        let (status, _, again) = page_file(uri, Some(mark)).await;
+        assert_eq!((status, again.len()), (StatusCode::NOT_MODIFIED, 0));
         pages.push(body);
     }
-    assert_eq!(pages[0], pages[1], "an SPA route gets the index");
+    assert_eq!(pages[0], pages[1]);
+    assert_eq!(pages[0], pages[2], "a member's address gets the index");
+}
+
+/// The loader comes with the server, and what is not there is not the index.
+#[tokio::test]
+async fn the_loader_is_served_and_a_missing_file_is_not_found() {
+    let (status, headers, body) = page_file("/wstack-load.js", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert!(!body.is_empty());
+    let (status, _, body) = page_file("/nothing.js", None).await;
+    assert_eq!(
+        (status, body.as_slice()),
+        (StatusCode::NOT_FOUND, &b"Not found"[..])
+    );
 }
 
 // ---- Router-level integration tests for POST /api/push/unsubscribe (reaperiem#188) ----

@@ -399,9 +399,9 @@ jobs:
           ls crates/iem-ui/dist/*.wasm
           # X11: the listen limiter worklet ships with the page
           ls crates/iem-ui/dist/snippets/wstack-listen-*/limiter.js
-          # The app loader is ours (Trunk.toml pattern_script): every
+          # The app loader is wstack-page's (Trunk.toml pattern_script): every
           # placeholder filled in, and not Trunk's default top-level init.
-          grep -q 'WebAssembly.compileStreaming' crates/iem-ui/dist/index.html
+          grep -qE 'src="/wstack-load.js" data-js="/iem-ui-[0-9a-f]+\.js" data-wasm="/iem-ui-[0-9a-f]+_bg\.wasm"' crates/iem-ui/dist/index.html
           if grep -qE '\{(base|js|wasm)\}' crates/iem-ui/dist/index.html; then
             echo "::error::dist/index.html has an unfilled loader placeholder"
             exit 1

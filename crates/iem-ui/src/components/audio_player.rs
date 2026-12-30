@@ -57,7 +57,7 @@ enum Look {
 fn look_of(phase: &Phase, heard: bool, quiet_ms: f64) -> Look {
     match phase {
         Phase::Off | Phase::Ended(_) | Phase::NoServer => Look::Idle,
-        Phase::TooOld | Phase::NotSecure => Look::Unsupported,
+        Phase::TooOld | Phase::NotSecure | Phase::NotPlayable => Look::Unsupported,
         // Playing too: its server may be there and hold the packets back, as
         // while the way to this page is full.
         Phase::Opening | Phase::Lost | Phase::Playing if quiet_ms >= TOLD_AFTER_MS => {
@@ -384,13 +384,15 @@ impl Hearing {
             Message::Bytes(packet) => {
                 play::feed(&packet);
                 self.fed.try_set_value(js_sys::Date::now());
-                self.change(|rules| {
+                let acts = self.change(|rules| {
                     rules.opened();
-                    rules.packet(play::player());
+                    let acts = rules.packet(play::player());
                     if *rules.phase() == Phase::Playing {
                         self.heard.try_set_value(true);
                     }
+                    acts
                 });
+                self.act(acts.unwrap_or_default());
             }
             Message::Text(text) => {
                 let said = said(&text);
@@ -503,6 +505,7 @@ mod tests {
             (Phase::NoServer, Look::Idle),
             (Phase::TooOld, Look::Unsupported),
             (Phase::NotSecure, Look::Unsupported),
+            (Phase::NotPlayable, Look::Unsupported),
             (Phase::Silent("no source".into()), Look::NoSource),
             (Phase::Stopped, Look::Stopped),
             (Phase::Fault, Look::Fault),

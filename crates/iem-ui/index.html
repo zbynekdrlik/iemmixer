@@ -5,9 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>IEM Mixer</title>
     <link data-trunk rel="css" href="style.css" />
-    <!-- data-integrity="none": Chrome ignores `integrity` on the `as="fetch"`
-         WASM preload and warns in the console (crbug.com/981419); the assets
-         are same-origin, so SRI adds nothing here. -->
+    <!-- data-integrity="none": a browser warns about it on the programs that
+         are loaded ahead, and all comes from the same server. -->
     <link data-trunk rel="rust" href="Cargo.toml" data-wasm-opt="0" data-integrity="none" />
     <link data-trunk rel="copy-file" href="manifest.json" />
     <link data-trunk rel="copy-file" href="sw.js" />
@@ -24,53 +23,58 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <style>
+        /* The shell until the app runs, in the tones of wstack's look, which
+           comes with the app. */
+        .shell {
+            position: fixed; inset: 0;
+            background: #090913; color: #efeff5;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            z-index: 9999;
+        }
+        .shell[hidden] { display: none; }
+        .shell h1 {
+            font-size: 1.2rem; letter-spacing: 0.15em;
+            margin-bottom: 2rem; text-transform: uppercase;
+        }
+        .shell p {
+            max-width: 20rem; padding: 0 1rem;
+            text-align: center; line-height: 1.5;
+        }
+        .shell button {
+            margin-top: 1rem; padding: 0.6rem 1.6rem;
+            border: 0; border-radius: 6px;
+            background: #4bcfc4; color: #001917;
+            font: inherit; font-weight: 600; cursor: pointer;
+        }
+        .shell-spinner {
+            width: 40px; height: 40px;
+            border: 3px solid rgba(255,255,255,0.15);
+            border-top-color: #4bcfc4;
+            border-radius: 50%;
+            animation: shell-spin 0.8s linear infinite;
+        }
+        .shell-member {
+            margin-top: 1rem; font-size: 0.9rem; opacity: 0.7;
+        }
+        @keyframes shell-spin { to { transform: rotate(360deg); } }
+    </style>
 </head>
 <body>
     <noscript>This app requires JavaScript and WebAssembly to run.</noscript>
-    <div id="app-shell">
-        <style>
-            /* The tones of wstack's look, which comes with the app. */
-            #app-shell {
-                position: fixed; inset: 0;
-                background: #090913; color: #efeff5;
-                display: flex; flex-direction: column;
-                align-items: center; justify-content: center;
-                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-                z-index: 9999;
-            }
-            #app-shell h1 {
-                font-size: 1.2rem; letter-spacing: 0.15em;
-                margin-bottom: 2rem; text-transform: uppercase;
-            }
-            .shell-spinner {
-                width: 40px; height: 40px;
-                border: 3px solid rgba(255,255,255,0.15);
-                border-top-color: #4bcfc4;
-                border-radius: 50%;
-                animation: shell-spin 0.8s linear infinite;
-            }
-            .shell-member {
-                margin-top: 1rem; font-size: 0.9rem; opacity: 0.7;
-            }
-            .shell-error {
-                max-width: 20rem; padding: 0 1rem;
-                text-align: center; line-height: 1.5;
-            }
-            .shell-error button {
-                margin-top: 1rem; padding: 0.6rem 1.6rem;
-                border: 0; border-radius: 6px;
-                background: #4bcfc4; color: #001917;
-                font: inherit; font-weight: 600; cursor: pointer;
-            }
-            @keyframes shell-spin { to { transform: rotate(360deg); } }
-        </style>
+    <!-- What stands here until the app runs: `loading`, or `failed` when it did
+         not come. The loader (Trunk.toml) takes them away. -->
+    <div class="shell" id="loading">
         <h1>IEM Mixer</h1>
         <div class="shell-spinner"></div>
         <div class="shell-member" id="shell-member-name"></div>
-        <div class="shell-error" id="shell-error" data-testid="load-error" hidden>
-            <p>The mixer did not load.<br />Make sure your phone is on the band WiFi network.</p>
-            <button type="button" id="shell-retry">Try Again</button>
-        </div>
+    </div>
+    <div class="shell" id="failed" data-testid="load-error" hidden>
+        <h1>IEM Mixer</h1>
+        <p>The mixer did not load.<br />Make sure your phone is on the band WiFi network.</p>
+        <button type="button" onclick="location.reload()">Try Again</button>
     </div>
     <script>
     if ('serviceWorker' in navigator) {
@@ -87,19 +91,6 @@
                 'Loading ' + page + '\u2019s mixer\u2026';
         }
     })();
-    // The app's code did not arrive (the loader in Trunk.toml calls this: the
-    // WiFi dropped, or the page was left while it loaded). The shell says so
-    // and offers a reload instead of spinning forever; a log line, not an
-    // error: the page shows the failure itself.
-    window.iemLoadFailed = function (error) {
-        console.log('[load] the app did not load: ' + error);
-        document.querySelector('#app-shell .shell-spinner').hidden = true;
-        document.getElementById('shell-member-name').hidden = true;
-        document.getElementById('shell-error').hidden = false;
-    };
-    document.getElementById('shell-retry').addEventListener('click', function () {
-        location.reload();
-    });
     </script>
 </body>
 </html>

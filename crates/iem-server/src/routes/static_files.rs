@@ -1,111 +1,59 @@
-//! The UI's files, embedded at build time: the SPA's index for its routes,
-//! the assets with their cache rules.
+//! The UI's files, embedded at build time. What kind each one is and how long
+//! a browser keeps it says `wstack-page`; here is what only this page has.
+
+use std::borrow::Cow;
 
 use axum::{
     Router,
-    body::Body,
-    extract::Path,
-    http::{StatusCode, header},
+    extract::Request,
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
-use rust_embed::RustEmbed;
 
 use crate::{AppState, Assets};
 
-/// Static file routes (WASM assets)
+/// The UI's files, and its index for the addresses that only the UI knows.
 pub fn static_routes() -> Router<AppState> {
     Router::new()
-        // Serve index.html for SPA routes
-        .route("/", get(serve_index))
-        .route("/login", get(serve_index))
-        // Browsers ask /favicon.ico for a page without its own icon link (#10).
-        .route("/favicon.ico", get(serve_favicon))
-        // Serve static assets
-        .route("/assets/{*path}", get(serve_asset))
-        // Catch-all: serve files or SPA index for member routes
-        .route("/{*path}", get(serve_spa_route))
+        .route("/", get(serve))
+        .route("/{*path}", get(serve))
 }
 
-/// Serve index.html
-async fn serve_index() -> impl IntoResponse {
-    serve_embedded_file("index.html")
+fn files(name: &str) -> Option<Cow<'static, [u8]>> {
+    Assets::get(name).map(|file| file.data)
 }
 
-/// The app icon at /favicon.ico (a PNG; every current browser takes one there).
-async fn serve_favicon() -> impl IntoResponse {
-    serve_embedded_file("icon-192.png")
-}
-
-/// Serve index.html for SPA routes or static files
-async fn serve_spa_route(Path(path): Path<String>) -> Response {
-    // Check if it looks like a file request (has extension)
-    if path.contains('.') {
-        serve_embedded_file(&path)
-    } else {
-        // SPA route - serve index.html
-        serve_embedded_file("index.html")
+/// The file that answers `path`, where the address does not name it.
+pub(super) fn file_for(path: &str) -> Option<&'static str> {
+    match path {
+        // Browsers ask for it for a page without an icon link of its own
+        // (#10); every current one takes a PNG there.
+        "/favicon.ico" => Some("icon-192.png"),
+        // `/login`, `/<member>`: a file has an ending.
+        _ if !path.contains('.') => Some("index.html"),
+        _ => None,
     }
 }
 
-/// Serve an asset from /assets/
-async fn serve_asset(Path(path): Path<String>) -> impl IntoResponse {
-    serve_embedded_file(&format!("assets/{}", path))
-}
-
-/// Check if a filename contains a content hash (12+ contiguous hex chars).
-/// Content-hashed files are safe for immutable long-term caching.
-/// Files without content hashes (e.g. snippets/*/player.js) must not
-/// be cached, as CDN caches stale content causing SRI hash mismatches.
-pub(super) fn has_content_hash(path: &str) -> bool {
-    let filename = path.rsplit('/').next().unwrap_or(path);
-    filename.len() >= 12
-        && filename
-            .as_bytes()
-            .windows(12)
-            .any(|w| w.iter().all(|b| b.is_ascii_hexdigit()))
-}
-
-/// Serve an embedded file
-fn serve_embedded_file(path: &str) -> Response {
-    // Try exact path first
-    if let Some(file) = <Assets as RustEmbed>::get(path) {
-        let mime = mime_guess::from_path(path)
-            .first_or_octet_stream()
-            .to_string();
-
-        let cache_control = if has_content_hash(path) {
-            "public, max-age=31536000, immutable"
-        } else {
-            "no-cache, must-revalidate"
-        };
-
-        let mut resp = Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::CACHE_CONTROL, cache_control);
-
-        // Service worker must never be cached by CDN — stale sw.js breaks push notifications
-        if path == "sw.js" {
-            resp = resp.header("CDN-Cache-Control", "no-store");
-        }
-
-        return resp.body(Body::from(file.data.into_owned())).unwrap();
+async fn serve(request: Request) -> Response {
+    let path = request.uri().path();
+    let answer = match file_for(path) {
+        Some(name) => wstack_page::file(files, name, &request),
+        None => wstack_page::answer(files, &request),
+    };
+    let Some(mut answer) = answer else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    let headers = answer.headers_mut();
+    if path == "/sw.js" {
+        // An old worker in the CDN breaks the push notifications.
+        headers.insert("cdn-cache-control", HeaderValue::from_static("no-store"));
     }
-
-    // Try with .html extension
-    let html_path = format!("{}.html", path);
-    if let Some(file) = <Assets as RustEmbed>::get(&html_path) {
-        return Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, "text/html")
-            .body(Body::from(file.data.into_owned()))
-            .unwrap();
+    if path.ends_with(".mp3") && headers.contains_key(header::CONTENT_TYPE) {
+        // `wstack-page` does not know it, and with our `nosniff` a browser
+        // believes what it is told.
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/mpeg"));
     }
-
-    // 404
-    Response::builder()
-        .status(StatusCode::NOT_FOUND)
-        .body(Body::from("Not found"))
-        .unwrap()
+    answer
 }
