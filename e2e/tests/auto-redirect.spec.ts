@@ -1,5 +1,5 @@
 import { test, expect, Page } from "./support/fixtures";
-import { signIn } from "./support/session";
+import { appRuns, signIn } from "./support/session";
 
 async function firstMember(page: Page): Promise<string> {
   const members = (await (await page.request.get("/api/members")).json()) as Array<{ id: string }>;
@@ -55,6 +55,7 @@ test.describe("Auto-redirect of whoever is in (#84)", () => {
     }) => {
       const first = await firstMember(page);
       await page.goto("/");
+      await appRuns(page);
       await keepOldToken(page, remembered === "engineer" ? "engineer" : first);
       await page.goto("/");
       await staysOnTheGrid(page);
@@ -69,6 +70,7 @@ test.describe("Auto-redirect of whoever is in (#84)", () => {
 
   test("an old token opened directly on a mixer → login for that member, no socket", async ({ page }) => {
     await page.goto("/");
+    await appRuns(page);
     await keepOldToken(page, "member1");
     const sockets: string[] = [];
     page.on("websocket", (ws) => sockets.push(ws.url()));

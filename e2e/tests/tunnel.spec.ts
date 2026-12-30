@@ -1,7 +1,7 @@
 import { createServer, Server } from "node:http";
 import type { WebSocketRoute } from "@playwright/test";
 import { test, expect, Page } from "./support/fixtures";
-import { login, putIn } from "./support/session";
+import { appRuns, login, putIn } from "./support/session";
 
 // Internet access (the Cloudflare tunnel, reaperiem#202): the server polls
 // cloudflared's /ready every 30 s and pushes TunnelStatus (also
@@ -79,6 +79,7 @@ async function openAt(
   await page.goto(`${origin}/`);
   await page.evaluate(() => sessionStorage.setItem("iem_redirected", "1"));
   await putIn(page, auth, opts.origin);
+  await appRuns(page);
   await page.goto(`${origin}/${opts.path ?? member}`);
   await expect(page.getByTestId("global-volume-fader")).toBeVisible({ timeout: 15_000 });
 }
@@ -88,6 +89,7 @@ test.describe("Tunnel status while cloudflared is absent", () => {
 
   test("the engineer's indicator shows the state /api/tunnel reports", async ({ page }) => {
     await page.goto("/");
+    await appRuns(page);
     const first = await tunnelStatus(page);
     expect(first.state).toBe("Down");
     expect(first.ready_connections).toBe(0);
@@ -178,6 +180,7 @@ test.describe("Tunnel status with a ready cloudflared", () => {
   test("the engineer's header shows Vonkajší prístup: OK matching /api/tunnel", async ({ page }) => {
     const frames = tunnelFrames(page);
     await page.goto("/");
+    await appRuns(page);
     const status = await tunnelOk(page);
     expect(status.ready_connections).toBe(4);
     expect(typeof status.since_secs).toBe("number");
@@ -196,6 +199,7 @@ test.describe("Tunnel status with a ready cloudflared", () => {
   test("a member's page shows no banner and no indicator while Ok", async ({ page }) => {
     const frames = tunnelFrames(page);
     await page.goto("/");
+    await appRuns(page);
     await tunnelOk(page);
     await openAt(page, "member9");
     // Absence counts only once the status arrived.
@@ -208,6 +212,7 @@ test.describe("Tunnel status with a ready cloudflared", () => {
   test("on a member's page the engineer's indicator shows OK, and no banner", async ({ page }) => {
     const frames = tunnelFrames(page);
     await page.goto("/");
+    await appRuns(page);
     await tunnelOk(page);
     await openAt(page, "engineer", { engineer: true, path: "member9" });
     await expect.poll(() => frames.length).toBeGreaterThan(0);

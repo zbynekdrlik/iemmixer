@@ -1,6 +1,6 @@
 import { ENGINEER_PIN, MEMBER_PIN } from "./support/pins";
 import { test, expect } from "./support/fixtures";
-import { isSignedIn, login, openPage, tryLogin } from "./support/session";
+import { appRuns, isSignedIn, login, openPage, tryLogin } from "./support/session";
 import { upgradeStatus, wsBase } from "./support/wire";
 
 test.describe("Cross-member access prevention (#77)", () => {
@@ -195,6 +195,7 @@ test.describe("Cross-member access prevention (#77)", () => {
     page,
   }) => {
     await page.goto("/");
+    await appRuns(page);
 
     const membersResp = await page.request.get("/api/members");
     const members = await membersResp.json();
@@ -205,6 +206,7 @@ test.describe("Cross-member access prevention (#77)", () => {
 
     // Login as member A
     await openPage(page, memberA);
+    await appRuns(page);
 
     // Try to navigate to member B's mixer page
     await page.goto(`/${memberB}`);

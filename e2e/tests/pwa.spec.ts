@@ -173,6 +173,11 @@ test.describe("Service Worker — PWA with hashed asset caching", () => {
         const href = (el as HTMLLinkElement).href;
         if (trunkAsset.test(new URL(href).pathname)) urls.add(href);
       });
+      // The module's address is told to the loader (wstack-page, #201).
+      document.querySelectorAll<HTMLScriptElement>("script[data-wasm]").forEach((el) => {
+        const url = new URL(el.dataset.wasm!, location.href);
+        if (trunkAsset.test(url.pathname)) urls.add(url.href);
+      });
       // Best-effort refetch — failures don't stop the test (the SW
       // intercept itself is what matters; cache.put inside the SW does
       // the work).

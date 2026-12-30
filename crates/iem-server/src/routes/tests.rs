@@ -1,4 +1,4 @@
-//! The routes' unit tests: private IPs, network mode, content hashes and the push gate.
+//! The routes' unit tests: private IPs, network mode, the UI's files and the push gate.
 
 use super::*;
 use axum::http::header;

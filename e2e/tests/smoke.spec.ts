@@ -1,7 +1,7 @@
 import { ENGINEER_PIN, MEMBER_PIN } from "./support/pins";
 import { test, expect } from "./support/fixtures";
 import { back, isReady } from "./support/pin-page";
-import { tryLogin } from "./support/session";
+import { appRuns, tryLogin } from "./support/session";
 
 
 test.describe("Smoke Tests - Must All Pass", () => {
@@ -65,6 +65,7 @@ test.describe("Smoke Tests - Must All Pass", () => {
     // One segment is a member route to the router; without a login the app
     // takes it to the login.
     const single = await page.goto("/unknown-route-12345");
+    await appRuns(page);
     expect(single?.status()).toBe(200);
     expect(single?.headers()["content-type"]).toContain("text/html");
     await isReady(page);
