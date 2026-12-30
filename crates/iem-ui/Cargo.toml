@@ -100,11 +100,11 @@ js-sys = "0.3"
 # HTTP requests from WASM
 gloo-net = "0.6"
 # Login, logout and who is in
-wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.1", features = ["page"] }
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.2", features = ["page"] }
 # Listening: the player with its limiter, and when it plays; the button is ours
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.1", features = ["play"] }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.2", features = ["play"] }
 # The login page, how a level falls and how a control's way is shared
-wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.1", features = ["page"] }
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.2", features = ["page"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 futures-channel = "0.3"
 gloo-timers = { version = "0.3", features = ["futures"] }

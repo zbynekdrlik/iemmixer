@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use axum::{
     Router,
     extract::Request,
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -45,15 +45,10 @@ async fn serve(request: Request) -> Response {
     let Some(mut answer) = answer else {
         return (StatusCode::NOT_FOUND, "Not found").into_response();
     };
-    let headers = answer.headers_mut();
     if path == "/sw.js" {
         // An old worker in the CDN breaks the push notifications.
-        headers.insert("cdn-cache-control", HeaderValue::from_static("no-store"));
-    }
-    if path.ends_with(".mp3") && headers.contains_key(header::CONTENT_TYPE) {
-        // `wstack-page` does not know it, and with our `nosniff` a browser
-        // believes what it is told.
-        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/mpeg"));
+        let never = HeaderValue::from_static("no-store");
+        answer.headers_mut().insert("cdn-cache-control", never);
     }
     answer
 }
