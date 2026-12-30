@@ -55,6 +55,14 @@ export async function isSignedIn(page: Page): Promise<boolean> {
 }
 
 /**
+ * Waits until the app runs. A page that is left while its code still comes
+ * has the loader's "the page did not load" in the console (#201).
+ */
+export async function appRuns(page: Page): Promise<void> {
+  await expect(page.locator("#loading")).toHaveCount(0, { timeout: 15_000 });
+}
+
+/**
  * Signs in as `member` and opens the page `path` (default: the member's own
  * page), whatever it then shows (a person who does not play in the band that
  * plays gets the notice, #58).
@@ -67,6 +75,7 @@ export async function openPage(
   await page.goto("/");
   await page.evaluate(() => sessionStorage.setItem("iem_redirected", "1"));
   const auth = await signIn(page, member, opts.engineer ?? false);
+  await appRuns(page);
   await page.goto(`/${opts.path ?? member}`);
   return auth;
 }
