@@ -25,8 +25,8 @@ the serving box, the same name would be a second device the band's receivers
 can resolve. Taking the band over is a separate step
 (the cookbook, section 6).
 
-A fresh box's provision exits 1 by design: verify_box.py names `units` and
-`napi` until the first deploy. Only those two are let through.
+A fresh box's provision exits 1 by design: verify_box.py names `units` until
+the first deploy. Only that one, and a root not yet protected, are let through.
 
 **`iempc gen3-drift`** (dev time, locked; reads only): the box against this
 checkout. Files by sha256, the build (a commit after it that changes no crate
@@ -65,7 +65,7 @@ REBOOT = "sudo -n systemctl reboot"
 HEALTH = "/opt/iemmixer/bin/iem-dante-dev health"
 BOOT_ID = "cat /proc/sys/kernel/random/boot_id"
 ROUTE = "ip -o -4 route show default"
-ENABLED = ("iem-engine", "iem-server", "iem-napi", "dantesync", "dmdns")
+ENABLED = ("iem-engine", "iem-server", "dstack-box", "dantesync", "dmdns")
 VERSIONS = (("dantesync", "dantesync --version", "GEN3_DANTESYNC_VERSION"),
             ("dmdns", "dmdns --version", "GEN3_DMDNS_VERSION"),
             ("cloudflared", "cloudflared --version", "GEN3_CLOUDFLARED_VERSION"))
@@ -78,12 +78,9 @@ CHECKOUT_FILES = {
     "/etc/systemd/system/iem-restart-alarm@.service": "iem-restart-alarm@.service",
     "/etc/systemd/system/iem.slice": "iem.slice",
     "/etc/systemd/system/iem-tunnel.service": "iem-tunnel.service",
-    "/etc/systemd/system/iem-napi.service": "iem-napi.service",
-    "/etc/systemd/system/iem-mdns-cap.service": "iem-mdns-cap.service",
-    "/etc/iemmixer/dante-mdns-cap.nft": "dante-mdns-cap.nft",
+    # The release of dstack's dante-box provision set the box up with (#210).
+    "/etc/iemmixer/dante-box.ref": "dante-box.ref",
     "/etc/systemd/system/dmdns.service": "dmdns.service",
-    "/usr/local/lib/iemmixer/napi-priority": "napi-priority",
-    "/usr/local/lib/iemmixer/nic-standard-apply": "nic-standard-apply",
     "/opt/iemmixer/lib/band_receive.py": "band_receive.py",
     "/opt/iemmixer/lib/band_send.py": "band_send.py",
     # The template the box's sudoers was rendered from: provision leaves it in its stage.
@@ -100,8 +97,9 @@ BACK_S = 300
 HEALTHY_S = 60
 PROBE_S = 3
 SSH_LOST = 255
-# verify_box.py's checks a box no deploy has reached fails, by design.
-BEFORE_DEPLOY = {"units", "napi"}
+# verify_box.py's words a box no deploy has reached is without, by design: the
+# stack's units, and the read-only root, which takes a reboot.
+BEFORE_DEPLOY = {"units", "root_protected"}
 STAMP = re.compile(r"[0-9]{8}T[0-9]{6}")
 # The nightly backups kept (#72): about 0.8 MB of the band's secrets each; older stamps are deleted.
 KEEP_BACKUPS = 30
@@ -277,9 +275,9 @@ def stop_stack(ip, host: str) -> None:
         raise ip.StepError(f"ssh to the new box failed: {tail(err)}")
 
 
-def provision(ctx, ip, s: dict[str, str], host: str) -> None:
-    words = ["bash", str(GEN3 / "provision.sh"), "--host", host, "--ntp-from", s["GEN3_DANTESYNC_CONFIG"],
-             "--band-roster", s["GEN3_ROSTER_FILE"]]
+def provision(ctx, ip, s: dict[str, str], host: str, iface: str) -> None:
+    words = ["bash", str(GEN3 / "provision.sh"), "--host", host, "--iface", iface, "--ntp-from",
+             s["GEN3_DANTESYNC_CONFIG"], "--band-roster", s["GEN3_ROSTER_FILE"]]
     try:
         ip.guarded(words, "", PROVISION_S, ctx.watch(abandon=False), env=deploy.deploy_env(ip))
     except ip.StillRunning:
@@ -410,6 +408,7 @@ def run_new_box(ctx, ip) -> int:
     clean_checkout(ip, sha)
     machine = machine_name(ip, s["GEN3_DANTESYNC_CONFIG"])
     stored = load_backup(ip, backups(ip), args.from_backup) if args.from_backup else None
+    iface = interface(ip, args, host)
     say("gen3-new-box: dantesync")
     install(ctx, ip, "install-dantesync.sh", ["--host", host, "--version", s["GEN3_DANTESYNC_VERSION"], "--sha256",
                                               s["GEN3_DANTESYNC_SHA256"], "--config", s["GEN3_DANTESYNC_CONFIG"]])
@@ -418,10 +417,10 @@ def run_new_box(ctx, ip) -> int:
                                           s["GEN3_DMDNS_SHA256"], "--machine", machine])
     say("gen3-new-box: provision")
     stop_stack(ip, host)
-    provision(ctx, ip, s, host)
+    provision(ctx, ip, s, host, iface)
     rebooted = reboot_once(ctx, ip, host)
     say("gen3-new-box: deploy")
-    deploy_new(ctx, ip, s, host, sha, bundle, interface(ip, args, host))
+    deploy_new(ctx, ip, s, host, sha, bundle, iface)
     say("gen3-new-box: the band's data")
     if stored:
         raw, manifest, value = stored

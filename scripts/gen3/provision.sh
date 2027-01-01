@@ -5,7 +5,8 @@ set -euo pipefail
 # Provisions the Gen 3 box from the dev box, then checks it (#72 phase D;
 # .claude/rules/gen3.md):
 #
-#   provision.sh --host <user@host> --ntp-from <iemmixer-ops/site/gen3-dantesync.json>
+#   provision.sh --host <user@host> --iface <the box's Dante card>
+#                --ntp-from <iemmixer-ops/site/gen3-dantesync.json>
 #                [--band-roster <iemmixer-ops/site/roster.toml>]
 #
 # - Dev time only: refused while the "ide event" flag exists
@@ -17,24 +18,21 @@ set -euo pipefail
 #   {member}), and with --band-roster the band roster's ids too, each once
 #   (the live gate mints a band member's token); no value is
 #   ever printed.
-# - dstack's NIC standard (#148): docs/nic-standard.json and
-#   tools/linux/nic-standard-check.py of zbynekdrlik/dstack at the tag
-#   scripts/gen3/nic-standard.ref pins (one line, vX.Y.Z), fetched with curl
-#   from $NIC_STANDARD_BASE/<tag>/ (default
-#   https://raw.githubusercontent.com/zbynekdrlik/dstack; a test seam) before
-#   anything is sent: the standard must be dstack-nic-standard/2 of version
-#   10 or later, the checker Python. dstack owns the values: a value we need
-#   changed is asked of dstack, never patched here.
+# - dstack's dante-box (#210), the set-up every Linux computer with Dante
+#   sound shares: the archive of the release scripts/gen3/dante-box.ref pins
+#   (one line, `vX.Y.Z <the archive's sha256>`), fetched with curl from
+#   $DANTE_BOX_BASE/<tag>/ (default dstack's releases; with DANTE_BOX_REF a
+#   test seam) and compared with that sha256 before anything is sent. dstack
+#   owns the values: one we need changed is asked of dstack, never patched here.
 # - On the box: `id -un` (the admin user, the sudo rule's; never root) and
 #   `systemctl is-active iem-server iem-engine iem-dante`: a unit of the stack
 #   that is not inactive or failed refuses the run before anything is copied
 #   (provision never touches a running stack).
 # - One scp into ~/.cache/iem-gen3-provision (overwritten, never deleted):
-#   provision-root.sh, sudo-lines.txt, iem-napi.service, napi-priority,
-#   iem-mdns-cap.service, dante-mdns-cap.nft, nic-standard-apply, the fetched
-#   nic-standard.json and nic-standard-check.py and the two values as files (ntp-server, roster-ids); then
+#   provision-root.sh, sudo-lines.txt, the archive as dante-box.tar.gz, its
+#   pin and the two values as files (ntp-server, roster-ids); then
 #   `sudo -n bash .cache/iem-gen3-provision/provision-root.sh --admin <user>
-#   --ntp-file ... --roster-file ...`, the steps' lines on stdout. That call
+#   --ntp-file ... --roster-file ... --iface ...`, the steps' lines on stdout. That call
 #   runs on the admin's own passwordless rule (phase D's test box; the rule
 #   provision writes from sudo-lines.txt becomes the only one at phase G), so
 #   it has no line in sudo-lines.txt.
@@ -42,8 +40,7 @@ set -euo pipefail
 #   there): its line is printed, and its exit is this script's (0 only when
 #   every check passes; each failing check is named on stderr). Before the
 #   first phase D deploy verify names `units` (phase C's units, or none, until
-#   deploy.sh installs the service user's) and, on a box no deploy has
-#   written the Dante interface on, `napi`.
+#   deploy.sh installs the service user's).
 #
 # Any failure stops the script: exit 1, 2 for its command line. Site values
 # (host, user, NTP server, interface) come only from the arguments and the
@@ -51,12 +48,11 @@ set -euo pipefail
 
 STAGE=.cache/iem-gen3-provision
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
-FILES=(provision-root.sh sudo-lines.txt iem-napi.service napi-priority iem-mdns-cap.service dante-mdns-cap.nft
-  nic-standard-apply)
+FILES=(provision-root.sh sudo-lines.txt)
 # The hard-cut layout (#155), from hardcut/: harden-root.sh runs after
 # provision-root.sh.
 HARDCUT_FILES=(harden-root.sh iem-root iem-root-once.service repart-hook repart-premount)
-NIC_STANDARD_BASE="${NIC_STANDARD_BASE:-https://raw.githubusercontent.com/zbynekdrlik/dstack}"
+DANTE_BOX_BASE="${DANTE_BOX_BASE:-https://github.com/zbynekdrlik/dstack/releases/download}"
 
 die() {
   echo "provision.sh: $*" >&2
@@ -65,7 +61,7 @@ die() {
 
 usage() {
   echo "provision.sh: $*" >&2
-  echo "usage: provision.sh --host <user@host> --ntp-from <the ops dantesync config> [--band-roster <the ops roster>]" >&2
+  echo "usage: provision.sh --host <user@host> --iface <the Dante card> --ntp-from <the ops dantesync config> [--band-roster <the ops roster>]" >&2
   exit 2
 }
 
@@ -73,13 +69,14 @@ on_box() {
   ssh "${SSH_OPTS[@]}" "$host" "$@"
 }
 
-host="" ntp_from="" band_roster=""
+host="" iface="" ntp_from="" band_roster=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --host | --ntp-from | --band-roster)
+    --host | --iface | --ntp-from | --band-roster)
       [ $# -ge 2 ] || usage "$1 needs a value"
       case "$1" in
         --host) host="$2" ;;
+        --iface) iface="$2" ;;
         --ntp-from) ntp_from="$2" ;;
         --band-roster) band_roster="$2" ;;
       esac
@@ -89,8 +86,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$host" ] || usage "--host is missing"
+[ -n "$iface" ] || usage "--iface is missing"
 [ -n "$ntp_from" ] || usage "--ntp-from is missing"
 case "$host" in -*) usage "--host must be an ssh destination, not an option" ;; esac
+[[ "$iface" =~ ^[A-Za-z0-9_.-]{1,15}$ ]] || usage "--iface is not an interface name"
 [ -f "$ntp_from" ] || usage "--ntp-from is not a file"
 [ -z "$band_roster" ] || [ -f "$band_roster" ] || usage "--band-roster is not a file"
 
@@ -104,6 +103,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 roster="$repo/config/test-roster.toml"
 verify="$here/verify_box.py"
+ref="${DANTE_BOX_REF:-$here/dante-box.ref}"
 for name in "${FILES[@]}"; do
   [ -f "$here/$name" ] || die "$here/$name is missing"
 done
@@ -111,7 +111,7 @@ for name in "${HARDCUT_FILES[@]}"; do
   [ -f "$here/hardcut/$name" ] || die "$here/hardcut/$name is missing"
 done
 [ -f "$verify" ] || die "$verify is missing"
-[ -f "$here/nic-standard.ref" ] || die "$here/nic-standard.ref is missing"
+[ -f "$ref" ] || die "$ref is missing"
 [ -f "$roster" ] || die "$roster is missing"
 
 work="$(mktemp -d)"
@@ -155,35 +155,16 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
 PY
   die "the test roster or --band-roster: its [[people]] ids could not be read"
 
-# dstack's NIC standard and its checker at the pinned tag.
-tag="$(cat -- "$here/nic-standard.ref")"
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "nic-standard.ref is not one dstack tag (vX.Y.Z): nothing was sent"
-for path in docs/nic-standard.json tools/linux/nic-standard-check.py; do
-  curl -fsSL --proto '=https,file' --max-time 30 -o "$work/${path##*/}" "$NIC_STANDARD_BASE/$tag/$path" ||
-    die "dstack's $path could not be fetched at $tag: nothing was sent"
-done
-why="$(python3 -I - "$work/nic-standard.json" "$work/nic-standard-check.py" << 'PY'
-import ast, json, sys
-try:
-    with open(sys.argv[1], encoding="utf-8") as f:
-        std = json.load(f)
-    ok = (isinstance(std, dict) and std.get("schema") == "dstack-nic-standard/2"
-          and isinstance(std.get("version"), int) and std["version"] >= 10)
-except ValueError:
-    ok = False
-if not ok:
-    print("nic-standard.json is not dstack's NIC standard (dstack-nic-standard/2, version 10 or later)")
-    sys.exit(0)
-try:
-    with open(sys.argv[2], encoding="utf-8") as f:
-        ast.parse(f.read())
-except (SyntaxError, ValueError):
-    print("nic-standard-check.py is not Python")
-    sys.exit(0)
-print("")
-PY
-)" || die "the fetched NIC standard could not be read (python3 above): nothing was sent"
-[ -z "$why" ] || die "dstack's $why at $tag: nothing was sent"
+# dstack's dante-box, the pinned release.
+pin="$(cat -- "$ref")"
+[[ "$pin" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\ [0-9a-f]{64}$ ]] ||
+  die "dante-box.ref is not one line '<tag> <sha256>': nothing was sent"
+tag="${pin% *}"
+curl -fsSL --proto '=https,file' --max-time 60 -o "$work/dante-box.tar.gz" "$DANTE_BOX_BASE/$tag/dante-box-$tag.tar.gz" ||
+  die "dstack's dante-box could not be fetched at $tag: nothing was sent"
+[ "$(sha256sum < "$work/dante-box.tar.gz")" = "${pin#* }  -" ] ||
+  die "dstack's dante-box archive at $tag is not the one dante-box.ref pins: nothing was sent"
+printf '%s\n' "$pin" > "$work/dante-box.ref"
 
 # The admin user (never printed) and the stack's state.
 admin="$(on_box id -un)" || die "ssh to the box failed (id -un): nothing was sent"
@@ -211,12 +192,12 @@ done
 for name in "${HARDCUT_FILES[@]}"; do
   sources+=("$here/hardcut/$name")
 done
-scp -q "${SSH_OPTS[@]}" "${sources[@]}" "$work/nic-standard.json" "$work/nic-standard-check.py" \
+scp -q "${SSH_OPTS[@]}" "${sources[@]}" "$work/dante-box.tar.gz" "$work/dante-box.ref" \
   "$work/ntp-server" "$work/roster-ids" "$host:$STAGE/"
 echo "provision.sh: copied to the box's ~/$STAGE"
 
 refuse_event "copied to ~/$STAGE, nothing changed on the box"
-on_box "sudo -n bash $STAGE/provision-root.sh --admin $admin --ntp-file $STAGE/ntp-server --roster-file $STAGE/roster-ids" ||
+on_box "sudo -n bash $STAGE/provision-root.sh --admin $admin --ntp-file $STAGE/ntp-server --roster-file $STAGE/roster-ids --iface $iface" ||
   die "provision-root.sh failed on the box (above): the steps before it stay as they are; run provision again once the cause is fixed"
 # The hard-cut layout (#155): the data partition, the read-only root. A step
 # that needs a reboot says so (`reboot:` lines); provision runs again after it.

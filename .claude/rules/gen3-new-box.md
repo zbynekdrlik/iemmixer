@@ -8,7 +8,7 @@ paths:
   - "scripts/gen3/dmdns.service"
   - "scripts/gen3/install-cloudflared.sh"
   - "scripts/gen3/deploy.sh"
-  - "scripts/gen3/napi-priority"
+  - "scripts/gen3/dante-box.ref"
   - "scripts/gen3/hardcut/**"
   - "scripts/gen3/test_hardcut.py"
 ---
@@ -31,7 +31,7 @@ Everything below was worked out on the first box (Intel N100, 4 cores, Realtek r
 
 - x86-64 with **at least 4 and at most 32 CPUs** (`nproc --all`): provisioning isolates the last three for the engine and refuses anything else.
 - A wired NIC on the band's Dante network, its link up at 1 Gbit/s. The r8169 holds phase F's timing on the realtime kernel; an Intel i210/i225/i226 is the upgrade path only if a measurement shows the NIC is the limit (owner: buy nothing unless a measurement says so).
-- No screen needed. The display GPU stays out of runtime suspend (provision's `display` step): the i915 driver polls a screenless box's outputs while its GPU is suspended, each poll wakes it, and that wake held the NIC's core for 0.4–2 ms (245–637 RX packets a flow late in 30 minutes, 2026-10-28). Kept awake, no poll runs (2026-11-10).
+- No screen needed. The display GPU stays out of runtime suspend (dstack's `dante-box`): the i915 driver polls a screenless box's outputs while its GPU is suspended, each poll wakes it, and that wake held the NIC's core for 0.4–2 ms (245–637 RX packets a flow late in 30 minutes, 2026-10-28). Kept awake, no poll runs (2026-11-10).
 
 ## 1. The operating system
 
@@ -48,18 +48,11 @@ The box's one Dante mDNS process is dstack's hub (#179, dstack#612): `scripts/ge
 
 ## 3. Provisioning, then one reboot
 
-`scripts/gen3/provision.sh --host <user@host> --ntp-from <ops>/site/gen3-dantesync.json --band-roster <ops>/site/roster.toml` (stack stopped; `--band-roster` puts the band's ids into the sudo rule's `{member}` beside the test roster's: the live gate mints a band member's token). It does, idempotently, with a read-back and `verify_box.py` at the end:
+`scripts/gen3/provision.sh --host <user@host> --iface <the Dante card> --ntp-from <ops>/site/gen3-dantesync.json --band-roster <ops>/site/roster.toml` (stack stopped; `--band-roster` puts the band's ids into the sudo rule's `{member}` beside the test roster's: the live gate mints a band member's token). It does, idempotently, with a read-back and `verify_box.py` at the end:
 
 - service user `iemmixer`, folders, state ownership, the PIN pepper credential (`systemd-creds`, never in clear);
-- journald on disk; apt: kernel meta packages held, unattended upgrades masked; sleep masked; swap;
-- dantesync as the only clock;
-- **`realtime`:** `linux-image-realtime` (Ubuntu's PREEMPT_RT, in the normal archive) as grub's saved default, the generic kernel kept as a menu entry; the kernel command line isolates the last three CPUs, one each for the pump, RX and TX (`isolcpus=domain,managed_irq`, `nohz_full`, `rcu_nocbs`, `irqaffinity` on the rest); unbound kernel work off them (tmpfiles); `update-grub` again whenever `grub.cfg` lacks the line or the entry. Check `/etc/default/grub.d/*.cfg` sets neither key (it would win);
+- **dstack's `dante-box` (#210, the release `scripts/gen3/dante-box.ref` pins):** what every Linux computer with Dante sound needs, set and checked by one shared tool: the journal, the realtime kernel with the last three CPUs kept free (one each for the pump, RX and TX), no upgrades by themselves, no sleep, swap, dantesync as the only clock, the display chip awake, the mDNS cap, and at every boot (`dstack-box.service`) the card's packet priority and interrupts on CPU 0, 100 Mbit/s for everything that is neither PTP nor sent past the queue, the NIC standard and the idle states. Its steps and the reasons: dstack `docs/linux-box.md`; the lines of a failing step: `sudo python3 -I -B /usr/local/lib/dstack/dante-box check` on the box. A chip without an entry in the NIC standard fails until dstack measures and adds it. Judge a card by a receiver's Latency tab, not by the box's counters;
 - **CPU 0 is shared by everything that is not audio** (the NIC, dantesync, the server, the tunnel, every login), and with all transmitters on it is only 30 to 45 % idle. A login fills it for up to a second, which froze the listen and the meters (#171). So the stack runs in `iem.slice` (`CPUWeight=1000`, installed by the deploy); a new unit or gate client that must keep going through a login names `Slice=iem.slice` too. The tunnel's unit comes from `install-cloudflared.sh`, which does not write the read-only root: run it before a deploy (whose persist copies every unit), then restart `iem-tunnel`. Judge the box with the FOH card's flow on: without it CPU 0 has room and the fault does not show.
-- **`nic-standard`:** dstack's NIC standard (pinned by tag in `scripts/gen3/nic-standard.ref`, #148) on every wired NIC, up or down: **EEE off**, pause off, TSO/GSO off (the `low_latency` profile) and the chip's other values, each set only when it differs, at provision and at every boot (`iem-napi.service`); a new chip without an entry in the standard fails verify until dstack measures and adds it;
-- **`napi`:** the Dante NIC's packet priority at every boot (`iem-napi.service`): threaded NAPI at SCHED_FIFO 60 on core 0, its interrupt on core 0 (it waits up to 20 s for the interface to be opened);
-- **`napi` also shapes the Dante interface** (`iem-napi.service`): root `prio` with `tbf` 100 Mbit on the non-audio bands, PTP (UDP 319/320) in the unlimited band; audio goes past the qdisc through AF_PACKET (`CAP_NET_RAW` on the engine). Without it 300 kB of TCP from the box read 650 µs at a receiver and no counter of ours saw it. Read a receiver's Latency tab, not the box's counters;
-- **`idle`:** C6, C8 and C10 off at every boot (a receiver read 490 µs against 240 µs with them on, no counter of ours sees it; the state numbers are the N100's);
-- **`display`:** a udev rule keeping every PCI display device out of runtime suspend (`power/control` on), applied now and at every boot; the old poll-off tmpfiles file removed;
 - `iem-dante.service` disabled at boot (the engine and the server are the deploy's to enable); the sudoers rule.
 
 Then reboot once (`# airuleset:destructive-ok <reason>` on the command) and run verify again: every check 1, `realtime_running` 1 (`uname -r` ends `-realtime`, `/sys/devices/system/cpu/isolated` the last three CPUs).
@@ -100,7 +93,7 @@ D = B + P + W = 16 + 24 + 16 = 56 samples; mic to ear with the rack's 24 is 80 s
 - The config refuses `tx_latency_ns` shorter than `tx_fpp_max` frames + `tx_margin_ns` + 50 µs.
 - `block` is 16 or 32 (left out: 32); 16 halves B (167 µs a block) and lets `work_margin` go down to 16, a W below the block is refused. Back to 32 is a config change and a restart, no build; a build before `block` refuses a config that has it.
 - `rx_fpp_override = { "<tx device>" = 8 }` (dstack 0.6.331, #175) asks one transmitter for its own frames per packet, 2 to 32, in place of `arc_rx_fpp`: for a card that drops single packets at 4 while its `playout_override` leaves room. A value above that playout is refused at the config check; a transmitter that refuses it gets its record's size (read `fpp` of its flow in `ctl status`). The key goes by the device name, so a rename needs the new one here too. A build before 3.3.11 refuses a config that has it: `--back` to such a build needs the key out first.
-- `tx_priority = 61` (dstack 0.6.333, #177): the TX thread takes the NIC's transmit lock itself, and a holder on CPU 0 is lifted only to the TX thread's priority; below the NAPI thread's 60 (`napi-priority`) a send waited up to 4.3 ms whenever ssh or the page sent, above it 26 µs. Keep it above that 60 when either changes, and at most the units' `LimitRTPRIO`. Read the engine's start line `runs SCHED_FIFO thread="TX thread" priority=61`. A build before 3.3.12 refuses a config that has the key: `--back` to such a build needs it out first.
+- `tx_priority = 61` (dstack 0.6.333, #177): the TX thread takes the NIC's transmit lock itself, and a holder on CPU 0 is lifted only to the TX thread's priority; below the NAPI thread's 60 a send waited up to 4.3 ms whenever ssh or the page sent, above it 26 µs. Keep it above that 60 when either changes, and at most the units' `LimitRTPRIO`. Read the engine's start line `runs SCHED_FIFO thread="TX thread" priority=61`. A build before 3.3.12 refuses a config that has the key: `--back` to such a build needs it out first.
 - On different hardware, prove the timing again before the band hears it (section 7): the values are measured, not universal.
 
 ## 5. Deploy
