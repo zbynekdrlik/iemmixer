@@ -226,13 +226,13 @@ test.describe("Service Worker — PWA with hashed asset caching", () => {
     const shown = await servedNotices(page, sources, [
       { title: "Guard", text: "one", tag: "iem-alarm-0000000000000001", stays: true },
       { title: "Zmena kapely", text: "Teraz hrá Youth band.", tag: "iem-lineup", stays: false },
-      {},
+      { type: "SOS", name: "Member 1" },
     ]);
     expect(shown).toEqual([
       { title: "Guard", body: "one", tag: "iem-alarm-0000000000000001", requireInteraction: true },
       { title: "Zmena kapely", body: "Teraz hrá Youth band.", tag: "iem-lineup", requireInteraction: false },
-      // A browser takes the permission away from a page that shows nothing.
-      { title: "IEM Mixer", body: "", requireInteraction: false },
+      // The server before 3.9.0, after a way back: it still shows something.
+      { title: "IEM Mixer: new alert", body: "", requireInteraction: false },
     ]);
   });
 });

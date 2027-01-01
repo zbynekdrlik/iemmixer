@@ -35,7 +35,7 @@ export function bodyOf(request: Pick<Request, "postData">): unknown {
   }
 }
 
-/** The endpoint a subscribe or unsubscribe body names, any non-empty string (what the server stores), or null. */
+/** The endpoint a subscribe or unsubscribe body names, any non-empty string, or null. */
 export function postedEndpoint(body: unknown): string | null {
   const endpoint = (body as { endpoint?: unknown } | null)?.endpoint;
   return typeof endpoint === "string" && endpoint !== "" ? endpoint : null;

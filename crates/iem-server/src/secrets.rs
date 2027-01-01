@@ -24,7 +24,9 @@ pub const VAPID_PRIVATE_FILE: &str = "vapid_private";
 pub struct Secrets {
     pub jwt_secret: String,
     /// The key the phones' push services know this server by (VAPID).
-    pub push_key: Key,
+    /// None when its file holds none: then there are no notices, and the mixer
+    /// runs.
+    pub push_key: Option<Key>,
 }
 
 impl std::fmt::Debug for Secrets {
@@ -37,7 +39,9 @@ impl std::fmt::Debug for Secrets {
 pub fn load_or_create(dir: &Path) -> io::Result<Secrets> {
     std::fs::create_dir_all(dir)?;
     let jwt_secret = read_or_create(&dir.join(JWT_SECRET_FILE), new_jwt_secret)?;
-    let push_key = open_push_key(&dir.join(VAPID_PRIVATE_FILE))?;
+    let push_key = open_push_key(&dir.join(VAPID_PRIVATE_FILE))
+        .inspect_err(|e| tracing::error!("no notices to the phones: {e}"))
+        .ok();
     Ok(Secrets {
         jwt_secret,
         push_key,
@@ -145,6 +149,10 @@ pub(crate) fn create_private(path: &Path, data: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    fn public_of(secrets: &Secrets) -> String {
+        secrets.push_key.as_ref().unwrap().public()
+    }
+
     /// #155: a new secret's name reaches the disk, and only with its synced
     /// bytes: a power cut during the first start must not leave an empty
     /// secret, which refuses every later start.
@@ -161,8 +169,9 @@ mod tests {
                 synced.contains(&dir.path().join(name)),
                 "{name}: {synced:?}"
             );
-            assert!(!dir.path().join(name).with_extension("new").exists());
         }
+        let files = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(files, 2, "no temporary file is left");
         assert_eq!(
             std::fs::read_to_string(dir.path().join(JWT_SECRET_FILE)).unwrap(),
             s.jwt_secret
@@ -175,7 +184,7 @@ mod tests {
         let first = load_or_create(dir.path()).unwrap();
         let second = load_or_create(dir.path()).unwrap();
         assert_eq!(first.jwt_secret, second.jwt_secret);
-        assert_eq!(first.push_key.public(), second.push_key.public());
+        assert_eq!(public_of(&first), public_of(&second));
         assert_eq!(URL_SAFE_NO_PAD.decode(&first.jwt_secret).unwrap().len(), 32);
     }
 
@@ -184,7 +193,7 @@ mod tests {
         let a = load_or_create(tempfile::tempdir().unwrap().path()).unwrap();
         let b = load_or_create(tempfile::tempdir().unwrap().path()).unwrap();
         assert_ne!(a.jwt_secret, b.jwt_secret);
-        assert_ne!(a.push_key.public(), b.push_key.public());
+        assert_ne!(public_of(&a), public_of(&b));
     }
 
     #[test]
@@ -267,26 +276,20 @@ mod tests {
         std::fs::write(&file, &text).unwrap();
         let public = "BB4YUy_UdUwC8wQdnHXOszuD_9gax85P6ILMscmLxYlupGwxHE4v9A3ZajZT5uRURdMt_khuztdcepDGoYiBwKM";
         assert_eq!(load_vapid(dir.path()).unwrap().public(), public);
-        assert_eq!(
-            load_or_create(dir.path()).unwrap().push_key.public(),
-            public
-        );
+        assert_eq!(public_of(&load_or_create(dir.path()).unwrap()), public);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     }
 
     #[test]
-    fn a_file_that_holds_no_key_is_an_error_and_stays() {
+    fn a_file_that_holds_no_key_costs_the_notices_only() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(VAPID_PRIVATE_FILE);
         for text in ["   \n\t ", "no key"] {
             std::fs::write(&file, text).unwrap();
-            for err in [
-                load_vapid(dir.path()).err().unwrap(),
-                load_or_create(dir.path()).err().unwrap(),
-            ] {
-                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-                assert!(err.to_string().contains(VAPID_PRIVATE_FILE), "{err}");
-            }
+            let err = load_vapid(dir.path()).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert!(err.to_string().contains(VAPID_PRIVATE_FILE), "{err}");
+            assert!(load_or_create(dir.path()).unwrap().push_key.is_none());
             assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
         }
     }

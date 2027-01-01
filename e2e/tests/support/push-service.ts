@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 // A phone that gets notifications. Playwright's browser has no service of
 // its maker behind it and refuses every notification, so the page gets a
@@ -19,8 +19,19 @@ export async function phoneWithPush(page: Page, asked: Asked = "granted"): Promi
     ({ kept, asked }) => {
       let permission: NotificationPermission = asked === "granted" ? "granted" : "default";
       Object.defineProperty(Notification, "permission", { get: () => permission });
+      // Not `navigator.userActivation`: Playwright's own evaluate counts as a press there.
+      let pressed = false;
+      addEventListener(
+        "click",
+        () => {
+          pressed = true;
+          setTimeout(() => (pressed = false));
+        },
+        true,
+      );
       Notification.requestPermission = async () => {
-        if (!navigator.userActivation.isActive && permission === "default") {
+        if (!pressed && permission === "default") {
+          document.documentElement.dataset.askedInVain = "yes";
           throw new DOMException("only after a press", "NotAllowedError");
         }
         permission = "granted";
@@ -58,6 +69,11 @@ export async function phoneWithPush(page: Page, asked: Asked = "granted"): Promi
     },
     { kept: KEPT, asked },
   );
+}
+
+/** The page asked by itself, and the browser wants a press. */
+export async function askedInVain(page: Page): Promise<void> {
+  await expect(page.locator("html")).toHaveAttribute("data-asked-in-vain", "yes", { timeout: 15_000 });
 }
 
 /** The address of the page's device, or null when it is off. */

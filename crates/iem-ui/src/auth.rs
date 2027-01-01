@@ -14,8 +14,8 @@ const OLD_TOKEN: &str = "iem_token";
 
 const ENGINEER: &str = "engineer";
 
-/// How long a logout waits for what goes before it. Without a service
-/// worker the push part never ends.
+/// How long a logout waits for what goes before it. A browser or a
+/// server that does not answer holds the notifications up longer.
 const LOGOUT_WAITS: Duration = Duration::from_secs(3);
 
 /// Whoever is logged in in this browser.
@@ -118,6 +118,7 @@ pub async fn ended(page: &str) -> bool {
 /// page at once; an ended socket would lead to the login ([`ended`]).
 pub async fn log_out() -> bool {
     let _changing = Changing::start();
+    let notices = crate::notices::wanted();
     let before = async {
         crate::notices::leave().await;
         crate::usage::flushed().await;
@@ -126,6 +127,8 @@ pub async fn log_out() -> bool {
     let out = page::leave().await;
     if out {
         set(None);
+    } else if notices {
+        crate::notices::stay();
     }
     out
 }

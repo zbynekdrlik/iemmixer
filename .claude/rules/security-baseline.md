@@ -17,8 +17,6 @@ paths:
   - "crates/iem-core/src/pass_key.rs"
   - "crates/iem-ui/src/auth.rs"
   - "crates/iem-ui/src/pages/login.rs"
-  - "crates/iem-core/src/jwt.rs"
-  - "crates/iem-core/src/jwt/**"
   - "crates/iem-server/src/notify.rs"
   - "crates/iem-server/src/push_store.rs"
 ---

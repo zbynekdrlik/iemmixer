@@ -59,7 +59,7 @@ async fn send_to_counts_the_deliveries_and_names_the_ones_that_are_gone() {
     let to: Vec<Device> = ["201", "410", "404", "400"]
         .map(|status| device(&format!("{base}/{status}")))
         .into();
-    let mut told = send_to(&push, &to, &Note::new("T", "B")).await;
+    let mut told = send_to(&push, &to, &Note::new("T", "B"), LONGEST).await;
     told.gone.sort();
     let gone = vec![format!("{base}/404"), format!("{base}/410")];
     assert_eq!(told, Told { sent: 1, gone });
@@ -72,7 +72,7 @@ async fn the_phone_reads_the_notice() {
     let (base, seen) = service().await;
     let phone = Phone::new(&format!("{base}/201"));
     let push = sender(&base).unwrap();
-    let told = send_to(&push, &[phone.device()], &sos_note("Member 1")).await;
+    let told = send_to(&push, &[phone.device()], &sos_note("Member 1"), LONGEST).await;
     assert_eq!(told.sent, 1);
     let body = seen.lock().unwrap()[0].1.clone();
     assert!(!body.windows(6).any(|w| w == b"Member"), "not readable");
@@ -88,16 +88,39 @@ async fn a_busy_service_is_asked_once_more() {
     let (base, seen) = service().await;
     let push = sender(&base).unwrap();
     let to = [device(&format!("{base}/503"))];
-    let told = send_to(&push, &to, &Note::new("T", "B")).await;
+    let told = send_to(&push, &to, &Note::new("T", "B"), LONGEST).await;
     assert_eq!(told, Told::default());
     assert_eq!(paths(&seen), ["/503", "/503"]);
 }
 
-/// A bad contact costs the notices, never the mixer.
+#[test]
+fn a_service_that_wants_too_long_is_not_waited_for() {
+    let s = Duration::from_secs;
+    assert_eq!(wait(Some(s(30)), s(30)), Some(s(30)));
+    assert_eq!(wait(Some(s(31)), s(30)), None);
+    assert_eq!(wait(None, s(30)), Some(SOON));
+}
+
+/// The phone in use is the newest in the list: with more devices than places
+/// it is told among the first.
+#[tokio::test]
+async fn the_newest_device_is_told_first() {
+    let (base, seen) = service().await;
+    let push = sender(&base).unwrap();
+    let mut to = vec![device(&format!("{base}/201")); 4 * AT_ONCE];
+    to.push(device(&format!("{base}/202")));
+    send_to(&push, &to, &Note::new("T", "B"), LONGEST).await;
+    let seen = seen.lock().unwrap();
+    let newest = seen.iter().position(|(path, _)| path == "/202");
+    assert!(newest.unwrap() < 2 * AT_ONCE, "{newest:?}");
+}
+
+/// A bad contact or key costs the notices, never the mixer.
 #[test]
 fn a_bad_contact_gives_no_sender() {
-    assert!(super::sender(key(), "mailto:ops@example.org").is_some());
-    assert!(super::sender(key(), "nobody").is_none());
+    assert!(super::sender(Some(key()), "mailto:ops@example.org").is_some());
+    assert!(super::sender(Some(key()), "nobody").is_none());
+    assert!(super::sender(None, "mailto:ops@example.org").is_none());
 }
 
 /// The running server's state for a site in `dir` whose engineer's devices

@@ -1,7 +1,7 @@
 import { test, expect, Page } from "./support/fixtures";
 import { MEMBER_PIN } from "./support/pins";
 import { isLoginAnswer, isReady, pressPin } from "./support/pin-page";
-import { deviceOf, devicesOfServer, phoneWithPush } from "./support/push-service";
+import { askedInVain, deviceOf, devicesOfServer, phoneWithPush } from "./support/push-service";
 import { isSignedIn, openMixer } from "./support/session";
 
 // The settings modal: the fader preference (F23), the engineer's listen
@@ -223,14 +223,55 @@ test.describe("Notifications on the engineer's device (#207)", () => {
 
   // An iPhone asks for the permission only inside a press.
   test("can be turned on by a press where the browser wants one", async ({ page }) => {
-    await phoneWithPush(page, "only after a press");
     await openMixer(page, "engineer", { engineer: true });
+    await phoneWithPush(page, "only after a press");
     await page.reload(); // the press that logged in counts no more
+    await askedInVain(page);
     const modal = await openSettings(page);
     await expect(modal.getByTestId("notices-state")).toHaveText(/^Off/);
     await modal.getByRole("button", { name: "Turn on" }).click();
     await expect(modal.getByTestId("notices-state")).toHaveText(ON);
     await expect(modal.getByRole("button", { name: "Turn on" })).toHaveCount(0);
     expect(devicesOfServer()).toContain(await deviceOf(page));
+  });
+
+  test.describe("and the logout fails", () => {
+    // The answer that this test gives.
+    test.use({ allowedConsole: [/^Failed to load resource: .* 503/] });
+
+    // The engineer stays in, and an SOS still has to come.
+    test("are on again when the mixer did not confirm the logout", async ({ page }) => {
+      await phoneWithPush(page);
+      await openMixer(page, "engineer", { engineer: true });
+      const modal = await openSettings(page);
+      await expect(modal.getByTestId("notices-state")).toHaveText(ON);
+      const revoked = page.waitForResponse((r) => r.url().endsWith("/api/push/unsubscribe"));
+      await page.route("**/api/logout", (route) => route.fulfill({ status: 503 }));
+      await modal.locator(".logout-btn").click();
+      await revoked;
+      await expect(modal.locator(".pin-error")).toBeVisible();
+      await expect(modal.getByTestId("notices-state")).toHaveText(ON);
+      expect(devicesOfServer()).toContain(await deviceOf(page));
+    });
+  });
+
+  test.describe("and the engineer's login is over", () => {
+    // A member may not tell the server; the browser's service tells it that
+    // the device is gone.
+    test.use({ allowedConsole: [/^Failed to load resource: .* 403/] });
+
+    // The engineer's login ended without a logout, and a member took the phone.
+    test("go with the logout of whoever comes after", async ({ page }) => {
+      await phoneWithPush(page);
+      await openMixer(page, "engineer", { engineer: true });
+      await openSettings(page);
+      await expect(page.getByTestId("notices-state")).toHaveText(ON);
+      await page.context().clearCookies();
+      await openMixer(page, "member7");
+      const modal = await openSettings(page);
+      await modal.locator(".logout-btn").click();
+      await expect(page).toHaveURL(/\/$/);
+      await expect.poll(() => deviceOf(page)).toBeNull();
+    });
   });
 });

@@ -4,7 +4,9 @@
 
 // The server's notifications (SOS, alarms, a band switch) and the press on one
 // (wstack-push, given by the server).
-self.wstackPush = { name: "IEM Mixer", icon: "/icon-192.png", start: "/engineer" };
+// The name is what a message without words shows: one of the server before
+// 3.9.0, after a way back.
+self.wstackPush = { name: "IEM Mixer: new alert", icon: "/icon-192.png", start: "/engineer" };
 importScripts("/wstack-push.js");
 
 const CACHE_NAME = 'iem-assets-v1';

@@ -764,7 +764,7 @@ fn follow_people_deletes_what_is_left_of_who_is_no_person() {
         lineup_file(d, "main", "presets", "member2"),
         lineup_file(d, "main", "presets", ENGINEER_ID),
         lineup_file(d, "main", "presets", "Member9"),
-        d.join("lineups/main/presets/member9.tmp"),
+        d.join("lineups/main/presets/member9.json.new"),
         d.join("lineups/main/member9.json"),
         d.join("lineups/rosters.kept/presets/member9.json"),
         d.join("photos/Member9.jpg"),

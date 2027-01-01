@@ -30,6 +30,9 @@ const AT_ONCE: usize = 16;
 const SOON: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 3 });
 /// One that wants longer than this is not waited for: the notice is old then.
 const LONGEST: Duration = Duration::from_secs(30);
+/// The same for a notice from the command line: the alarm unit stops it after
+/// 30 s, and each of its two requests may take 10.
+const LONGEST_CLI: Duration = Duration::from_secs(5);
 
 /// What a notice from the command line is. It goes to the engineer's
 /// devices, the one audience.
@@ -92,8 +95,8 @@ pub fn lineup_note(name: &str) -> Note {
 
 /// What sends the notices. Without a contact that the services take there are
 /// none, and the mixer runs.
-pub fn sender(key: Key, contact: &str) -> Option<Arc<Push>> {
-    Push::new(key, contact)
+pub fn sender(key: Option<Key>, contact: &str) -> Option<Arc<Push>> {
+    Push::new(key?, contact)
         .inspect_err(|e| tracing::error!("no notices to the phones (vapid_subject): {e}"))
         .ok()
         .map(Arc::new)
@@ -108,12 +111,19 @@ pub struct Told {
     pub gone: Vec<String>,
 }
 
+/// How long to wait before a busy service is asked again, if at all.
+fn wait(named: Option<Duration>, longest: Duration) -> Option<Duration> {
+    Some(named.unwrap_or(SOON)).filter(|after| *after <= longest)
+}
+
 /// Sends `note` to every device at the same time, so that one that is slow or
-/// no more does not keep the others waiting (#207).
-pub async fn send_to(push: &Arc<Push>, devices: &[Device], note: &Note) -> Told {
+/// no more does not keep the others waiting (#207). The newest is the phone in
+/// use, so it comes first. A busy service is asked once more, when it does not
+/// want more than `longest`.
+pub async fn send_to(push: &Arc<Push>, devices: &[Device], note: &Note, longest: Duration) -> Told {
     let places = Arc::new(Semaphore::new(AT_ONCE));
     let mut all = JoinSet::new();
-    for device in devices {
+    for device in devices.iter().rev() {
         let (push, places) = (Arc::clone(push), Arc::clone(&places));
         let (device, note) = (device.clone(), note.clone());
         all.spawn(async move {
@@ -125,10 +135,9 @@ pub async fn send_to(push: &Arc<Push>, devices: &[Device], note: &Note) -> Told 
             let Sent::Later(after) = first else {
                 return (device, first);
             };
-            let after = after.unwrap_or(SOON);
-            if after > LONGEST {
+            let Some(after) = wait(after, longest) else {
                 return (device, first);
-            }
+            };
             tokio::time::sleep(after).await;
             let _place = places.acquire().await;
             let second = push.send(&device, &note).await;
@@ -156,7 +165,7 @@ pub async fn push_engineers(state: &AppState, note: &Note) -> usize {
         return 0;
     };
     let devices = state.push_store.read().await.all().to_vec();
-    let told = send_to(push, &devices, note).await;
+    let told = send_to(push, &devices, note, LONGEST).await;
     if !told.gone.is_empty() {
         tracing::info!(
             gone = told.gone.len(),
@@ -176,7 +185,7 @@ pub async fn push_alarm(state: &AppState, title: &str, body: &str) -> usize {
 /// `iem-server notify --to <audience> <title> <body>`: one notice to the
 /// engineer's devices of the site at `config_path`, without a running
 /// server. Returns how many devices took it. It only reads: an expired
-/// subscription is logged, never dropped (the running server does that).
+/// subscription stays (the running server drops it).
 pub async fn run_cli(
     config_path: &Path,
     to: Audience,
@@ -207,9 +216,11 @@ async fn run_by(
     // `secrets::load_vapid`).
     let key = crate::secrets::load_vapid(&dir.join(crate::secrets::SECRETS_DIR))?;
     let push = Arc::new(with(Push::new(key, &config.vapid_subject)?));
-    Ok(send_to(&push, &devices, &alarm_note(title, body))
-        .await
-        .sent)
+    Ok(
+        send_to(&push, &devices, &alarm_note(title, body), LONGEST_CLI)
+            .await
+            .sent,
+    )
 }
 
 /// `iem-server notify --count alarm`: how many subscriptions an alarm to

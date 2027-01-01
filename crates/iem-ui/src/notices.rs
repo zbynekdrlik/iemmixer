@@ -31,6 +31,24 @@ pub fn open() {
         return;
     };
     WANTED.set(true);
+    turn_on(bell);
+}
+
+/// The server did not confirm the logout of an engineer, who is still in.
+pub fn stay() {
+    let Some(bell) = bell() else {
+        return;
+    };
+    WANTED.set(true);
+    APP.with_borrow(|app| {
+        if let Some(app) = app {
+            app.with(|| turn_on(bell));
+        }
+    });
+}
+
+/// Turns it on once, as soon as it is known to be off.
+fn turn_on(bell: Bell) {
     Effect::new(move |done: Option<bool>| {
         if done == Some(true) {
             return true;
@@ -48,13 +66,18 @@ pub fn open() {
     });
 }
 
-/// Before a logout: the next one at this device reads nothing that is for
-/// the engineer.
+/// Before a logout, whoever is in: the next one at this device reads nothing
+/// that is for the engineer, also when an engineer's login ended without one.
 pub async fn leave() {
     WANTED.set(false);
-    if let Some(bell) = BELL.get() {
+    if let Some(bell) = bell() {
         bell.leave().await;
     }
+}
+
+/// Whether the engineer's device should be on now.
+pub fn wanted() -> bool {
+    WANTED.get()
 }
 
 fn bell() -> Option<Bell> {

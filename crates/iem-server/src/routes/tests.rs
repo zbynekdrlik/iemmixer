@@ -316,3 +316,18 @@ async fn raw_reaper_passthrough_is_gone() {
         assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{method}");
     }
 }
+
+/// `sw.js` takes the part that shows the notifications from here (#207); an
+/// old one must not stay in the browser or in the CDN.
+#[tokio::test]
+async fn the_worker_of_the_notifications_is_given_and_never_kept() {
+    let (status, headers, body) = page_file("/wstack-push.js", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, wstack_push::WORKER.as_bytes());
+    assert_eq!(headers["cache-control"], "no-cache");
+    assert_eq!(headers["cdn-cache-control"], "no-store");
+    let kind = headers["content-type"].to_str().unwrap();
+    assert!(kind.contains("javascript"), "{kind}");
+    let (_, others, _) = page_file("/", None).await;
+    assert!(!others.contains_key("cdn-cache-control"));
+}
