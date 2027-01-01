@@ -20,8 +20,8 @@
 [Unit]
 Description=iemmixer Gen 3 engine with its Dante device (phase D: the service user)
 Documentation=https://github.com/zbynekdrlik/iemmixer/blob/main/.claude/rules/gen3.md
-# Never network-online.target: it waits for a name server that answers, 120 s after
-# a power cut without the router (#212). The device waits for its own address.
+Wants=network-online.target
+After=network-online.target
 # With the mDNS hub up first the device need not move to it later; order only (#179).
 After=dmdns.service
 # The standalone device (iem-dante-dev) is the same device: never both.

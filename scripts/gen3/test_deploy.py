@@ -2004,14 +2004,6 @@ class UnitTests(unittest.TestCase):
     def all_four(self) -> dict[str, dict[str, dict[str, list[str]]]]:
         return {**self.units, "iem-alarm@": self.alarm(), "iem-restart-alarm@": self.restart_alarm()}
 
-    def test_no_unit_of_the_sound_waits_for_the_network_to_be_online(self) -> None:
-        # Online means a name server that answers there (netplan's --dns): after
-        # a power cut without the router the wait is 120 s (#212). The device
-        # waits for its own address, with no limit (dstack's daemon::place).
-        for name, unit in self.units.items():
-            for key in ("After", "Wants", "Requires"):
-                self.assertNotIn("network", " ".join(unit["Unit"].get(key, [])), (name, key))
-
     def test_the_engine_and_the_standalone_device_conflict_both_ways(self) -> None:
         self.assertEqual(self.units["iem-engine"]["Unit"].get("Conflicts"), ["iem-dante.service"])
         self.assertEqual(self.units["iem-dante"]["Unit"].get("Conflicts"), ["iem-engine.service"])

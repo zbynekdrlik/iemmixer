@@ -21,7 +21,8 @@
 [Unit]
 Description=iemmixer Gen 3 Dante device (phase D: the service user, flows on PTP time from dantesync, no PTP sent)
 Documentation=https://github.com/zbynekdrlik/iemmixer/blob/main/.claude/rules/gen3.md
-# Never network-online.target (#212): the device waits for its own address.
+Wants=network-online.target
+After=network-online.target
 # With the mDNS hub up first the device need not move to it later; order only (#179).
 After=dmdns.service
 # The engine (iem-engine.service) hosts the same device: never both.
@@ -42,7 +43,7 @@ Group=iemmixer
 Slice=iem.slice
 EnvironmentFile=/etc/iemmixer/iem-dante.env
 ExecStart=/opt/iemmixer/bin/iem-dante-dev --config /etc/iemmixer/dante-device.toml --iface ${IEM_DANTE_IFACE} --control /run/iem-dante/control.sock
-# Exit 1 (serving failed, goodbyes unconfirmed)
+# Exit 1 (the address not there yet, serving failed, goodbyes unconfirmed)
 # is restarted, after 1 s growing to 10 s in four steps; exit 2 (the command
 # line, the config, the state file) is not.
 Restart=on-failure

@@ -26,8 +26,8 @@ set -euo pipefail
 #   box has no python3 (the read back's probe), and when the staged binary's
 #   --version is not the tag's.
 # - v2.0.4 or newer (exit 2 otherwise): the unit does not wait for the network
-#   to be online, which takes 120 s without a name server (#212), so dsync has
-#   to wait for its card itself.
+#   to be online (#212; that takes 120 s where no name server is set), so
+#   dsync has to wait for its card itself.
 # - The config must be a follower (exit 2 otherwise, values never printed):
 #   ntp_server set (the fleet's NTP master), ntp_server_mode.enabled false,
 #   system.gm_allowlist not empty (the audio network's subnet),
