@@ -129,8 +129,7 @@ fn from_file(dir: &Path) -> io::Result<[u8; PEPPER_LEN]> {
             }
             let mut pepper = [0u8; PEPPER_LEN];
             OsRng.fill_bytes(&mut pepper);
-            std::fs::create_dir_all(dir)?;
-            crate::secrets::write_new_private(&path, &protect(&pepper)?)?;
+            crate::durable::create(&path, &protect(&pepper)?)?;
             tracing::info!(path = %path.display(), "created a new PIN pepper");
             Ok(pepper)
         }

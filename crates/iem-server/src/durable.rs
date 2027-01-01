@@ -36,6 +36,16 @@ pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Makes the secret at `path`, which only its owner can read: whole or not at
+/// all, never over one that is there (`AlreadyExists`), and after the return
+/// it is on the disk (#155, `wstack-keep`).
+pub fn create(path: &Path, data: &[u8]) -> io::Result<()> {
+    wstack_keep::create(path, data, For::Owner)?;
+    #[cfg(test)]
+    record::push(path);
+    Ok(())
+}
+
 /// The names this thread made durable, for tests: a missing directory sync
 /// cannot be seen any other way short of cutting the power.
 #[cfg(test)]
@@ -69,6 +79,18 @@ mod tests {
         record::take();
         sync_parent(&path).unwrap();
         assert_eq!(record::take(), vec![path]);
+    }
+
+    #[test]
+    fn a_secret_is_never_made_over_another_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x");
+        record::take();
+        create(&path, b"first").unwrap();
+        let second = create(&path, b"second").unwrap_err();
+        assert_eq!(second.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
+        assert_eq!(record::take(), [path]);
     }
 
     #[test]

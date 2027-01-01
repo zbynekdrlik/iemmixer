@@ -4,7 +4,7 @@
 //! never overwritten; an empty or unreadable file is an error, not a reason to
 //! generate a new secret.
 
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 
 use base64::Engine as _;
@@ -39,25 +39,17 @@ impl std::fmt::Debug for Secrets {
 pub fn load_or_create(dir: &Path) -> io::Result<Secrets> {
     std::fs::create_dir_all(dir)?;
     let jwt_secret = read_or_create(&dir.join(JWT_SECRET_FILE), new_jwt_secret)?;
-    let push_key = open_push_key(&dir.join(VAPID_PRIVATE_FILE))
+    // Made when there is none, and on the disk then (#155, wstack#98): a lost
+    // key silences every phone.
+    let path = dir.join(VAPID_PRIVATE_FILE);
+    let push_key = Key::open(&path)
+        .map_err(|e| key_error(&path, e))
         .inspect_err(|e| tracing::error!("no notices to the phones: {e}"))
         .ok();
     Ok(Secrets {
         jwt_secret,
         push_key,
     })
-}
-
-/// The key in `path`, made when there is none; the name of a new one reaches
-/// the disk (#155), because a lost key silences every phone.
-fn open_push_key(path: &Path) -> io::Result<Key> {
-    let new = !path.try_exists()?;
-    let key = Key::open(path).map_err(|e| key_error(path, e))?;
-    if new {
-        crate::durable::sync_parent(path)?;
-        tracing::info!(path = %path.display(), "generated a new runtime secret");
-    }
-    Ok(key)
 }
 
 fn key_error(path: &Path, e: KeyError) -> io::Error {
@@ -107,42 +99,12 @@ fn read_or_create(path: &Path, generate: fn() -> String) -> io::Result<String> {
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let value = generate();
-            create_private(path, value.as_bytes())?;
+            crate::durable::create(path, value.as_bytes())?;
             tracing::info!(path = %path.display(), "generated a new runtime secret");
             Ok(value)
         }
         Err(e) => Err(e),
     }
-}
-
-/// Create `path` exclusively (never overwrite) and write `data`; owner-only on Unix.
-pub(crate) fn write_new_private(path: &Path, data: &[u8]) -> io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(data)?;
-    file.sync_all()
-}
-
-/// Create `path` with `data`, never overwriting: the bytes go to a synced
-/// owner-only temporary file first, which then takes the name by a hard
-/// link (fails when `path` exists), and the directory is synced (#155). So
-/// the name never shows an empty or partial secret, even after a power cut
-/// during the first start, which would otherwise refuse every later start.
-/// A temporary file a cut creation left is removed first.
-pub(crate) fn create_private(path: &Path, data: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("new");
-    let _ = std::fs::remove_file(&tmp);
-    write_new_private(&tmp, data)?;
-    let linked = std::fs::hard_link(&tmp, path);
-    let _ = std::fs::remove_file(&tmp);
-    linked?;
-    crate::durable::sync_parent(path)
 }
 
 #[cfg(test)]
@@ -159,17 +121,11 @@ mod tests {
     #[test]
     fn a_new_secret_appears_whole_and_its_name_is_made_durable() {
         let dir = tempfile::tempdir().unwrap();
-        // A temporary file a cut first start left behind.
-        std::fs::write(dir.path().join("jwt_secret.new"), b"").unwrap();
         crate::durable::record::take();
         let s = load_or_create(dir.path()).unwrap();
         let synced = crate::durable::record::take();
-        for name in [JWT_SECRET_FILE, VAPID_PRIVATE_FILE] {
-            assert!(
-                synced.contains(&dir.path().join(name)),
-                "{name}: {synced:?}"
-            );
-        }
+        // The push key's is wstack-push's own promise, tested there.
+        assert_eq!(synced, [dir.path().join(JWT_SECRET_FILE)]);
         let files = std::fs::read_dir(dir.path()).unwrap().count();
         assert_eq!(files, 2, "no temporary file is left");
         assert_eq!(
@@ -215,15 +171,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(JWT_SECRET_FILE), "kept-value\n").unwrap();
         assert_eq!(load_or_create(dir.path()).unwrap().jwt_secret, "kept-value");
-    }
-
-    #[test]
-    fn write_new_private_never_overwrites() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("x");
-        write_new_private(&path, b"first").unwrap();
-        assert!(write_new_private(&path, b"second").is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), b"first");
     }
 
     #[cfg(unix)]

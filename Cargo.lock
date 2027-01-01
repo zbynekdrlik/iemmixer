@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "iem-audio-io"
-version = "3.9.0"
+version = "3.9.1"
 dependencies = [
  "assert_no_alloc",
  "dstack-audio-io",
@@ -1656,7 +1656,7 @@ dependencies = [
 
 [[package]]
 name = "iem-core"
-version = "3.9.0"
+version = "3.9.1"
 dependencies = [
  "hmac 0.13.0",
  "iem-engine-proto",
@@ -1671,7 +1671,7 @@ dependencies = [
 
 [[package]]
 name = "iem-dante-dev"
-version = "3.9.0"
+version = "3.9.1"
 dependencies = [
  "dstack",
  "serde",
@@ -1680,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "iem-engine"
-version = "3.9.0"
+version = "3.9.1"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -1707,7 +1707,7 @@ dependencies = [
 
 [[package]]
 name = "iem-engine-proto"
-version = "3.9.0"
+version = "3.9.1"
 dependencies = [
  "astack-eq",
  "astack-pan",
@@ -1717,7 +1717,7 @@ dependencies = [
 
 [[package]]
 name = "iem-golden"
-version = "3.9.0"
+version = "3.9.1"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -1727,7 +1727,7 @@ dependencies = [
 
 [[package]]
 name = "iem-limiter-mga"
-version = "3.9.0"
+version = "3.9.1"
 dependencies = [
  "assert_no_alloc",
  "iem-golden",
@@ -1735,7 +1735,7 @@ dependencies = [
 
 [[package]]
 name = "iem-server"
-version = "3.9.0"
+version = "3.9.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1780,7 +1780,7 @@ dependencies = [
 
 [[package]]
 name = "iem-soakclient"
-version = "3.9.0"
+version = "3.9.1"
 dependencies = [
  "iem-core",
  "iem-engine-proto",
@@ -1796,7 +1796,7 @@ dependencies = [
 
 [[package]]
 name = "iem-ui"
-version = "3.9.0"
+version = "3.9.1"
 dependencies = [
  "astack-eq",
  "console_error_panic_hook",
@@ -5123,8 +5123,8 @@ checksum = "9edde0db4769d2dc68579893f2306b26c6ecfbe0ef499b013d731b7b9247e0b9"
 
 [[package]]
 name = "wstack-https"
-version = "0.33.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
+version = "0.35.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.35.0#1ea25ef4315d2d403020458b7c3973621d032109"
 dependencies = [
  "axum",
  "bytes",
@@ -5147,8 +5147,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-keep"
-version = "0.33.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
+version = "0.35.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.35.0#1ea25ef4315d2d403020458b7c3973621d032109"
 dependencies = [
  "rustix",
  "serde",
@@ -5157,8 +5157,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-listen"
-version = "0.33.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
+version = "0.35.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.35.0#1ea25ef4315d2d403020458b7c3973621d032109"
 dependencies = [
  "js-sys",
  "opus",
@@ -5169,8 +5169,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-login"
-version = "0.33.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
+version = "0.35.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.35.0#1ea25ef4315d2d403020458b7c3973621d032109"
 dependencies = [
  "argon2",
  "axum",
@@ -5190,8 +5190,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-look"
-version = "0.33.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
+version = "0.35.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.35.0#1ea25ef4315d2d403020458b7c3973621d032109"
 dependencies = [
  "js-sys",
  "leptos",
@@ -5201,16 +5201,16 @@ dependencies = [
 
 [[package]]
 name = "wstack-page"
-version = "0.33.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
+version = "0.35.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.35.0#1ea25ef4315d2d403020458b7c3973621d032109"
 dependencies = [
  "axum",
 ]
 
 [[package]]
 name = "wstack-push"
-version = "0.33.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
+version = "0.35.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.35.0#1ea25ef4315d2d403020458b7c3973621d032109"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
