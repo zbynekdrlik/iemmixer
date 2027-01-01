@@ -266,11 +266,36 @@ class UnitTests(unittest.TestCase):
             for key in ("Requires", "Wants", "BindsTo", "PartOf", "Requisite", "Upholds"):
                 self.assertNotIn("dmdns", " ".join(unit.get(key, [])), (name, key))
 
-    def test_the_hub_starts_once_the_box_has_its_address(self) -> None:
+    def test_the_hub_starts_once_its_card_has_its_address(self) -> None:
         # It reads the machine's addresses for its status only at its start:
-        # after a boot before the network it named none.
-        for key in ("Wants", "After"):
-            self.assertEqual(self.unit["Unit"].get(key), ["network-online.target"], key)
+        # after a boot before the network it named none. It waits for nothing
+        # else: "online" needs a name server, 120 s without the router (#212).
+        for key in ("Wants", "After", "Requires"):
+            self.assertNotIn("network", " ".join(self.unit["Unit"].get(key, [])), key)
+        line = one(self.unit, "Service", "ExecStartPre")
+        self.assertTrue(line.startswith("-/bin/sh -c '"), "a card without an address must not fail the unit")
+        script = line[len("-/bin/sh -c '"):-1].replace("$$", "$")
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        asked = tmp / "asked"
+        (tmp / "sleep").write_text("#!/bin/sh\n")
+
+        def run(nth: int, **env: str) -> tuple[int, list[str]]:
+            """The wait with a card that has its address at the nth look."""
+            asked.unlink(missing_ok=True)
+            (tmp / "ip").write_text(f'#!/bin/sh\necho "$*" >> {asked}\n'
+                                    f'[ "$(wc -l < {asked})" -lt {nth} ] || echo "2: eth9 inet 192.0.2.1/24"\n')
+            for name in ("ip", "sleep"):
+                (tmp / name).chmod(0o755)
+            r = subprocess.run(["/bin/sh", "-c", script], timeout=60,
+                               env={"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", **env})
+            return r.returncode, asked.read_text().splitlines() if asked.exists() else []
+
+        look = "-4 -o addr show dev eth9"
+        self.assertEqual(run(3, IEM_DANTE_IFACE="eth9"), (0, [look] * 3))
+        self.assertEqual(run(1000, IEM_DANTE_IFACE="eth9"), (1, [look] * 300))
+        # A box whose stack is not deployed yet names no card: no wait.
+        self.assertEqual(run(1000), (0, []))
 
     def test_the_hub_counts_as_started_once_its_port_listens_within_a_bound(self) -> None:
         line = one(self.unit, "Service", "ExecStartPost")
@@ -302,9 +327,10 @@ class UnitTests(unittest.TestCase):
     def test_it_always_comes_back_without_privilege_or_realtime(self) -> None:
         for key, value in (("Restart", "always"), ("RestartSec", "1"), ("Slice", "iem.slice"), ("DynamicUser", "yes"),
                            ("NoNewPrivileges", "yes"), ("ProtectSystem", "strict"), ("RestrictRealtime", "yes"),
-                           ("CapabilityBoundingSet", ""), ("EnvironmentFile", ENVFILE),
+                           ("CapabilityBoundingSet", ""),
                            ("ExecStart", f"{BIN} --api 0.0.0.0:8712 --machine ${{IEM_MACHINE}}")):
             self.assertEqual(one(self.unit, "Service", key), value, key)
+        self.assertEqual(self.unit["Service"]["EnvironmentFile"], [ENVFILE, "-/etc/iemmixer/iem-dante.env"])
         self.assertEqual(one(self.unit, "Unit", "StartLimitIntervalSec"), "0")
         for key in ("CPUSchedulingPolicy", "PrivateNetwork", "IPAddressDeny", "User"):
             self.assertNotIn(key, self.unit["Service"], key)
