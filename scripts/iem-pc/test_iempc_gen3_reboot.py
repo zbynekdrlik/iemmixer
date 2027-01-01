@@ -134,7 +134,7 @@ class ProveTests(unittest.TestCase):
     def test_each_thing_that_came_back_wrong_is_named(self):
         for word, over in (
                 ("not_healthy", {"healthy": False}),
-                ("units", {"calls": {"systemctl --failed --no-legend": "iem-napi.service failed\n"}}),
+                ("units", {"calls": {"systemctl --failed --no-legend": "dstack-box.service failed\n"}}),
                 ("units", {"calls": {"systemctl is-active " + " ".join(rb.UNITS) + " || true": "inactive\n"}}),
                 ("no_shaping", {"calls": {"tc qdisc show": "qdisc fq_codel 0: root"}}),
                 ("phase", {"calls": {" ".join(rb.DANTESYNC_LOG): LOCKED.replace("e=-9.5", "e=-721.7")}}),

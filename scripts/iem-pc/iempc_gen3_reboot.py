@@ -108,7 +108,7 @@ MIX = "engineer"
 STATE = "/var/lib/iemmixer/engine/current.json"
 FILES = ("/var/lib/iemmixer/site/iemmixer.toml", "/var/lib/iemmixer/site/roster.toml",
          "/var/lib/iem-dante/state.toml")
-UNITS = ("iem-engine", "iem-server", "iem-tunnel", "iem-napi", "dantesync")
+UNITS = ("iem-engine", "iem-server", "iem-tunnel", "dstack-box", "dantesync")
 BOOT_ID = ("cat", "/proc/sys/kernel/random/boot_id")
 REBOOT = (*gate.SUDO, "systemctl", "reboot")
 SYSRQ_ON = (*gate.SUDO, "sysctl", "kernel.sysrq=1")
