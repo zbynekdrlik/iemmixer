@@ -27,7 +27,8 @@ from test_deploy import template_lines
 SHA = "a" * 40
 OLD, NEW = "admin@192.0.2.40", "admin@192.0.2.41"
 PEPPER = bytes(range(32))
-GOOD = {"pass": 1, "user": 1, "units": 1, "napi": 1, "state": 1, "tpm2": 0, "realtime_running": 1}
+GOOD = {"pass": 1, "user": 1, "units": 1, "dante_box": 1, "state": 1, "tpm2": 0, "realtime_running": 1,
+        "root_protected": 1}
 
 
 class Ip:
@@ -303,6 +304,20 @@ class NewBoxTests(Base):
         self.assertIn("--new-box", words)
         self.assertEqual(words[words.index("--iface") + 1], "eth7")
 
+    def test_provision_gets_the_dante_card_before_the_first_deploy(self) -> None:
+        # dante-box sets the card's packet priority at provision already (#210).
+        for given, want in ((None, "eth7"), ("eth3", "eth3")):
+            with self.subTest(given=given):
+                self.ip.calls.clear()
+                self.new_box(iface=given)
+                words = next(c for c in self.ip.calls if any(w.endswith("provision.sh") for w in c))
+                self.assertEqual(words[words.index("--iface") + 1], want)
+
+    def test_a_name_that_is_no_card_s_changes_nothing(self) -> None:
+        with self.assertRaises(Ip.Refused):
+            self.new_box(iface="eth 7;x")
+        self.assertEqual(self.scripts(), [])
+
     def test_a_spare_runs_under_a_name_and_a_state_file_of_its_own(self) -> None:
         # Beside the serving box the band's name would be a second device its receivers can resolve.
         text = 'name = "Zyxqw-Band"\nrate = 1\nstate_file = "/x/state.toml"\ntx = ["a"]\n'
@@ -338,14 +353,14 @@ class NewBoxTests(Base):
 
     def test_a_fresh_provision_s_expected_verify_failures_pass(self) -> None:
         self.ip.fail["provision.sh"] = "provision.sh failed (exit 1): provision.sh: verify_box.py found the box not"
-        self.box.verify.update({"pass": 0, "units": 0, "napi": 0})
+        self.box.verify.update({"pass": 0, "units": 0, "root_protected": 0})
         with mock.patch.object(nb, "reboot_once", lambda *_: False), \
                 mock.patch.object(nb, "deploy_new", lambda *_: self.box.verify.update(GOOD)):
             self.assertEqual(self.new_box(), 0)
 
     def test_any_other_provision_failure_stops(self) -> None:
         self.ip.fail["provision.sh"] = "provision.sh failed (exit 1): verify_box.py found the box not"
-        for check in ("state", "mdns_hub"):
+        for check in ("state", "dante_box", "mdns_hub"):
             self.box.verify.update({**GOOD, "pass": 0, check: 0})
             with self.assertRaises(Ip.StepError) as e:
                 self.new_box()
