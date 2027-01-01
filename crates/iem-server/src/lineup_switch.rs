@@ -188,9 +188,9 @@ pub async fn switch_lineup_from(
 /// The engineer's devices hear which band plays now (a switch done, by a
 /// leader or by the replay that finished it), on a task of its own.
 fn tell_engineers(state: &AppState, lineup: &Lineup) {
-    let (s, payload) = (state.clone(), crate::notify::lineup_payload(&lineup.name));
+    let (s, note) = (state.clone(), crate::notify::lineup_note(&lineup.name));
     tokio::spawn(async move {
-        let devices = crate::notify::push_engineers(&s, &payload).await;
+        let devices = crate::notify::push_engineers(&s, &note).await;
         tracing::info!(devices, "the engineer's devices heard of the switch");
     });
 }

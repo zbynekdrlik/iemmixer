@@ -806,7 +806,7 @@ mod tests {
         let tmp = LineupStore::new(blocked.path())
             .data_dir("youth")
             .join("customizations")
-            .join("member10.tmp");
+            .join("member10.json.new");
         std::fs::create_dir_all(tmp).unwrap();
         let err = restore_lineups(
             &LineupStore::new(blocked.path()),

@@ -139,13 +139,13 @@ async fn a_leader_switches_and_everyone_gets_their_lineup_state() {
         .band_of(Some("youth"))
         .save_customization("member10", pinned("mic4"), vec![])
         .unwrap();
-    let (base, seen) = crate::push::tests::fake_push_service().await;
-    state.config.write().await.vapid_private_key = crate::push::tests::vapid_private_key();
+    let (base, seen) = crate::notify::testing::service().await;
+    state.push = crate::notify::testing::sender(&base);
     state
         .push_store
         .write()
         .await
-        .add(crate::push::tests::subscription(format!("{base}/201")))
+        .add(crate::notify::testing::device(&format!("{base}/201")))
         .unwrap();
     let mut peer = synced(&mut state, running()).await;
     let mut rx = state.lineup_tx.subscribe();
@@ -696,7 +696,9 @@ async fn a_restart_mid_switch_replays_the_intent() {
 /// state unreadable: a folder in its place), main's stored state with keys
 /// trimmed 2 dB, the engineer's device subscribed, the engine synced,
 /// retries 50 ms apart.
-async fn unfinishable(dir: &std::path::Path) -> (AppState, fake::Peer, crate::push::tests::Seen) {
+async fn unfinishable(
+    dir: &std::path::Path,
+) -> (AppState, fake::Peer, crate::notify::testing::Seen) {
     let store = LineupStore::new(dir);
     let mut main = MixState::default();
     main.inputs.entry(InputId::new("keys")).or_default().trim_db = 2.0;
@@ -705,13 +707,13 @@ async fn unfinishable(dir: &std::path::Path) -> (AppState, fake::Peer, crate::pu
         .unwrap();
     std::fs::create_dir_all(store.data_dir("youth").join("state.json")).unwrap();
     let mut state = cut_short(dir, "main", "youth");
-    let (base, seen) = crate::push::tests::fake_push_service().await;
-    state.config.write().await.vapid_private_key = crate::push::tests::vapid_private_key();
+    let (base, seen) = crate::notify::testing::service().await;
+    state.push = crate::notify::testing::sender(&base);
     state
         .push_store
         .write()
         .await
-        .add(crate::push::tests::subscription(format!("{base}/201")))
+        .add(crate::notify::testing::device(&format!("{base}/201")))
         .unwrap();
     let peer = synced(&mut state, running()).await;
     state.retry = Duration::from_millis(50);

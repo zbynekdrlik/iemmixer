@@ -1,12 +1,11 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 import { test, expect, Page } from "./support/fixtures";
 import { MEMBER_PIN } from "./support/pins";
 import { isLoginAnswer, isReady, pressPin } from "./support/pin-page";
+import { askedInVain, deviceOf, devicesOfServer, phoneWithPush } from "./support/push-service";
 import { isSignedIn, openMixer } from "./support/session";
 
 // The settings modal: the fader preference (F23), the engineer's listen
-// boost, console and backups, and logout with its push unsubscribe
+// boost, console, backups and notifications, and logout, which turns these off
 // (reaperiem#188). Preferences live in the browser (`iem_settings_<member>`
 // in localStorage) and every test has a fresh context; member7's mix is not
 // touched.
@@ -98,13 +97,6 @@ test.describe("Settings of a band member", () => {
 });
 
 test.describe("Settings of the engineer", () => {
-  // The engineer page subscribes to Web Push; Playwright's browser contexts
-  // are incognito, where Chrome has no Push API: its error and the page's
-  // `[push] …` warnings are expected here.
-  test.use({
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
-
   async function openBoost(page: Page) {
     await openMixer(page, "engineer", { engineer: true });
     await openSettings(page);
@@ -162,98 +154,124 @@ test.describe("Settings of the engineer", () => {
     expect(await storedSettings(page, "engineer")).toMatchObject({ listen_boost_db: 24 });
   });
 
-  // The CI half of gen1 live/push-unsubscribe.spec.ts: without a Push API
-  // there is nothing to revoke, and logout still completes.
-  test("Logout without a Push API logs out and revokes nothing (reaperiem#188)", async ({ page }) => {
+  // Playwright's browser refuses notifications: the engineer reads that no
+  // SOS comes to this device, there is nothing to revoke, and logout still
+  // completes.
+  test("a device without notifications says so, and logout revokes nothing (reaperiem#188)", async ({ page }) => {
     const unsubscribes: string[] = [];
     page.on("request", (r) => {
       if (r.method() === "POST" && r.url().endsWith("/api/push/unsubscribe")) unsubscribes.push(r.url());
     });
-    const pushLogs: string[] = [];
-    page.on("console", (m) => {
-      if (m.text().startsWith("[push] unsubscribe:")) pushLogs.push(m.text());
-    });
     await openMixer(page, "engineer", { engineer: true });
     const modal = await openSettings(page);
+    await expect(modal.getByTestId("notices-state")).toHaveText("Blocked in the browser's settings for this page");
+    await expect(modal.getByRole("button", { name: "Turn on" })).toHaveCount(0);
     await modal.locator(".logout-btn").click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.locator(".member-card").first()).toBeVisible();
     expect(await isSignedIn(page)).toBe(false);
-    // The unsubscribe ran to its graceful end: no subscription, no POST.
-    await expect.poll(() => pushLogs.length, { message: "the unsubscribe path logged its end" }).toBeGreaterThan(0);
-    await page.waitForTimeout(1_000);
     expect(unsubscribes).toEqual([]);
   });
 });
 
-// The engineer's device with a push subscription: a stand-in PushManager
-// answers subscribe and getSubscription (incognito has no Push API, so no
-// console allowance is needed); the page, the service worker, the POSTs and
-// the server's subscription store are the real ones.
-test.describe("Logout of a subscribed engineer device", () => {
-  const ENDPOINT = "https://push.example.invalid/e2e-engineer-logout";
+test.describe("Notifications on the engineer's device (#207)", () => {
+  const ON = "On: SOS, alarms and band switches";
 
-  function requiredEnv(name: string): string {
-    const value = process.env[name];
-    if (!value) throw new Error(`${name} must be set (by the e2e job in .github/workflows/ci.yml)`);
-    return value;
-  }
-
-  function storedEndpoints(): string[] {
-    const file = join(dirname(requiredEnv("IEMMIXER_CONFIG")), "push_subscriptions.json");
-    return (JSON.parse(readFileSync(file, "utf8")) as Array<{ endpoint: string }>).map((s) => s.endpoint);
-  }
-
-  test("Logout revokes the subscription in the browser and on the server (reaperiem#188)", async ({ page }) => {
-    await page.addInitScript((endpoint) => {
-      let current: PushSubscription | null = null;
-      PushManager.prototype.getSubscription = async () => current;
-      PushManager.prototype.subscribe = async () => {
-        const json = { endpoint, expirationTime: null, keys: { p256dh: "BE2E-p256dh", auth: "e2e-auth" } };
-        const sub = Object.create(PushSubscription.prototype) as PushSubscription;
-        Object.defineProperties(sub, {
-          endpoint: { value: endpoint },
-          toJSON: { value: () => json },
-          unsubscribe: {
-            value: async () => {
-              current = null;
-              return true;
-            },
-          },
-        });
-        current = sub;
-        return sub;
-      };
-    }, ENDPOINT);
-    const pushLogs: string[] = [];
-    page.on("console", (m) => {
-      if (m.text().startsWith("[push]")) pushLogs.push(m.text());
-    });
-
-    const subscribed = page.waitForResponse(
-      (r) => r.url().endsWith("/api/push/subscribe") && r.request().method() === "POST",
-      { timeout: 20_000 },
-    );
+  test("are on once the page opened, and logout revokes them (reaperiem#188)", async ({ page }) => {
+    await phoneWithPush(page);
     await openMixer(page, "engineer", { engineer: true });
-    const subscribe = await subscribed;
-    expect(subscribe.status()).toBe(200);
-    expect(subscribe.request().postDataJSON()).toMatchObject({ endpoint: ENDPOINT });
-    await expect.poll(() => pushLogs).toContain("[push] engineer subscribed to Web Push");
-    expect(storedEndpoints()).toContain(ENDPOINT);
+    const modal = await openSettings(page);
+    await expect(modal.getByTestId("notices-state")).toHaveText(ON);
+    const device = (await deviceOf(page))!;
+    expect(devicesOfServer()).toContain(device);
 
     const unsubscribed = page.waitForResponse(
       (r) => r.url().endsWith("/api/push/unsubscribe") && r.request().method() === "POST",
     );
-    const modal = await openSettings(page);
     await modal.locator(".logout-btn").click();
     const unsubscribe = await unsubscribed;
     expect(unsubscribe.status()).toBe(200);
-    expect(unsubscribe.request().postDataJSON()).toEqual({ endpoint: ENDPOINT });
-    await expect.poll(() => pushLogs).toContain("[push] unsubscribed (browser)");
-    await expect.poll(() => pushLogs).toContain("[push] unsubscribed (server)");
-
+    expect(unsubscribe.request().postDataJSON()).toEqual({ endpoint: device });
     await expect(page).toHaveURL(/\/$/);
     expect(await isSignedIn(page)).toBe(false);
-    expect(storedEndpoints()).not.toContain(ENDPOINT);
+    expect(await deviceOf(page)).toBeNull();
+    expect(devicesOfServer()).not.toContain(device);
+
+    // Whoever logs in again gets the SOS again, without a word about it.
+    await openMixer(page, "engineer", { engineer: true });
+    await openSettings(page);
+    await expect(page.getByTestId("notices-state")).toHaveText(ON);
+    expect(devicesOfServer()).toContain(await deviceOf(page));
+  });
+
+  // Each opening used to make a new device, and the server's list grew.
+  test("keep the device at the next opening", async ({ page }) => {
+    await phoneWithPush(page);
+    await openMixer(page, "engineer", { engineer: true });
+    await openSettings(page);
+    await expect(page.getByTestId("notices-state")).toHaveText(ON);
+    const device = await deviceOf(page);
+    const before = devicesOfServer();
+    const told = page.waitForResponse((r) => r.url().endsWith("/api/push/subscribe"));
+    await page.reload();
+    expect((await told).status()).toBe(200);
+    await openSettings(page);
+    await expect(page.getByTestId("notices-state")).toHaveText(ON);
+    expect(await deviceOf(page)).toBe(device);
+    expect(devicesOfServer()).toEqual(before);
+  });
+
+  // An iPhone asks for the permission only inside a press.
+  test("can be turned on by a press where the browser wants one", async ({ page }) => {
+    await openMixer(page, "engineer", { engineer: true });
+    await phoneWithPush(page, "only after a press");
+    await page.reload(); // the press that logged in counts no more
+    await askedInVain(page);
+    const modal = await openSettings(page);
+    await expect(modal.getByTestId("notices-state")).toHaveText(/^Off/);
+    await modal.getByRole("button", { name: "Turn on" }).click();
+    await expect(modal.getByTestId("notices-state")).toHaveText(ON);
+    await expect(modal.getByRole("button", { name: "Turn on" })).toHaveCount(0);
+    expect(devicesOfServer()).toContain(await deviceOf(page));
+  });
+
+  test.describe("and the logout fails", () => {
+    // The answer that this test gives.
+    test.use({ allowedConsole: [/^Failed to load resource: .* 503/] });
+
+    // The engineer stays in, and an SOS still has to come.
+    test("are on again when the mixer did not confirm the logout", async ({ page }) => {
+      await phoneWithPush(page);
+      await openMixer(page, "engineer", { engineer: true });
+      const modal = await openSettings(page);
+      await expect(modal.getByTestId("notices-state")).toHaveText(ON);
+      const revoked = page.waitForResponse((r) => r.url().endsWith("/api/push/unsubscribe"));
+      await page.route("**/api/logout", (route) => route.fulfill({ status: 503 }));
+      await modal.locator(".logout-btn").click();
+      await revoked;
+      await expect(modal.locator(".pin-error")).toBeVisible();
+      await expect(modal.getByTestId("notices-state")).toHaveText(ON);
+      expect(devicesOfServer()).toContain(await deviceOf(page));
+    });
+  });
+
+  test.describe("and the engineer's login is over", () => {
+    // A member may not tell the server; the browser's service tells it that
+    // the device is gone.
+    test.use({ allowedConsole: [/^Failed to load resource: .* 403/] });
+
+    // The engineer's login ended without a logout, and a member took the phone.
+    test("go with the logout of whoever comes after", async ({ page }) => {
+      await phoneWithPush(page);
+      await openMixer(page, "engineer", { engineer: true });
+      await openSettings(page);
+      await expect(page.getByTestId("notices-state")).toHaveText(ON);
+      await page.context().clearCookies();
+      await openMixer(page, "member7");
+      const modal = await openSettings(page);
+      await modal.locator(".logout-btn").click();
+      await expect(page).toHaveURL(/\/$/);
+      await expect.poll(() => deviceOf(page)).toBeNull();
+    });
   });
 });

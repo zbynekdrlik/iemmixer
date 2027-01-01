@@ -19,7 +19,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use iem_core::backup::MixerBackup;
@@ -139,21 +139,12 @@ fn read_optional(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
-/// Writes `data` to `path` through a synced temporary file renamed over it,
-/// then syncs the directory: a crash leaves the old file or the new one,
-/// never a torn one, and a power cut after the return keeps the new one
-/// (#155).
+/// Replaces the file at `path` whole and durably (#155), making its folder.
 fn write_durable(path: &Path, data: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("tmp");
-    let mut file = fs::File::create(&tmp)?;
-    file.write_all(data.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&tmp, path)?;
-    crate::durable::sync_parent(path)
+    crate::durable::replace(path, data.as_bytes())
 }
 
 impl LineupStore {

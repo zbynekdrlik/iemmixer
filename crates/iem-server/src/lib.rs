@@ -32,7 +32,6 @@ pub mod photo_store;
 pub mod pin_store;
 pub mod preset_routes;
 pub mod provision;
-pub mod push;
 pub mod push_store;
 pub mod roster_state;
 pub mod roster_watch;
@@ -83,24 +82,9 @@ use site_view::{Page, SiteView};
 /// feature).
 pub type CertStatusCell = Arc<std::sync::RwLock<Option<iem_core::tunnel::CertStatus>>>;
 
-/// Write data to a file atomically by writing to a temp file then renaming.
-/// Prevents corruption on crash/power failure.
+/// [`durable::replace`] for a text.
 pub fn atomic_write(path: &std::path::Path, data: &str) -> std::io::Result<()> {
-    atomic_write_bytes(path, data.as_bytes())
-}
-
-/// [`atomic_write`] for bytes: the data reaches the disk before the file takes
-/// the name, and the name reaches the disk before this returns, so a power cut
-/// leaves the old file or the new one, never an empty or a partial one.
-pub fn atomic_write_bytes(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let tmp_path = path.with_extension("tmp");
-    let mut file = std::fs::File::create(&tmp_path)?;
-    file.write_all(data)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&tmp_path, path)?;
-    durable::sync_parent(path)
+    durable::replace(path, data.as_bytes())
 }
 
 /// Where a UI event goes.
@@ -162,7 +146,7 @@ pub struct AppState {
     pub roster: Arc<std::sync::RwLock<Option<roster_state::RosterState>>>,
     /// The directory of the site file (stores, secrets, push subscriptions)
     pub config_dir: Arc<std::path::PathBuf>,
-    /// HTTP client (Web Push, public-IP detection)
+    /// HTTP client (the tunnel's state, public-IP detection)
     pub http_client: reqwest::Client,
     /// The engine's control pipe and the mirror
     pub engine: EngineClient,
@@ -239,6 +223,9 @@ pub struct AppState {
     pub audit: Arc<audit::Audit>,
     /// Push subscription storage for Web Push notifications
     pub push_store: Arc<RwLock<push_store::PushStore>>,
+    /// What sends to them; none until the server's start has the key, and
+    /// without a usable contact (`vapid_subject`)
+    pub push: Option<Arc<wstack_push::Push>>,
     /// Cloudflare tunnel watchdog state
     pub tunnel_watch: Arc<RwLock<tunnel_watch::TunnelWatch>>,
     /// How it stands with the kept certificate
@@ -359,6 +346,7 @@ impl AppState {
             usage_store: Arc::new(ui_usage::UsageStore::new(config_dir)),
             audit: Arc::new(audit::Audit::new(config_dir)),
             push_store: Arc::new(RwLock::new(push_store::PushStore::load(config_dir))),
+            push: None,
             tunnel_watch: Arc::new(RwLock::new(tunnel_watch::TunnelWatch::new(
                 std::time::Instant::now(),
             ))),
@@ -815,10 +803,11 @@ where
     let mut config = server_config.config;
     let secrets = secrets::load_or_create(&server_config.config_dir.join(secrets::SECRETS_DIR))?;
     config.jwt_secret = secrets.jwt_secret;
-    config.vapid_private_key = secrets.vapid_private_key;
+    let push = notify::sender(secrets.push_key, &config.vapid_subject);
     let pipe = config.engine_pipe.clone();
     let mut state = AppState::try_new(config, &server_config.config_dir)
         .context("loading the PIN pepper, the PIN hashes and the roster")?;
+    state.push = push;
     state.engine = EngineClient::spawn(pipe.clone(), iem_core::VERSION.to_string());
     #[cfg(feature = "audio")]
     {

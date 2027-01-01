@@ -7,8 +7,6 @@ pub mod backup;
 pub mod band;
 #[cfg(feature = "config")]
 pub mod config;
-#[cfg(feature = "vapid")]
-pub mod jwt;
 pub mod lineup;
 #[cfg(feature = "pass-key")]
 pub mod pass_key;

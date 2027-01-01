@@ -124,10 +124,10 @@ pub async fn call_engineer(state: &AppState, page: &Page) {
             from_name: String::new(),
         },
     );
-    let payload = serde_json::json!({ "type": "SOS", "name": page.name, "member": member });
+    let note = crate::notify::sos_note(&page.name);
     let state = state.clone();
     tokio::spawn(async move {
-        crate::notify::push_engineers(&state, payload.to_string().as_bytes()).await;
+        crate::notify::push_engineers(&state, &note).await;
     });
 }
 

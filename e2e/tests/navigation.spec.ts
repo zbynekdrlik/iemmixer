@@ -12,13 +12,6 @@ import { menu, openMixer, strip } from "./support/session";
 const SETTLE_MS = 3_000;
 
 test.describe("Leaving a mixer page (reaperiem#153)", () => {
-  // The engineer page subscribes to Web Push; Playwright's browser contexts
-  // are incognito, where Chrome has no Push API: its error and the page's
-  // `[push] …` warnings are expected here.
-  test.use({
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
-
   /** Records the panic hook's reports; they still reach the server. */
   async function clientErrorReports(page: Page): Promise<string[]> {
     const posts: string[] = [];

@@ -7,6 +7,8 @@
 use std::io;
 use std::path::Path;
 
+use wstack_keep::For;
+
 /// Syncs the directory that holds `path`, so a create, rename or removal of
 /// `path` survives a power cut. A bare file name (no parent) is the working
 /// directory's entry: synced as `.`.
@@ -19,6 +21,16 @@ pub fn sync_parent(path: &Path) -> io::Result<()> {
         };
         std::fs::File::open(dir)?.sync_all()?;
     }
+    #[cfg(test)]
+    record::push(path);
+    Ok(())
+}
+
+/// Replaces the file at `path` whole: a crash or a power cut leaves the old
+/// one or the new one, never an empty or a partial one, and after the return
+/// it is the new one (#206, `wstack-keep`).
+pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
+    wstack_keep::replace(path, data, For::Everybody)?;
     #[cfg(test)]
     record::push(path);
     Ok(())

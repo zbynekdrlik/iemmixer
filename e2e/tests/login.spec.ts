@@ -91,12 +91,6 @@ test.describe("Logging in", () => {
 });
 
 test.describe("The engineer", () => {
-  // The engineer's page subscribes to Web Push; Playwright's contexts are
-  // incognito, where Chrome has no Push API.
-  test.use({
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
-
   test("the engineer's PIN on a member's tile opens that page, and every other one without a PIN", async ({ page }) => {
     await page.goto("/");
     await enterFromTile(page, "member2", ENGINEER_PIN);

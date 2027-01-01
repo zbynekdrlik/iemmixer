@@ -809,7 +809,7 @@ test("a push body's endpoint: any non-empty string the server stores, and an htt
   expect(endpointOf({})).toBeNull();
   expect(endpointOf(null)).toBeNull();
   expect(endpointOf(endpoint)).toBeNull();
-  // What the server stores is any non-empty endpoint (routes.rs push_subscribe), so cleanup reads it so.
+  // The cleanup revokes whatever was posted, a real address or not.
   expect(postedEndpoint({ endpoint: "not a url" })).toBe("not a url");
   expect(postedEndpoint({ endpoint: "http://push.example.invalid/x" })).toBe("http://push.example.invalid/x");
   expect(postedEndpoint({ endpoint: "" })).toBeNull();

@@ -20,13 +20,6 @@ function toolbar(page: Page) {
 }
 
 test.describe("Toolbar by role and page", () => {
-  // The engineer page subscribes to Web Push; Playwright's browser contexts
-  // are incognito, where Chrome has no Push API: its error and the page's
-  // `[push] …` warnings are expected here.
-  test.use({
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
-
   test("the engineer's own page: Listen, Mute All and Talk; no Presets, History or SOS", async ({ page }) => {
     await openMixer(page, "engineer", { engineer: true });
     const t = toolbar(page);

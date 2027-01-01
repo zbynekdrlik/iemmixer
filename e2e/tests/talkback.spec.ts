@@ -41,13 +41,6 @@ type TalkDiagnostics = {
 };
 
 test.describe("Talkback (F18)", () => {
-  // The engineer page subscribes to Web Push; Playwright's browser contexts
-  // are incognito, where Chrome has no Push API: its error and the page's
-  // `[push] …` warnings are expected here.
-  test.use({
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
-
   test("held Talk reaches the talkback input continuously and stops within 600 ms of release", async ({
     page,
     baseURL,
@@ -161,11 +154,6 @@ test.describe("Talkback (F18)", () => {
   // until a reload. The start is held back at one of its waits, Talk is
   // released there, then a held Talk must still reach the server.
   test.describe("a Talk released while the talkback starts", () => {
-    // The engineer page subscribes to Web Push (see the describe above).
-    test.use({
-      allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-    });
-
     for (const [held, stage] of [
       ["the microphone", "mic"],
       ["the worklet module", "worklet"],
@@ -295,11 +283,6 @@ test.describe("Talkback (F18)", () => {
   // socket's open: here the upgrade is held 1 s and getUserMedia 0.8 s, so
   // in turn the first frame needs at least 1.8 s and side by side about 1.1 s.
   test.describe("the talkback start", () => {
-    // The engineer page subscribes to Web Push (see the describe above).
-    test.use({
-      allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-    });
-
     test("the microphone starts beside the talkback socket's open, not after it", async ({ page }) => {
       test.setTimeout(60_000);
       // The upgrade is answered only once the page has encoded a frame

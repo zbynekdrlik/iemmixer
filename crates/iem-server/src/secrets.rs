@@ -10,6 +10,7 @@ use std::path::Path;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand_core::{OsRng, RngCore};
+use wstack_push::{Key, KeyError};
 
 /// Sub-directory of the config directory holding every runtime secret.
 pub const SECRETS_DIR: &str = "secrets";
@@ -22,7 +23,10 @@ pub const VAPID_PRIVATE_FILE: &str = "vapid_private";
 #[derive(Clone)]
 pub struct Secrets {
     pub jwt_secret: String,
-    pub vapid_private_key: String,
+    /// The key the phones' push services know this server by (VAPID).
+    /// None when its file holds none: then there are no notices, and the mixer
+    /// runs.
+    pub push_key: Option<Key>,
 }
 
 impl std::fmt::Debug for Secrets {
@@ -35,24 +39,42 @@ impl std::fmt::Debug for Secrets {
 pub fn load_or_create(dir: &Path) -> io::Result<Secrets> {
     std::fs::create_dir_all(dir)?;
     let jwt_secret = read_or_create(&dir.join(JWT_SECRET_FILE), new_jwt_secret)?;
-    let vapid_private_key = read_or_create(&dir.join(VAPID_PRIVATE_FILE), new_vapid_private_key)?;
+    let push_key = open_push_key(&dir.join(VAPID_PRIVATE_FILE))
+        .inspect_err(|e| tracing::error!("no notices to the phones: {e}"))
+        .ok();
     Ok(Secrets {
         jwt_secret,
-        vapid_private_key,
+        push_key,
     })
+}
+
+/// The key in `path`, made when there is none; the name of a new one reaches
+/// the disk (#155), because a lost key silences every phone.
+fn open_push_key(path: &Path) -> io::Result<Key> {
+    let new = !path.try_exists()?;
+    let key = Key::open(path).map_err(|e| key_error(path, e))?;
+    if new {
+        crate::durable::sync_parent(path)?;
+        tracing::info!(path = %path.display(), "generated a new runtime secret");
+    }
+    Ok(key)
+}
+
+fn key_error(path: &Path, e: KeyError) -> io::Error {
+    let kind = match &e {
+        KeyError::File(e) => e.kind(),
+        KeyError::NotAKey | KeyError::NoChance => io::ErrorKind::InvalidData,
+    };
+    io::Error::new(kind, format!("the vapid key {}: {e}", path.display()))
 }
 
 /// The VAPID private key from `dir`, read only: a missing key is an error,
 /// never made here. Only the server's start creates the secrets; a notice
 /// must leave the directory as it is.
-pub fn load_vapid(dir: &Path) -> io::Result<String> {
+pub fn load_vapid(dir: &Path) -> io::Result<Key> {
     let path = dir.join(VAPID_PRIVATE_FILE);
     match std::fs::read_to_string(&path) {
-        Ok(text) if !text.trim().is_empty() => Ok(text.trim().to_string()),
-        Ok(_) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{} is empty", path.display()),
-        )),
+        Ok(text) => Key::read(&text).map_err(|e| key_error(&path, e)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!(
@@ -68,11 +90,6 @@ fn new_jwt_secret() -> String {
     let mut key = [0u8; 32];
     OsRng.fill_bytes(&mut key);
     URL_SAFE_NO_PAD.encode(key)
-}
-
-fn new_vapid_private_key() -> String {
-    use p256::elliptic_curve::Generate;
-    URL_SAFE_NO_PAD.encode(p256::SecretKey::generate().to_bytes())
 }
 
 fn read_or_create(path: &Path, generate: fn() -> String) -> io::Result<String> {
@@ -132,6 +149,10 @@ pub(crate) fn create_private(path: &Path, data: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    fn public_of(secrets: &Secrets) -> String {
+        secrets.push_key.as_ref().unwrap().public()
+    }
+
     /// #155: a new secret's name reaches the disk, and only with its synced
     /// bytes: a power cut during the first start must not leave an empty
     /// secret, which refuses every later start.
@@ -148,8 +169,9 @@ mod tests {
                 synced.contains(&dir.path().join(name)),
                 "{name}: {synced:?}"
             );
-            assert!(!dir.path().join(name).with_extension("new").exists());
         }
+        let files = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(files, 2, "no temporary file is left");
         assert_eq!(
             std::fs::read_to_string(dir.path().join(JWT_SECRET_FILE)).unwrap(),
             s.jwt_secret
@@ -162,9 +184,8 @@ mod tests {
         let first = load_or_create(dir.path()).unwrap();
         let second = load_or_create(dir.path()).unwrap();
         assert_eq!(first.jwt_secret, second.jwt_secret);
-        assert_eq!(first.vapid_private_key, second.vapid_private_key);
+        assert_eq!(public_of(&first), public_of(&second));
         assert_eq!(URL_SAFE_NO_PAD.decode(&first.jwt_secret).unwrap().len(), 32);
-        assert!(iem_core::Config::vapid_public_key_base64url(&first.vapid_private_key).is_ok());
     }
 
     #[test]
@@ -172,7 +193,7 @@ mod tests {
         let a = load_or_create(tempfile::tempdir().unwrap().path()).unwrap();
         let b = load_or_create(tempfile::tempdir().unwrap().path()).unwrap();
         assert_ne!(a.jwt_secret, b.jwt_secret);
-        assert_ne!(a.vapid_private_key, b.vapid_private_key);
+        assert_ne!(public_of(&a), public_of(&b));
     }
 
     #[test]
@@ -222,10 +243,12 @@ mod tests {
 
     #[test]
     fn debug_output_never_shows_secrets() {
-        let secrets = load_or_create(tempfile::tempdir().unwrap().path()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = load_or_create(dir.path()).unwrap();
+        let key = std::fs::read_to_string(dir.path().join(VAPID_PRIVATE_FILE)).unwrap();
         let shown = format!("{secrets:?}");
         assert!(!shown.contains(&secrets.jwt_secret));
-        assert!(!shown.contains(&secrets.vapid_private_key));
+        assert!(!shown.contains(&key));
         assert_eq!(shown, "Secrets { .. }");
     }
 
@@ -242,26 +265,39 @@ mod tests {
         assert!(path.is_dir());
     }
 
+    /// The key the phones know stays the same with the part that reads it
+    /// now (#207). Known answer for the synthetic scalar 0x07…07, computed
+    /// with OpenSSL (Python's `cryptography`).
     #[test]
-    fn load_vapid_reads_and_trims_a_present_key() {
+    fn a_key_that_is_there_keeps_its_public_half() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(VAPID_PRIVATE_FILE), "  the-key\n").unwrap();
-        assert_eq!(load_vapid(dir.path()).unwrap(), "the-key");
+        let file = dir.path().join(VAPID_PRIVATE_FILE);
+        let text = format!(" {}\n", URL_SAFE_NO_PAD.encode([7u8; 32]));
+        std::fs::write(&file, &text).unwrap();
+        let public = "BB4YUy_UdUwC8wQdnHXOszuD_9gax85P6ILMscmLxYlupGwxHE4v9A3ZajZT5uRURdMt_khuztdcepDGoYiBwKM";
+        assert_eq!(load_vapid(dir.path()).unwrap().public(), public);
+        assert_eq!(public_of(&load_or_create(dir.path()).unwrap()), public);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     }
 
     #[test]
-    fn load_vapid_rejects_an_empty_or_whitespace_key() {
+    fn a_file_that_holds_no_key_costs_the_notices_only() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(VAPID_PRIVATE_FILE), "   \n\t ").unwrap();
-        let err = load_vapid(dir.path()).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        assert!(err.to_string().contains("is empty"), "{err}");
+        let file = dir.path().join(VAPID_PRIVATE_FILE);
+        for text in ["   \n\t ", "no key"] {
+            std::fs::write(&file, text).unwrap();
+            let err = load_vapid(dir.path()).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert!(err.to_string().contains(VAPID_PRIVATE_FILE), "{err}");
+            assert!(load_or_create(dir.path()).unwrap().push_key.is_none());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
     }
 
     #[test]
     fn load_vapid_reports_a_missing_key_as_not_found_with_guidance() {
         let dir = tempfile::tempdir().unwrap();
-        let err = load_vapid(dir.path()).unwrap_err();
+        let err = load_vapid(dir.path()).err().unwrap();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
         assert!(err.to_string().contains("no vapid key yet"), "{err}");
     }
@@ -273,7 +309,7 @@ mod tests {
         // rather than report "no vapid key yet".
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(VAPID_PRIVATE_FILE)).unwrap();
-        let err = load_vapid(dir.path()).unwrap_err();
+        let err = load_vapid(dir.path()).err().unwrap();
         assert_ne!(err.kind(), io::ErrorKind::NotFound, "{err}");
         assert!(!err.to_string().contains("no vapid key yet"), "{err}");
     }

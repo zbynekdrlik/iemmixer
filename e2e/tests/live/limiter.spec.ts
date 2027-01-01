@@ -46,13 +46,6 @@ function eqBand(target: string, band: number, param: string, value: number): Cmd
 }
 
 test.describe("the limiter on the real PC (S7)", () => {
-  // The page is opened with the engineer's token, so it subscribes to Web
-  // Push; Playwright's browser contexts are incognito, where Chrome has no
-  // Push API: its error and the page's `[push] …` warnings are expected here.
-  test.use({
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
-
   test("the limiter counter counts while a burst drives the mix over its limit, and Reset zeros it", async ({
     page,
     relay,

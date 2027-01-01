@@ -41,7 +41,7 @@ async fn a_failed_auto_snapshot_is_retried_on_the_next_change() {
     // A folder where the store writes its temporary file makes the save
     // fail for every user, root included (a permission would not stop
     // root, and the test would prove nothing there).
-    let blocker = dir.path().join("snapshots").join("member2.tmp");
+    let blocker = dir.path().join("snapshots").join("member2.json.new");
     std::fs::create_dir_all(&blocker).unwrap();
     state.auto_snapshot(&page);
     assert!(state.band().snapshots("member2").unwrap().is_empty());

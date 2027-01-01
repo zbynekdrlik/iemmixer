@@ -72,12 +72,14 @@ test.describe("The loader itself does not come", () => {
 });
 
 test("a file without a sum in its name comes again only when it changed", async ({ request }) => {
-  for (const path of ["/", "/sw.js", "/manifest.json", "/wstack-load.js"]) {
+  for (const path of ["/", "/sw.js", "/wstack-push.js", "/manifest.json", "/wstack-load.js"]) {
     const first = await request.get(path);
     expect(first.headers()["cache-control"], path).toBe("no-cache");
     const again = await request.get(path, { headers: { "if-none-match": first.headers()["etag"] } });
     expect(again.status(), path).toBe(304);
   }
-  expect((await request.get("/sw.js")).headers()["cdn-cache-control"]).toBe("no-store");
+  for (const worker of ["/sw.js", "/wstack-push.js"]) {
+    expect((await request.get(worker)).headers()["cdn-cache-control"]).toBe("no-store");
+  }
   expect((await request.get("/alert.mp3")).headers()["content-type"]).toBe("audio/mpeg");
 });

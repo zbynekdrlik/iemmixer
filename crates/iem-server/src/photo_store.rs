@@ -29,7 +29,7 @@ impl PhotoStore {
     pub fn save(&self, member_id: &str, data: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.photos_dir)?;
         let path = self.member_path(member_id);
-        crate::atomic_write_bytes(&path, data)
+        crate::durable::replace(&path, data)
     }
 
     pub fn load(&self, member_id: &str) -> Option<Vec<u8>> {

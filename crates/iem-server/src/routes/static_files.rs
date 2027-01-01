@@ -20,7 +20,13 @@ pub fn static_routes() -> Router<AppState> {
         .route("/{*path}", get(serve))
 }
 
+/// What shows the notifications; `sw.js` takes it in (#207).
+const PUSH_WORKER: &str = "wstack-push.js";
+
 fn files(name: &str) -> Option<Cow<'static, [u8]>> {
+    if name == PUSH_WORKER {
+        return Some(Cow::Borrowed(wstack_push::WORKER.as_bytes()));
+    }
     Assets::get(name).map(|file| file.data)
 }
 
@@ -45,7 +51,7 @@ async fn serve(request: Request) -> Response {
     let Some(mut answer) = answer else {
         return (StatusCode::NOT_FOUND, "Not found").into_response();
     };
-    if path == "/sw.js" {
+    if path == "/sw.js" || path.strip_prefix('/') == Some(PUSH_WORKER) {
         // An old worker in the CDN breaks the push notifications.
         let never = HeaderValue::from_static("no-store");
         answer.headers_mut().insert("cdn-cache-control", never);

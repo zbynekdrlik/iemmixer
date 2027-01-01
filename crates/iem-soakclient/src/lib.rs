@@ -29,8 +29,8 @@
 )]
 
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -580,20 +580,12 @@ impl Default for Summary {
     }
 }
 
-/// Writes `summary` to `<path>.tmp`, flushes it to disk, then renames it
-/// over `path`, so a reader sees the
-/// last whole summary, never a part. A failed rename leaves the `.tmp`,
-/// which the next write replaces.
+/// Writes `summary` to `path` whole or not at all, so a reader sees the last
+/// whole summary, never a part (#206).
 pub fn write_summary(path: &Path, summary: &Summary) -> io::Result<()> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
     let mut text = serde_json::to_vec_pretty(summary).map_err(io::Error::other)?;
     text.push(b'\n');
-    let mut file = File::create(&tmp)?;
-    file.write_all(&text)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&tmp, path)
+    wstack_keep::replace(path, &text, wstack_keep::For::Everybody)
 }
 
 #[cfg(test)]

@@ -150,12 +150,6 @@ test.describe("A member changes their PIN", () => {
 });
 
 test.describe("The engineer resets a member's PIN", () => {
-  // The engineer's session subscribes to Web Push; Playwright's contexts are
-  // incognito, where Chrome has no Push API.
-  test.use({
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
-
   test("from the member's page, without the current PIN", async ({ page, request }) => {
     await page.setExtraHTTPHeaders(tunnelClient(23));
     try {

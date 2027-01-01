@@ -2,6 +2,13 @@
 // Only content-hashed files (WASM/JS from Trunk) are cached.
 // index.html and unhashed files are NEVER cached in SW (caused blank pages 2026-03-19).
 
+// The server's notifications (SOS, alarms, a band switch) and the press on one
+// (wstack-push, given by the server).
+// The name is what a message without words shows: one of the server before
+// 3.9.0, after a way back.
+self.wstackPush = { name: "IEM Mixer: new alert", icon: "/icon-192.png", start: "/engineer" };
+importScripts("/wstack-push.js");
+
 const CACHE_NAME = 'iem-assets-v1';
 // Trunk outputs the loader and the module as iem-ui-c72f48fccb666eb9.js and
 // iem-ui-c72f48fccb666eb9_bg.wasm; the hash is an unpadded hex u64, so it can
@@ -78,69 +85,5 @@ self.addEventListener("message", (event) => {
       tag: "iem-alert", // Replace previous alert notification
       vibrate: [500, 200, 500, 200, 500],
     });
-  }
-});
-
-// Clicking notification brings app to foreground
-self.addEventListener("notificationclick", (event) => {
-  event.notification.close();
-  event.waitUntil(
-    self.clients.matchAll({ type: "window" }).then((clients) => {
-      if (clients.length > 0) {
-        return clients[0].focus();
-      }
-      return self.clients.openWindow("/engineer");
-    }),
-  );
-});
-
-// Handle Web Push notifications (works even when app is fully closed) (reaperiem#133)
-self.addEventListener("push", (event) => {
-  let data = {};
-  try {
-    data = event.data?.json() ?? {};
-  } catch {
-    data = {};
-  }
-
-  if (data.type === "ALARM") {
-    // The alarm unit's notices (`iem-server notify`) and the server's own.
-    // Each different notice has its own tag (from its text), so one never
-    // replaces an unread other; a payload without one keeps the old tag.
-    event.waitUntil(
-      self.registration.showNotification(data.title || "IEM Mixer", {
-        body: data.body || "",
-        requireInteraction: true,
-        tag: typeof data.tag === "string" && data.tag ? data.tag : "iem-alarm",
-        vibrate: [300, 100, 300],
-      }),
-    );
-  } else if (data.type === "SOS") {
-    event.waitUntil(
-      self.registration.showNotification(`IEM Alert: ${data.name || "Member"}`, {
-        body: `${data.name || "Someone"} needs help!`,
-        requireInteraction: true,
-        tag: "iem-alert",
-        vibrate: [500, 200, 500, 200, 500],
-      }),
-    );
-  } else if (data.type === "LINEUP") {
-    // A band switch (#58): which band plays now. It asks for nothing, so it
-    // does not wait for a tap, and the next switch replaces it (one tag).
-    event.waitUntil(
-      self.registration.showNotification("Zmena kapely", {
-        body: `Teraz hrá ${data.name || "iná kapela"}.`,
-        tag: "iem-lineup",
-      }),
-    );
-  } else {
-    // Generic fallback for unknown push types
-    event.waitUntil(
-      self.registration.showNotification("IEM Mixer", {
-        body: "New alert — tap to open",
-        requireInteraction: true,
-        tag: "iem-generic",
-      }),
-    );
   }
 });

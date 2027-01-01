@@ -178,11 +178,6 @@ pub struct Config {
     #[serde(skip)]
     pub jwt_secret: String,
 
-    /// VAPID private key (base64url P-256 scalar). Never read from the site
-    /// file: loaded from `<config dir>/secrets/vapid_private`.
-    #[serde(skip)]
-    pub vapid_private_key: String,
-
     /// Enable HTTPS (for PWA installability on phones)
     #[serde(default)]
     pub tls: bool,
@@ -325,7 +320,6 @@ impl Default for Config {
             members: Vec::new(),
             inputs: Vec::new(),
             jwt_secret: String::new(),
-            vapid_private_key: String::new(),
             tls: false,
             https_port: default_https_port(),
             tls_cert: default_tls_cert(),
@@ -469,21 +463,6 @@ impl Config {
     /// The member with this id.
     pub fn member(&self, id: &str) -> Option<&SiteMember> {
         self.members.iter().find(|m| m.id == id)
-    }
-
-    /// Derive the VAPID public key (base64url, uncompressed P-256 point) from the private key.
-    #[cfg(feature = "vapid")]
-    pub fn vapid_public_key_base64url(private_key_b64: &str) -> Result<String, ConfigError> {
-        use base64::Engine;
-        use p256::elliptic_curve::sec1::ToSec1Point;
-        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(private_key_b64)
-            .map_err(|e| ConfigError::Io(format!("invalid VAPID key base64: {}", e)))?;
-        let sk = p256::SecretKey::from_slice(&raw)
-            .map_err(|e| ConfigError::Io(format!("invalid VAPID P-256 key: {}", e)))?;
-        let pk = sk.public_key();
-        let point = pk.to_sec1_point(false);
-        Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(point.as_bytes()))
     }
 
     /// LAN URL and public host for the UI (`GET /api/site`).
@@ -771,13 +750,7 @@ mod tests {
 
     #[test]
     fn test_secrets_are_never_read_from_the_site_file() {
-        for key in ["jwt_secret", "vapid_private_key"] {
-            let text = format!("{key} = \"value\"\n");
-            assert!(
-                toml::from_str::<Config>(&text).is_err(),
-                "{key} must be rejected"
-            );
-        }
+        assert!(toml::from_str::<Config>("jwt_secret = \"value\"\n").is_err());
         assert!(
             Config::default().jwt_secret.is_empty(),
             "no compiled-in JWT key"
@@ -983,29 +956,6 @@ mod tests {
     fn test_plaintext_pins_are_rejected_in_the_site_file() {
         for text in ["engineer_pin = \"2468\"\n", "[pins]\nmember1 = \"2468\"\n"] {
             assert!(toml::from_str::<Config>(text).is_err(), "{text}");
-        }
-    }
-
-    /// The browser's `applicationServerKey`: the uncompressed SEC1 point of
-    /// the VAPID scalar, base64url. Known answer for the synthetic scalar
-    /// 0x07…07, computed with OpenSSL (Python's `cryptography`).
-    #[cfg(feature = "vapid")]
-    #[test]
-    fn the_vapid_public_point_is_the_uncompressed_sec1_point() {
-        use base64::Engine;
-        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-        let point = Config::vapid_public_key_base64url(&b64.encode([7u8; 32])).unwrap();
-        assert_eq!(
-            point,
-            "BB4YUy_UdUwC8wQdnHXOszuD_9gax85P6ILMscmLxYlupGwxHE4v9A3ZajZT5uRURdMt_khuztdcepDGoYiBwKM"
-        );
-        assert_eq!(b64.decode(point.as_bytes()).unwrap().len(), 65);
-        for bad in [
-            b64.encode([0u8; 32]),
-            b64.encode([7u8; 16]),
-            "not base64!".into(),
-        ] {
-            assert!(Config::vapid_public_key_base64url(&bad).is_err(), "{bad}");
         }
     }
 }

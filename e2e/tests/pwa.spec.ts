@@ -217,78 +217,64 @@ test.describe("Service Worker — PWA with hashed asset caching", () => {
     expect(cacheInfo.keys.filter((k) => !TRUNK_ASSET.test(k))).toEqual([]);
   });
 
-  // The alarm unit's and the server's alarms reach the same engineer devices (#9
-  // 2026-09-28): the served worker shows each different notice on its own
-  // (the payload's tag), and a payload without one keeps the old tag. An
-  // alarm stays until it is tapped.
-  test("push: each alarm keeps its own notification by its tag", async ({
-    page,
-    request,
-  }) => {
-    const source = await (await request.get(`${BASE_URL}/sw.js`)).text();
-    const shown = await servedNotices(page, source, [
-      { type: "ALARM", title: "Guard", body: "one", tag: "iem-alarm-0000000000000001" },
-      { type: "ALARM", title: "Guard", body: "two", tag: "iem-alarm-0000000000000002" },
-      { type: "ALARM", title: "Old server", body: "no tag" },
+  // What the server sends is a title, a text, a tag and whether it stays
+  // (`notify.rs`); the worker's part that shows it comes from wstack-push,
+  // and the worker takes it in (#207).
+  test("push: the worker shows what the server says", async ({ page, request }) => {
+    const read = async (path: string) => (await request.get(`${BASE_URL}${path}`)).text();
+    const sources = { "/sw.js": await read("/sw.js"), "/wstack-push.js": await read("/wstack-push.js") };
+    const shown = await servedNotices(page, sources, [
+      { title: "Guard", text: "one", tag: "iem-alarm-0000000000000001", stays: true },
+      { title: "Zmena kapely", text: "Teraz hrá Youth band.", tag: "iem-lineup", stays: false },
+      { type: "SOS", name: "Member 1" },
     ]);
     expect(shown).toEqual([
       { title: "Guard", body: "one", tag: "iem-alarm-0000000000000001", requireInteraction: true },
-      { title: "Guard", body: "two", tag: "iem-alarm-0000000000000002", requireInteraction: true },
-      { title: "Old server", body: "no tag", tag: "iem-alarm", requireInteraction: true },
-    ]);
-  });
-
-  // A band switch (#58): the server pushes {"type":"LINEUP","name":…} to the
-  // engineer's devices. The worker names the band that plays now, in Slovak,
-  // instead of the generic "New alert"; it asks for nothing, so it does not
-  // wait for a tap, and the next switch replaces it (one tag).
-  test("push: a band switch names the band that plays now", async ({ page, request }) => {
-    const source = await (await request.get(`${BASE_URL}/sw.js`)).text();
-    const shown = await servedNotices(page, source, [
-      { type: "LINEUP", name: "Youth band" },
-      { type: "LINEUP", name: "Main band" },
-      { type: "LINEUP" },
-    ]);
-    expect(shown).toEqual([
       { title: "Zmena kapely", body: "Teraz hrá Youth band.", tag: "iem-lineup", requireInteraction: false },
-      { title: "Zmena kapely", body: "Teraz hrá Main band.", tag: "iem-lineup", requireInteraction: false },
-      { title: "Zmena kapely", body: "Teraz hrá iná kapela.", tag: "iem-lineup", requireInteraction: false },
+      // The server before 3.9.0, after a way back: it still shows something.
+      { title: "IEM Mixer: new alert", body: "", requireInteraction: false },
     ]);
   });
 });
 
 /** A notification as the served worker shows it. */
-type Notice = { title: string; body: string; tag: string; requireInteraction: boolean };
+type Notice = { title: string; body: string; tag?: string; requireInteraction: boolean };
 
 /**
  * Runs the served worker's push handler for each payload in turn (on a
  * blank page, with a stand-in for its registration) and returns what it
  * shows.
  */
-async function servedNotices(page: Page, source: string, payloads: unknown[]): Promise<Notice[]> {
+async function servedNotices(
+  page: Page,
+  sources: Record<string, string>,
+  payloads: unknown[],
+): Promise<Notice[]> {
   await page.goto("about:blank");
   return page.evaluate(
-    async ({ src, pushes }) => {
+    async ({ sources, pushes }) => {
       type PushEvent = {
         data: { json: () => unknown };
         waitUntil: (p: Promise<unknown>) => void;
       };
       const handlers: Record<string, (e: PushEvent) => void> = {};
-      const out: { title: string; body: string; tag: string; requireInteraction: boolean }[] = [];
+      const out: { title: string; body: string; tag?: string; requireInteraction: boolean }[] = [];
       const worker = {
+        location: new URL("https://mixer.example.org/sw.js"),
         addEventListener: (type: string, fn: (e: PushEvent) => void) => {
           handlers[type] = fn;
         },
         registration: {
           showNotification: async (
             title: string,
-            opts: { body: string; tag: string; requireInteraction?: boolean },
+            opts: { body: string; tag?: string; requireInteraction?: boolean },
           ) => {
             out.push({ title, body: opts.body, tag: opts.tag, requireInteraction: opts.requireInteraction === true });
           },
         },
       };
-      new Function("self", src)(worker);
+      const take = (path: string) => new Function("self", "importScripts", sources[path])(worker, take);
+      take("/sw.js");
       for (const payload of pushes) {
         const waits: Promise<unknown>[] = [];
         handlers["push"]({
@@ -299,6 +285,6 @@ async function servedNotices(page: Page, source: string, payloads: unknown[]): P
       }
       return out;
     },
-    { src: source, pushes: payloads },
+    { sources, pushes: payloads },
   );
 }

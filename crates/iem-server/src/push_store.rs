@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use wstack_push::{Device, Keys};
 
 /// The engineer's subscriptions, next to the site file.
 const FILE: &str = "push_subscriptions.json";
@@ -14,15 +15,42 @@ fn at(path: &Path, e: io::Error) -> io::Error {
     io::Error::new(e.kind(), format!("{}: {e}", path.display()))
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PushSubscription {
-    pub endpoint: String,
-    pub p256dh: String,
-    pub auth: String,
+/// A device as it stands in the file: the keys beside the address. The
+/// version in the other slot reads the same file.
+#[derive(Serialize, Deserialize)]
+struct Row {
+    endpoint: String,
+    p256dh: String,
+    auth: String,
+}
+
+impl From<Row> for Device {
+    fn from(row: Row) -> Self {
+        let (p256dh, auth) = (row.p256dh, row.auth);
+        Self {
+            endpoint: row.endpoint,
+            keys: Keys { p256dh, auth },
+        }
+    }
+}
+
+impl From<&Device> for Row {
+    fn from(device: &Device) -> Self {
+        Self {
+            endpoint: device.endpoint.clone(),
+            p256dh: device.keys.p256dh.clone(),
+            auth: device.keys.auth.clone(),
+        }
+    }
+}
+
+fn parse(text: &str) -> serde_json::Result<Vec<Device>> {
+    let rows: Vec<Row> = serde_json::from_str(text)?;
+    Ok(rows.into_iter().map(Device::from).collect())
 }
 
 pub struct PushStore {
-    subscriptions: Vec<PushSubscription>,
+    devices: Vec<Device>,
     path: PathBuf,
 }
 
@@ -38,7 +66,7 @@ impl PushStore {
 
         let migrate = !marker_path.exists();
 
-        let subscriptions = if migrate {
+        let devices = if migrate {
             // Wipe any existing orphan subscriptions then write a clean file.
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -60,16 +88,13 @@ impl PushStore {
         } else if path.exists() {
             std::fs::read_to_string(&path)
                 .ok()
-                .and_then(|s| serde_json::from_str(&s).ok())
+                .and_then(|s| parse(&s).ok())
                 .unwrap_or_default()
         } else {
             Vec::new()
         };
 
-        Self {
-            subscriptions,
-            path,
-        }
+        Self { devices, path }
     }
 
     /// The subscriptions [`PushStore::load`] would find, without its write
@@ -77,7 +102,7 @@ impl PushStore {
     /// marker: the server's first start empties the list), none without the
     /// file. A marker or file that cannot be read, or a file that cannot be
     /// parsed, is an error, never taken for "none".
-    pub fn read(config_dir: &Path) -> io::Result<Vec<PushSubscription>> {
+    pub fn read(config_dir: &Path) -> io::Result<Vec<Device>> {
         let marker = config_dir.join(MARKER);
         match marker.try_exists() {
             Ok(true) => {}
@@ -86,44 +111,41 @@ impl PushStore {
         }
         let path = config_dir.join(FILE);
         match std::fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text)
-                .map_err(|e| at(&path, io::Error::new(ErrorKind::InvalidData, e))),
+            Ok(text) => {
+                parse(&text).map_err(|e| at(&path, io::Error::new(ErrorKind::InvalidData, e)))
+            }
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(at(&path, e)),
         }
     }
 
-    pub fn all(&self) -> &[PushSubscription] {
-        &self.subscriptions
+    pub fn all(&self) -> &[Device] {
+        &self.devices
     }
 
-    /// Add or update a subscription (dedup by endpoint URL).
-    pub fn add(&mut self, sub: PushSubscription) -> Result<(), std::io::Error> {
-        if let Some(existing) = self
-            .subscriptions
-            .iter_mut()
-            .find(|s| s.endpoint == sub.endpoint)
-        {
-            existing.p256dh = sub.p256dh;
-            existing.auth = sub.auth;
-        } else {
-            self.subscriptions.push(sub);
+    /// Keeps a device; one that is there already (by its address) is replaced.
+    pub fn add(&mut self, device: Device) -> Result<(), std::io::Error> {
+        match (self.devices.iter_mut()).find(|d| d.endpoint == device.endpoint) {
+            Some(there) => *there = device,
+            None => self.devices.push(device),
         }
         self.save()
     }
 
-    /// Remove a subscription by endpoint (called when push returns 404/410).
-    pub fn remove_endpoint(&mut self, endpoint: &str) {
-        self.subscriptions.retain(|s| s.endpoint != endpoint);
-        let _ = self.save();
+    /// Forgets the devices with these addresses.
+    pub fn remove(&mut self, endpoints: &[String]) {
+        self.devices.retain(|d| !endpoints.contains(&d.endpoint));
+        if let Err(e) = self.save() {
+            tracing::warn!("the list of the engineer's devices was not written: {e}");
+        }
     }
 
     fn save(&self) -> Result<(), std::io::Error> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let json =
-            serde_json::to_string_pretty(&self.subscriptions).map_err(std::io::Error::other)?;
+        let rows: Vec<Row> = self.devices.iter().map(Row::from).collect();
+        let json = serde_json::to_string_pretty(&rows).map_err(std::io::Error::other)?;
         crate::atomic_write(&self.path, &json)
     }
 }
@@ -131,6 +153,31 @@ impl PushStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn device(endpoint: &str, p256dh: &str) -> Device {
+        let (p256dh, auth) = (p256dh.into(), "a".into());
+        Device {
+            endpoint: endpoint.into(),
+            keys: Keys { p256dh, auth },
+        }
+    }
+
+    /// One device as the file holds it, in this version and the one before.
+    fn on_disk(endpoint: &str) -> String {
+        serde_json::json!([{"endpoint": endpoint, "p256dh": "k", "auth": "a"}]).to_string()
+    }
+
+    /// #207: what this version writes, the one before reads (a rollback must
+    /// not lose the engineer's devices), and the other way round.
+    #[test]
+    fn the_file_keeps_its_form() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = PushStore::load(dir.path());
+        store.add(device("https://push.example/1", "k")).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        let json = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap();
+        assert_eq!(json(&text), json(&on_disk("https://push.example/1")));
+    }
 
     /// #155: the migration marker reaches the disk (synced, its directory
     /// too): a lost marker would wipe the engineer's devices at the next start.
@@ -152,26 +199,15 @@ mod tests {
         let mut store = PushStore::load(dir.path());
         assert!(store.all().is_empty());
 
-        let sub = PushSubscription {
-            endpoint: "https://fcm.googleapis.com/fcm/send/abc123".into(),
-            p256dh: "BPK_key".into(),
-            auth: "auth_secret".into(),
-        };
-
-        store.add(sub.clone()).unwrap();
+        let address = "https://fcm.googleapis.com/fcm/send/abc123";
+        store.add(device(address, "BPK_key")).unwrap();
         assert_eq!(store.all().len(), 1);
 
         // Dedup by endpoint
-        let sub2 = PushSubscription {
-            endpoint: "https://fcm.googleapis.com/fcm/send/abc123".into(),
-            p256dh: "new_key".into(),
-            auth: "new_auth".into(),
-        };
-        store.add(sub2).unwrap();
-        assert_eq!(store.all().len(), 1);
-        assert_eq!(store.all()[0].p256dh, "new_key");
+        store.add(device(address, "new_key")).unwrap();
+        assert_eq!(store.all(), [device(address, "new_key")]);
 
-        store.remove_endpoint("https://fcm.googleapis.com/fcm/send/abc123");
+        store.remove(&[address.into()]);
         assert!(store.all().is_empty());
     }
 
@@ -181,11 +217,7 @@ mod tests {
         {
             let mut store = PushStore::load(dir.path());
             store
-                .add(PushSubscription {
-                    endpoint: "https://example.com/push/1".into(),
-                    p256dh: "key1".into(),
-                    auth: "auth1".into(),
-                })
+                .add(device("https://example.com/push/1", "key1"))
                 .unwrap();
         }
         let store = PushStore::load(dir.path());
@@ -197,12 +229,7 @@ mod tests {
     fn test_migration_runs_when_marker_missing_and_file_has_data() {
         let dir = tempfile::tempdir().unwrap();
         // Pre-seed the store with an orphan subscription as if from before the fix.
-        let pre = serde_json::to_string(&vec![PushSubscription {
-            endpoint: "https://orphan.example/push/abc".into(),
-            p256dh: "orphan_key".into(),
-            auth: "orphan_auth".into(),
-        }])
-        .unwrap();
+        let pre = on_disk("https://orphan.example/push/abc");
         std::fs::write(dir.path().join("push_subscriptions.json"), &pre).unwrap();
         assert!(!dir.path().join("push_subs_v2_migrated").exists());
 
@@ -239,12 +266,7 @@ mod tests {
         // Marker pre-created — migration must NOT run.
         std::fs::write(dir.path().join("push_subs_v2_migrated"), b"").unwrap();
         // Pre-existing valid subscription must be preserved.
-        let pre = serde_json::to_string(&vec![PushSubscription {
-            endpoint: "https://legit.example/push/xyz".into(),
-            p256dh: "legit_key".into(),
-            auth: "legit_auth".into(),
-        }])
-        .unwrap();
+        let pre = on_disk("https://legit.example/push/xyz");
         std::fs::write(dir.path().join("push_subscriptions.json"), &pre).unwrap();
 
         let store = PushStore::load(dir.path());
@@ -259,12 +281,8 @@ mod tests {
     fn read_finds_what_load_would_and_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let (file, marker) = (dir.path().join(FILE), dir.path().join(MARKER));
-        let sub = PushSubscription {
-            endpoint: "https://push.example/engineer".into(),
-            p256dh: "k".into(),
-            auth: "a".into(),
-        };
-        let one = serde_json::to_string(&vec![sub.clone()]).unwrap();
+        let sub = device("https://push.example/engineer", "k");
+        let one = on_disk(&sub.endpoint);
         // Nothing at all: none, and neither marker nor file is made.
         assert!(PushStore::read(dir.path()).unwrap().is_empty());
         assert!(!marker.exists());

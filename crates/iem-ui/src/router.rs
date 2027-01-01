@@ -19,6 +19,8 @@ use crate::pages::{
 /// Main application component with routing
 #[component]
 pub fn App() -> impl IntoView {
+    crate::notices::begin();
+
     // Where the mixer is reachable (site config, GET /api/site); read by the
     // tunnel banner and the reconnect hint. Fetched once per page load, so it
     // is known before the connection can drop.

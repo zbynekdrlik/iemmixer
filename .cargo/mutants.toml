@@ -130,8 +130,11 @@ exclude_re = [
   # e2e/tests/lineups.spec.ts drives the band's read, notice and reconnect.
   "iem-ui/src/pages/mixer/connection\\.rs.*(setup_connection|connect_websocket|read_lineup)",
   "iem-ui/src/pages/mixer/helpers\\.rs.*ws_send",
-  # Push subscription through the service worker's PushManager.
-  "iem-ui/src/pages/mixer/push\\.rs.*\\b(un)?subscribe_(to|from)_push\\b",
+  # The switch of the notifications: wstack-push's Bell, requests and an
+  # effect, all of the browser. What the row says (`words`) is tested, and
+  # e2e/tests/settings.spec.ts drives the rest.
+  "iem-ui/src/notices\\.rs.*replace (begin|open|stay|turn_on|leave|wanted|bell|key|keep|forget|tell)\\b",
+  "iem-ui/src/notices\\.rs.* in (turn_on|Notices)$",
   # Engine: effects with no observable outcome through the engine's API.
   # The fsync of a file and of the state directory (persist/files.rs, the
   # file system behind the #32 seam): durability shows only across a power
