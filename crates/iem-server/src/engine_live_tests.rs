@@ -456,7 +456,7 @@ async fn talkback_frames_reach_the_talkback_input() {
 /// the engineer's devices no notice.
 #[tokio::test]
 async fn a_loud_stage_raises_no_banner_and_no_notice() {
-    use crate::push::tests::{fake_push_service, subscription, vapid_private_key};
+    use crate::notify::testing::{device, sender, service};
     use iem_audio_io::InputSignal;
     use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
@@ -466,13 +466,13 @@ async fn a_loud_stage_raises_no_banner_and_no_notice() {
             amp: 0.1,
         };
     });
-    let (_d, s) = h.state().await;
-    let (base, seen) = fake_push_service().await;
-    s.config.write().await.vapid_private_key = vapid_private_key();
+    let (_d, mut s) = h.state().await;
+    let (base, seen) = service().await;
+    s.push = sender(&base);
     s.push_store
         .write()
         .await
-        .add(subscription(format!("{base}/201")))
+        .add(device(&format!("{base}/201")))
         .unwrap();
     let mut events = s.event_tx.subscribe();
     let mut merged = s.meters_tx.subscribe();

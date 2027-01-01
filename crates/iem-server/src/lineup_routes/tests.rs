@@ -332,13 +332,13 @@ async fn a_pending_switch_answers_202_and_is_announced_once_done() {
     let dir = tempfile::tempdir().unwrap();
     let (mut state, _) = app(dir.path());
     state.set_roster(Some(test_roster("main")));
-    let (base, seen) = crate::push::tests::fake_push_service().await;
-    state.config.write().await.vapid_private_key = crate::push::tests::vapid_private_key();
+    let (base, seen) = crate::notify::testing::service().await;
+    state.push = crate::notify::testing::sender(&base);
     state
         .push_store
         .write()
         .await
-        .add(crate::push::tests::subscription(format!("{base}/201")))
+        .add(crate::notify::testing::device(&format!("{base}/201")))
         .unwrap();
     let (connector, mut peers) = fake::connector();
     state.engine = crate::engine::EngineClient::spawn_with(connector, "test".into());

@@ -37,13 +37,7 @@ async function listenPlays(page: Page, relay: Relay): Promise<void> {
 }
 
 test.describe("the listen probe on the real PC (S7)", () => {
-  // The engineer page subscribes to Web Push; Playwright's browser contexts
-  // are incognito, where Chrome has no Push API: its error and the page's
-  // `[push] …` warnings are expected here.
-  test.use({
-    hil: true,
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
+  test.use({ hil: true });
 
   test("Listen on the engineer page plays audio within 3 s on the real PC", async ({ page, watch, relay }) => {
     await openLive(page, "engineer");

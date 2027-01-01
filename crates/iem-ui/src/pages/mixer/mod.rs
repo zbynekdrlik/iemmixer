@@ -21,13 +21,11 @@ mod components;
 mod connection;
 mod handlers;
 mod helpers;
-pub mod push;
 mod state;
 
 use components::{ChannelList, GlobalVolumeFader, StemsVolumeFader};
 use connection::setup_connection;
 use helpers::*;
-use push::subscribe_to_push;
 use state::MixerState;
 
 /// `has_photo` of `member_id` in the server's member list (`None` when the
@@ -190,10 +188,9 @@ pub fn MixerPage() -> impl IntoView {
     // Mute All only on /engineer (engineer's own mixer)
     let is_engineer_own_mixer = is_engineer && member_id() == "engineer";
 
-    // Subscribe to Web Push for SOS alerts (engineer only, one-time)
-    // (reaperiem#133).
+    // SOS and alarms reach the engineer's device (reaperiem#133).
     if is_engineer {
-        subscribe_to_push();
+        crate::notices::open();
     }
 
     let on_presets = Callback::new(move |_: ()| {

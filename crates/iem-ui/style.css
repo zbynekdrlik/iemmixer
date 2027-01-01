@@ -283,6 +283,15 @@ button {
   margin-top: 2px;
 }
 
+.notices-row {
+  cursor: default;
+  gap: 12px;
+}
+
+.notices-row .settings-action-btn {
+  width: auto;
+}
+
 /* Toggle switch */
 .toggle-switch {
   width: 44px;

@@ -1699,13 +1699,13 @@ async fn a_settle_that_keeps_failing_alarms_and_frees_the_pages() {
     std::fs::create_dir_all(store.data_dir("youth").join("state.json")).unwrap();
     std::fs::write(d.join(ROSTER_FILE), TEXT).unwrap();
     let mut state = AppState::new(test_config(), d);
-    let (base, seen) = crate::push::tests::fake_push_service().await;
-    state.config.write().await.vapid_private_key = crate::push::tests::vapid_private_key();
+    let (base, seen) = crate::notify::testing::service().await;
+    state.push = crate::notify::testing::sender(&base);
     state
         .push_store
         .write()
         .await
-        .add(crate::push::tests::subscription(format!("{base}/201")))
+        .add(crate::notify::testing::device(&format!("{base}/201")))
         .unwrap();
     let _peer = synced(&mut state, running()).await;
     state.retry = Duration::from_millis(100);
@@ -2123,7 +2123,7 @@ async fn a_reload_waits_for_an_unfinished_switch() {
 /// A site whose `roster.toml` the start cannot use (two main lineups)
 /// beside the roster applied last (the test roster), main playing, the
 /// engineer's device subscribed: the server starts with the copy.
-async fn fallen_back(d: &Path) -> (AppState, crate::push::tests::Seen) {
+async fn fallen_back(d: &Path) -> (AppState, crate::notify::testing::Seen) {
     let store = LineupStore::new(d);
     store.set_active("main", 1).unwrap();
     store.set_applied_roster(TEXT).unwrap();
@@ -2133,14 +2133,14 @@ async fn fallen_back(d: &Path) -> (AppState, crate::push::tests::Seen) {
         "name = \"Youth band\"\nmain = true\n",
     );
     std::fs::write(d.join(ROSTER_FILE), two).unwrap();
-    let state = AppState::new(test_config(), d);
-    let (base, seen) = crate::push::tests::fake_push_service().await;
-    state.config.write().await.vapid_private_key = crate::push::tests::vapid_private_key();
+    let mut state = AppState::new(test_config(), d);
+    let (base, seen) = crate::notify::testing::service().await;
+    state.push = crate::notify::testing::sender(&base);
     state
         .push_store
         .write()
         .await
-        .add(crate::push::tests::subscription(format!("{base}/201")))
+        .add(crate::notify::testing::device(&format!("{base}/201")))
         .unwrap();
     (state, seen)
 }
@@ -2449,13 +2449,13 @@ async fn a_lost_import_alarms_once_while_the_engine_stays_away() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = with_roster(dir.path(), "main");
     let (mut peer, mut peers) = reconnecting(&mut state, running()).await;
-    let (base, seen) = crate::push::tests::fake_push_service().await;
-    state.config.write().await.vapid_private_key = crate::push::tests::vapid_private_key();
+    let (base, seen) = crate::notify::testing::service().await;
+    state.push = crate::notify::testing::sender(&base);
     state
         .push_store
         .write()
         .await
-        .add(crate::push::tests::subscription(format!("{base}/201")))
+        .add(crate::notify::testing::device(&format!("{base}/201")))
         .unwrap();
     state.absent_alarm = Duration::from_millis(600);
     let alarms = || seen.lock().unwrap().len();
@@ -2796,13 +2796,13 @@ async fn a_settle_that_cannot_record_its_import_gives_up_with_one_alarm() {
     std::fs::write(d.join(ROSTER_FILE), moved()).unwrap();
     std::fs::create_dir_all(d.join(crate::lineup_store::RUNNING_FILE)).unwrap();
     let mut state = AppState::new(test_config(), d);
-    let (base, seen) = crate::push::tests::fake_push_service().await;
-    state.config.write().await.vapid_private_key = crate::push::tests::vapid_private_key();
+    let (base, seen) = crate::notify::testing::service().await;
+    state.push = crate::notify::testing::sender(&base);
     state
         .push_store
         .write()
         .await
-        .add(crate::push::tests::subscription(format!("{base}/201")))
+        .add(crate::notify::testing::device(&format!("{base}/201")))
         .unwrap();
     let mut peer = synced(&mut state, running()).await;
     state.retry = Duration::from_millis(100);
@@ -2829,13 +2829,13 @@ async fn a_reload_that_cannot_record_its_import_alarms_once() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     let mut state = with_roster(d, "main");
-    let (base, seen) = crate::push::tests::fake_push_service().await;
-    state.config.write().await.vapid_private_key = crate::push::tests::vapid_private_key();
+    let (base, seen) = crate::notify::testing::service().await;
+    state.push = crate::notify::testing::sender(&base);
     state
         .push_store
         .write()
         .await
-        .add(crate::push::tests::subscription(format!("{base}/201")))
+        .add(crate::notify::testing::device(&format!("{base}/201")))
         .unwrap();
     std::fs::create_dir_all(d.join(crate::lineup_store::RUNNING_FILE)).unwrap();
     let mut peer = synced(&mut state, running()).await;
@@ -2929,7 +2929,7 @@ async fn a_stored_state_that_cannot_be_written_frees_the_pages_again() {
     let stored = MixerBackup::new("2026-10-21T12:00:00Z".into(), 1, running());
     store.save_state("youth", &stored).unwrap();
     // The write's temporary file cannot be made: a directory holds its name.
-    std::fs::create_dir_all(store.data_dir("youth").join("state.tmp")).unwrap();
+    std::fs::create_dir_all(store.data_dir("youth").join("state.json.new")).unwrap();
     let mut peer = synced(&mut state, running()).await;
     let task = spawn_apply(&state, &swapped());
     // The freeze's barrier: the running state changes, so the pages freeze.

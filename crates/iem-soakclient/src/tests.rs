@@ -673,7 +673,7 @@ fn write_summary_replaces_the_file_atomically() {
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(names, ["soak.json"], "no .tmp is left behind");
+    assert_eq!(names, ["soak.json"], "nothing else is left behind");
     // A file that cannot be written is an error, never a silent skip.
     let missing = dir.path().join("missing").join("soak.json");
     assert!(write_summary(&missing, &first).is_err());

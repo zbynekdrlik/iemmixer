@@ -134,18 +134,15 @@ async fn run(state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::push::tests::{Seen, fake_push_service, subscription, vapid_private_key};
+    use crate::notify::testing::{Seen, device, paths, sender, service};
 
     /// A site in a temp directory with a VAPID key and, with `subscribed`,
     /// the engineer's device `/201` (answered 2xx by the fake push service).
     async fn site(subscribed: bool) -> (tempfile::TempDir, AppState, String, Seen) {
-        let (base, seen) = fake_push_service().await;
+        let (base, seen) = service().await;
         let dir = tempfile::tempdir().unwrap();
-        let config = iem_core::Config {
-            vapid_private_key: vapid_private_key(),
-            ..iem_core::Config::default()
-        };
-        let state = AppState::new(config, dir.path());
+        let mut state = AppState::new(iem_core::Config::default(), dir.path());
+        state.push = sender(&base);
         if subscribed {
             subscribe(&state, &base).await;
         }
@@ -158,16 +155,8 @@ mod tests {
             .push_store
             .write()
             .await
-            .add(subscription(format!("{base}/201")))
+            .add(device(&format!("{base}/201")))
             .unwrap();
-    }
-
-    fn paths(seen: &Seen) -> Vec<String> {
-        seen.lock()
-            .unwrap()
-            .iter()
-            .map(|(path, _, _)| path.clone())
-            .collect()
     }
 
     const UNREADABLE: &str = "the pins and hides of member3 are unreadable: Is a directory";

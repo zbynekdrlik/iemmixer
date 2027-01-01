@@ -197,11 +197,7 @@ async fn push_unsubscribe_engineer_token_returns_200() {
     {
         let mut store = state.push_store.write().await;
         store
-            .add(crate::push_store::PushSubscription {
-                endpoint: "https://fcm.example/abc".into(),
-                p256dh: "k".into(),
-                auth: "a".into(),
-            })
+            .add(crate::notify::testing::device("https://fcm.example/abc"))
             .unwrap();
     }
 

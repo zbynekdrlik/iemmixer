@@ -8,6 +8,7 @@ pub mod components;
 pub mod handshake;
 pub mod lifecycle;
 pub mod no_zoom;
+pub mod notices;
 pub mod pages;
 pub mod router;
 pub mod usage;

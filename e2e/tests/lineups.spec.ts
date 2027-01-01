@@ -423,13 +423,6 @@ test.describe("Bands (#58)", () => {
   });
 
   test.describe("the engineer", () => {
-    // The engineer page subscribes to Web Push; Playwright's browser contexts
-    // are incognito, where Chrome has no Push API: its error and the page's
-    // `[push] …` warnings are expected here.
-    test.use({
-      allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-    });
-
     test("the engineer switches on /engineer, and the page stays open", async ({ page }) => {
       const sockets = socketsTo(page, "engineer");
       await openMixer(page, "engineer", { engineer: true });

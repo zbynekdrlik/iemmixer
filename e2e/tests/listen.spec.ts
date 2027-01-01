@@ -43,13 +43,6 @@ function listenTo(ws: NodeWebSocket, member: string): Promise<string> {
 }
 
 test.describe("Listen button (F17)", () => {
-  // The engineer page subscribes to Web Push; Playwright's browser contexts
-  // are incognito, where Chrome has no Push API: its error and the page's
-  // `[push] …` warnings are expected here.
-  test.use({
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
-
   test("on a member's page Listen sends ListenStart with that member's id", async ({ page }) => {
     const sent: string[] = [];
     const received: string[] = [];
@@ -145,13 +138,6 @@ test.describe("Listen button (F17)", () => {
 });
 
 test.describe("Listen stream quality (F17)", () => {
-  // The engineer page subscribes to Web Push; Playwright's browser contexts
-  // are incognito, where Chrome has no Push API: its error and the page's
-  // `[push] …` warnings are expected here.
-  test.use({
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
-
   test("there is no player while idle", async ({ page }) => {
     await openMixer(page, "engineer", { engineer: true });
     expect(await player(page)).toBeNull();
@@ -238,10 +224,6 @@ test.describe("Listen stream quality (F17)", () => {
 });
 
 test.describe("Listen's limiter (X11)", () => {
-  test.use({
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
-
   /** The loudest sample that leaves the player within a second. */
   const loudest = (page: Page) =>
     page.evaluate(async () => {
@@ -287,8 +269,6 @@ test.describe("Listen goes on (F17)", () => {
   test.use({
     allowedConsole: [
       [
-        /^\[push\] /,
-        /does not support the Push API in incognito mode/,
         // A server that is away, as these tests make it.
         /WebSocket connection to .*\/ws\/audio' failed/,
         /^\[listen\] Error: gone/,

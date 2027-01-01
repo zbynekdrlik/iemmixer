@@ -113,13 +113,13 @@ pub async fn ended(page: &str) -> bool {
     opens(page)
 }
 
-/// Logs out: whether the server did it. The push subscription and the usage
+/// Logs out: whether the server did it. The notifications and the usage
 /// log go first, because they need the login. Whoever calls it leaves the
 /// page at once; an ended socket would lead to the login ([`ended`]).
 pub async fn log_out() -> bool {
     let _changing = Changing::start();
     let before = async {
-        crate::pages::mixer::push::unsubscribe_from_push().await;
+        crate::notices::leave().await;
         crate::usage::flushed().await;
     };
     within(LOGOUT_WAITS, before).await;

@@ -260,6 +260,8 @@ pub fn SettingsModal(
 
                     {if is_engineer {
                         Some(view! {
+                            <crate::notices::Notices />
+
                             <div class="settings-section" data-testid="listen-boost-section">
                                 <div class="settings-section-title">"Audio"</div>
 

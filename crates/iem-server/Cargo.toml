@@ -9,7 +9,7 @@ description = "HTTPS/WebSocket server of iemmixer"
 
 [dependencies]
 # Core library
-iem-core = { path = "../iem-core", features = ["vapid", "pass-key"] }
+iem-core = { path = "../iem-core", features = ["pass-key"] }
 
 # The engine protocol (MIT OR Apache-2.0; the GPL engine is a separate process)
 iem-engine-proto = { path = "../iem-engine-proto" }
@@ -23,7 +23,7 @@ tower-http = { version = "0.6", features = ["fs", "set-header"] }
 # Async runtime
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
 
-# HTTP client (Web Push, public-IP detection)
+# HTTP client (the tunnel's state, public-IP detection)
 reqwest = { version = "0.12", features = ["json"] }
 
 # Serialization (float_roundtrip: a backup, preset or snapshot reads back
@@ -55,30 +55,29 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = tr
 axum-server = { version = "0.8", default-features = false, features = ["tls-rustls-no-provider"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 # The certificate of `https_domain` from Let's Encrypt, kept and renewed
-wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.2", features = ["serve"], optional = true }
+wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0", features = ["serve"], optional = true }
 # The self-signed stand-in while there is no certificate yet
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"], optional = true }
 
 # Listen and talkback: Opus in the server (X4; the engine links no codec, I1)
 bytes = { version = "1", optional = true }
 opus = { version = "0.4", optional = true }
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.2", features = ["encode", "send"], optional = true }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0", features = ["encode", "send"], optional = true }
 
-# Web Push notifications (RFC 8291 + VAPID) — pure Rust, no OpenSSL
-p256 = { version = "0.14", features = ["ecdh"] }
-aes-gcm = "0.11"
-hkdf = "0.13"
+# Notifications to the engineer's phones: the key, the check and the sending (#207)
+wstack-push = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0", features = ["serve"] }
+# A file that is replaced whole or not at all (#206)
+wstack-keep = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
 sha2 = "0.11"
-# The secrets' random bytes; p256 0.14 draws its keys from the OS itself
+# The secrets' random bytes
 rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
-url = "2"
 
 # The page: what kind each file is, how long a browser keeps it, its loader (#201)
-wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.2" }
+wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
 
 # The login: PINs, logins and the guard against guessing
-wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.2", features = ["serve"] }
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0", features = ["serve"] }
 
 [[bin]]
 name = "iem-server"
@@ -112,6 +111,8 @@ tls = ["dep:axum-server", "dep:rcgen", "dep:rustls", "dep:wstack-https"]
 audio = ["dep:bytes", "dep:opus", "dep:wstack-listen"]
 
 [dev-dependencies]
+# A phone that reads what was sent to it
+wstack-push = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0", features = ["phone"] }
 tower = { version = "0.5", features = ["util"] }
 tempfile = "3"
 toml = "0.9"

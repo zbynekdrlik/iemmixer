@@ -194,13 +194,6 @@ function encodeError(page: Page): Promise<string | null> {
 }
 
 test.describe("talkback on the real PC (S7)", () => {
-  // The engineer page subscribes to Web Push; Playwright's browser contexts
-  // are incognito, where Chrome has no Push API: its error and the page's
-  // `[push] …` warnings are expected here.
-  test.use({
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
-
   test("talkback reaches the ENG_MIC meter at -8.4 dB of its input within 0.3 dB during a burst", async ({
     page,
     relay,

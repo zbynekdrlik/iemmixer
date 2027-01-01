@@ -68,13 +68,6 @@ async function noBanner(page: Page): Promise<void> {
 }
 
 test.describe("the tunnel status on the real PC, engineer (S7)", () => {
-  // The engineer page subscribes to Web Push; Playwright's browser contexts
-  // are incognito, where Chrome has no Push API: its error and the page's
-  // `[push] …` warnings are expected here.
-  test.use({
-    allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-  });
-
   test("the engineer's header shows Vonkajší prístup: OK matching /api/tunnel through the real tunnel", async ({
     page,
     relay,

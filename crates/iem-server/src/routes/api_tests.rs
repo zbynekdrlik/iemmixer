@@ -533,19 +533,34 @@ async fn photos_are_read_by_anyone_and_changed_by_their_member_up_to_256_kib() {
     assert!(!state.photo_store.exists("member1"));
 }
 
-/// F21: only the engineer subscribes a device, and only with its endpoint
-/// and both keys.
+/// F21: only the engineer subscribes a device, and only one with its
+/// endpoint and both keys at a push service (#207): the server sends there.
 #[tokio::test]
-async fn push_subscriptions_are_the_engineers_and_need_every_field() {
+async fn push_subscriptions_are_the_engineers_and_a_real_device() {
+    use crate::notify::testing;
     let dir = tempfile::tempdir().unwrap();
-    let (state, app) = app(dir.path());
+    let (mut state, _) = app(dir.path());
     let eng = pass("engineer");
     let m1 = pass("member1");
     let uri = "/api/push/subscribe";
-    let full = r#"{"endpoint":"https://push.example.org/e1","keys":{"p256dh":"k1","auth":"a1"}}"#;
+    let device = testing::device("https://fcm.googleapis.com/fcm/send/e1");
+    let full = serde_json::to_string(&device).unwrap();
 
+    // A server that sends nothing takes no device, and offers no key.
+    let silent = router(state.clone());
+    let (status, json) = call(&silent, Method::POST, uri, Some(&eng), Some(&full)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json["error"], "the server sends no notices");
+    let key = "/api/push/vapid-key";
+    let (_, json) = call(&silent, Method::GET, key, Some(&eng), None).await;
+    assert_eq!(json, serde_json::json!({"key": null}));
+
+    state.push = testing::sender("http://127.0.0.1:9");
+    let app = router(state.clone());
+    let (_, json) = call(&app, Method::GET, key, Some(&eng), None).await;
+    assert_eq!(json["key"], state.push.as_ref().unwrap().public());
     for bearer in [None, Some(m1.as_str())] {
-        let (status, json) = call(&app, Method::POST, uri, bearer, Some(full)).await;
+        let (status, json) = call(&app, Method::POST, uri, bearer, Some(&full)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(json["error"], "engineer access required");
     }
@@ -558,22 +573,19 @@ async fn push_subscriptions_are_the_engineers_and_need_every_field() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{missing}");
         assert_eq!(json["error"], "missing endpoint, p256dh, or auth");
     }
+    let elsewhere = serde_json::to_string(&testing::device("https://push.example.org/e1"));
+    let bad_keys =
+        r#"{"endpoint":"https://fcm.googleapis.com/fcm/send/e1","keys":{"p256dh":"k","auth":"a"}}"#;
+    for unfit in [elsewhere.unwrap().as_str(), bad_keys] {
+        let (status, _) = call(&app, Method::POST, uri, Some(&eng), Some(unfit)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{unfit}");
+    }
     assert!(state.push_store.read().await.all().is_empty());
 
-    let (status, json) = call(&app, Method::POST, uri, Some(&eng), Some(full)).await;
+    let (status, json) = call(&app, Method::POST, uri, Some(&eng), Some(&full)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json, serde_json::json!({"ok": true}));
-    let store = state.push_store.read().await;
-    assert_eq!(store.all().len(), 1);
-    let sub = &store.all()[0];
-    assert_eq!(
-        (
-            sub.endpoint.as_str(),
-            sub.p256dh.as_str(),
-            sub.auth.as_str()
-        ),
-        ("https://push.example.org/e1", "k1", "a1")
-    );
+    assert_eq!(state.push_store.read().await.all(), [device]);
 }
 
 /// F28: the listen and talkback diagnostics are the engineer's.

@@ -72,18 +72,10 @@ web-sys = { version = "0.3", features = [
     "HtmlMediaElement",
     "Notification",
     "NotificationOptions",
-    "NotificationPermission",
     "MediaDevices",
     "MediaStream",
     "MediaStreamConstraints",
     "MediaStreamTrack",
-    # Web Push subscription API (#133)
-    "ServiceWorkerContainer",
-    "ServiceWorkerRegistration",
-    "PushManager",
-    "PushSubscription",
-    "PushSubscriptionOptionsInit",
-    "PushSubscriptionJson",
     # File upload and canvas for photo resize (#16)
     "File",
     "FileList",
@@ -100,18 +92,17 @@ js-sys = "0.3"
 # HTTP requests from WASM
 gloo-net = "0.6"
 # Login, logout and who is in
-wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.2", features = ["page"] }
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0", features = ["page"] }
 # Listening: the player with its limiter, and when it plays; the button is ours
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.2", features = ["play"] }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0", features = ["play"] }
 # The login page, how a level falls and how a control's way is shared
-wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.2", features = ["page"] }
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0", features = ["page"] }
+# The switch of the notifications
+wstack-push = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0", features = ["page"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 futures-channel = "0.3"
 gloo-timers = { version = "0.3", features = ["futures"] }
 gloo-storage = "0.3"
-
-# VAPID key decoding for Web Push (#133)
-base64 = "0.22"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }

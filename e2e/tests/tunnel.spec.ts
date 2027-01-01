@@ -27,13 +27,6 @@ test.use({
   launchOptions: { args: [`--host-resolver-rules=MAP mixer.example.org ${BASE_URL.hostname}`] },
 });
 
-// The engineer page subscribes to Web Push; Playwright's browser contexts
-// are incognito, where Chrome has no Push API: its error and the page's
-// `[push] …` warnings are expected here.
-const ENGINEER_PAGE_CONSOLE = {
-  allowedConsole: [[/^\[push\] /, /does not support the Push API in incognito mode/], { scope: "test" }],
-} as const;
-
 type TunnelStatus = {
   state: "Ok" | "Down";
   ready_connections: number;
@@ -85,8 +78,6 @@ async function openAt(
 }
 
 test.describe("Tunnel status while cloudflared is absent", () => {
-  test.use(ENGINEER_PAGE_CONSOLE);
-
   test("the engineer's indicator shows the state /api/tunnel reports", async ({ page }) => {
     await page.goto("/");
     await appRuns(page);
@@ -132,7 +123,6 @@ test.describe("Tunnel status while cloudflared is absent", () => {
 });
 
 test.describe("Tunnel status with a ready cloudflared", () => {
-  test.use(ENGINEER_PAGE_CONSOLE);
   // The first test waits for the server's next /ready poll (every 30 s).
   test.describe.configure({ mode: "serial", timeout: 90_000 });
 

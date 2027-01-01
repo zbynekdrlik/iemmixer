@@ -53,7 +53,7 @@ The gate is `scripts/iem-pc/iempc_gen3_soak.py` (`.claude/rules/gen3.md`, "The b
   - 0: the whole run, with its final summary written;
   - 1: a run that ended early (its code on stderr), or whose final summary could not be written (`summary-unwritable` on stderr, even after a whole run: without the file the run is no evidence);
   - 2: a usage error (both credentials or neither too).
-  - A failed write before the end never ends the run; the next write tries again. `write_summary` writes `<out>.tmp`, syncs it and renames it over `<out>`, so a reader sees the last whole summary, never a part.
+  - A failed write before the end never ends the run; the next write tries again. `write_summary` replaces `<out>` whole (`wstack_keep::replace`), so a reader sees the last whole summary, never a part.
 - `main.rs` (argv, env and file glue) is excluded from mutation as a whole file (`.cargo/mutants.toml`). Its exit codes are checked by `tests/fake_server/`, which runs the binary; its decisions stay mutated in `lib.rs`, `mint.rs`, `net.rs` and `tally.rs`.
 - **Counting** (`tally.rs`, pure). A listen frame counts only when Opus decodes it to 960 samples per channel (the engine's `FRAME_48K`). Anything else is a decode error, and no frame for the gap clock. The server encodes every tap frame the engine sends, with no silence suppression, so a silent mix still streams frames.
 - **The summary** (`Summary`, `SCHEMA` 1, rewritten every minute and at the end; struct-level `#[serde(default)]`):
