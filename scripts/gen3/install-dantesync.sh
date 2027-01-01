@@ -166,7 +166,8 @@ actual="$(sha256sum "$work/dantesync" | cut -d' ' -f1)"
 [ "$actual" = "$sha256" ] || die "the downloaded $ASSET's sha256 is $actual, not $sha256: nothing was copied"
 chmod 0755 "$work/dantesync"
 cp -- "$config" "$work/config.json"
-# The unit as dsync's install.sh writes it, under the box's name for it; no network target (#212).
+# dsync's unit under the box's name for it: no network target, as its install.sh has it since v2.0.4
+# (#212). Its Type=notify is left out: no unit of the box starts after dantesync.
 cat > "$work/dantesync.service" <<EOF
 [Unit]
 Description=DanteSync PTP Time Sync Service v$semver
