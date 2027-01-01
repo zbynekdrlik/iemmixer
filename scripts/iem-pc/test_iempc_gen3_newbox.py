@@ -384,9 +384,9 @@ class NewBoxTests(Base):
         self.assertNotIn(nb.data.RECEIVE, self.box.commands(NEW))
 
     def test_a_failing_final_verify_fails_the_command(self) -> None:
-        self.box.verify.update({"pass": 0, "journal": 0})
+        self.box.verify.update({"pass": 0, "dante_box": 0})
         self.assertEqual(self.new_box(), 1)
-        self.assertEqual(self.ip.emitted[-1]["gen3_new_box"]["failed"], ["journal"])
+        self.assertEqual(self.ip.emitted[-1]["gen3_new_box"]["failed"], ["dante_box"])
 
     def test_a_backup_replaces_the_running_box(self) -> None:
         nb.run_backup(self.ctx(), self.ip)

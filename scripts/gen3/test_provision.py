@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -21,6 +22,7 @@ import tarfile
 import tempfile
 import tomllib
 import unittest
+import urllib.request
 from pathlib import Path
 
 from test_deploy import expand, roster_people, sudo_lines, template_lines
@@ -59,6 +61,7 @@ if sys.argv[1:] == ["setup"]:
         sys.exit(f"dante-box: boot: after its change still: {nic} has no NAPI thread")
     lib = os.path.join(ROOT, "usr/local/lib/dstack/dante-box")
     fresh = not os.path.isdir(lib)
+    print(f"note: {nic}0 is another card")
     if fresh:
         shutil.copytree(HERE, lib)
         print(f"boot: {nic} has no packet threads (threaded 0, not 1)")
@@ -915,7 +918,9 @@ class ProvisionRootTests(World):
         self.assertEqual(self.steps(self.provisioned())["old-setup"], "unchanged")
 
     def test_a_setup_that_fails_fails_the_run_and_leaves_the_old_one_whole(self) -> None:
-        # The next boot then sets the card's values as before.
+        # The next boot then sets the card's values as before; dante-box may
+        # have enabled its own unit already, and two at once would build the
+        # card's queues over each other: ours goes first (the review of #210).
         self.old_setup()
         r = self.provision(FAKE_BOX_FAILS="1")
         self.assertEqual(r.returncode, 1)
@@ -925,8 +930,15 @@ class ProvisionRootTests(World):
         for rel in OLD_FILES:
             self.assertTrue((self.root / rel).is_file(), rel)
         self.assertEqual(self.db()["units"]["iem-napi.service"]["UnitFileState"], "enabled")
+        order = self.root / "etc/systemd/system/iem-napi.service.d/10-before-dante-box.conf"
+        self.assertEqual(order.read_text(encoding="utf-8"), "[Unit]\nBefore=dstack-box.service\n")
+        writes = self.writes()
+        self.assertLess(writes.index(["systemctl", "daemon-reload"], writes.index([
+            "install", "-D", "-m", "0644", "-o", "root", "-g", "root", "--", "<tmp>",
+            "/etc/systemd/system/iem-napi.service.d/10-before-dante-box.conf"])), writes.index(["dante-box", "setup"]))
+        self.assertEqual(self.steps(self.provisioned())["old-setup"], "changed")
+        self.assertFalse(order.parent.exists())
         # The pin is the drift's word for what is set up: only after it worked.
-        self.assertFalse((self.root / "etc/iemmixer/dante-box.ref").exists())
 
     def test_a_box_serving_the_band_stays_enabled_at_boot(self) -> None:
         # Provisioning the serving box on 2026-11-01 (#72) disabled the engine
@@ -943,6 +955,7 @@ class ProvisionRootTests(World):
     def test_no_site_value_is_printed(self) -> None:
         r = self.provisioned()
         self.assertIn("  boot: <card> has no packet threads", r.stdout)
+        self.assertIn("  note: <card> is another card\n", r.stdout)
         r2 = self.provision()
         for out in (r.stdout + r.stderr, r2.stdout + r2.stderr):
             for value in (NTP, ADMIN, IFACE):
@@ -1116,6 +1129,8 @@ class VerifyTests(World):
         silent = "dante-box check gave no whole answer (exit 1)"
         cases = [
             ("dante_box", box_says(box_silent=True), silent),
+            ("dante_box", lambda: write(self.root / "etc/iemmixer/iem-dante.env", f"IEM_DANTE_IFACE={OTHER}\n"),
+             "dante-box sets another card than the engine's"),
             ("dante_box", box_says(box_ends=True), silent),
             ("dante_box", lambda: shutil.rmtree(self.root / BOX_LIB.lstrip("/")), silent),
             ("units", lambda: (self.root / "etc/systemd/system/iem-alarm@.service").unlink(),
@@ -1453,6 +1468,41 @@ class ProvisionShTests(unittest.TestCase):
         self.assertEqual(BOX_REF.read_text(encoding="utf-8"), f"{tag} {digest}\n")
         self.assertGreaterEqual(tuple(map(int, tag[1:].split("."))), (1, 9, 1))
         self.assertRegex(digest, r"^[0-9a-f]{64}$")
+
+    def test_the_pinned_release_speaks_as_we_read_it(self) -> None:
+        """dstack's real archive at the pin (fetched: a fetch that fails fails
+        this test): its checksum, our settings, and its `check` read by
+        verify. It runs on this computer, which it only reads."""
+        tag, digest = BOX_REF.read_text(encoding="utf-8").split()
+        url = f"https://github.com/zbynekdrlik/dstack/releases/download/{tag}/dante-box-{tag}.tar.gz"
+        with urllib.request.urlopen(url, timeout=60) as r:
+            blob = r.read()
+        self.assertEqual(hashlib.sha256(blob).hexdigest(), digest)
+        with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
+            tar.extractall(self.tmp / "real", filter="data")
+        settings = self.tmp / "box.toml"
+        script = PROVISION.with_name("provision-root.sh").read_text(encoding="utf-8")
+        rendered = script.split('cat > "$work/box.toml" << EOF\n')[1].split("\nEOF\n")[0].split("\n")
+        names = ", ".join(f'"{u}"' for u in STACK)
+        settings.write_text("\n".join(rendered[:-1]).replace("$iface", IFACE).replace("$SERVICE_USER", "iemmixer")
+                            + f"\nprograms = [{names}]\n", encoding="utf-8")
+        # As root it would be the same reading; the tests run as no root.
+        driver = ("import sys; sys.path.insert(0, sys.argv[1]); import runpy; from box import System; "
+                  "System.is_root = lambda self: True; "
+                  "main = runpy.run_path(sys.argv[1] + '/__main__.py')['main']; "
+                  "sys.exit(main(['--settings', sys.argv[2], 'check']))")
+        real = subprocess.run([sys.executable, "-I", "-B", "-c", driver, str(self.tmp / "real/dante-box"), str(settings)],
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(re.findall(r"^(?:ok|FAIL) +(\S+)$", real.stdout, re.M), list(BOX_STEPS), real.stderr)
+        spec = importlib.util.spec_from_file_location("verify_box", VERIFY)
+        verify = importlib.util.module_from_spec(spec)
+        sys.modules["verify_box"] = verify
+        self.addCleanup(sys.modules.pop, "verify_box")
+        spec.loader.exec_module(verify)
+        verify.run = lambda *argv, **kw: real
+        # No card of that name here: a whole answer, and a failure by its name.
+        with self.assertRaisesRegex(verify.Failed, r"^dante-box check: FAIL .*\bboot\b"):
+            verify.check_dante_box(verify.Box())
 
     def test_an_archive_that_is_not_the_pinned_one_refuses_before_anything_is_sent(self) -> None:
         for change, want in (
