@@ -23,8 +23,7 @@
 [Unit]
 Description=iemmixer Gen 3 server and UI (plain HTTP on port 80)
 Documentation=https://github.com/zbynekdrlik/iemmixer/blob/main/.claude/rules/gen3.md
-Wants=network-online.target
-After=network-online.target
+# Never network-online.target (#212): it listens on every address and needs none.
 # A crash loop stays down: a fourth start within ten minutes is refused
 # (manual starts count too; deploy.sh resets the count before its start).
 StartLimitIntervalSec=600

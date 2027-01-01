@@ -18,9 +18,8 @@
 [Unit]
 Description=iemmixer Gen 3: the box's one Dante mDNS process (dstack dmdns)
 Documentation=https://github.com/zbynekdrlik/iemmixer/blob/main/.claude/rules/gen3-new-box.md
-# It reads the box's addresses for its status only at its start (the engine waits for them too).
-Wants=network-online.target
-After=network-online.target
+# Never network-online.target: it waits for a name server that answers, 120 s after
+# a power cut without the router (#212).
 StartLimitIntervalSec=0
 
 [Service]
@@ -28,7 +27,13 @@ Type=exec
 # Ahead of a login on the shared CPU, as the device's own mDNS was (#171).
 Slice=iem.slice
 EnvironmentFile=/etc/iemmixer/dmdns.env
+# The Dante card's name (IEM_DANTE_IFACE=), written by deploy.sh; not there before the first deploy.
+EnvironmentFile=-/etc/iemmixer/iem-dante.env
 Environment=RUST_LOG=info
+# It reads the box's addresses for its status only at its start, so it starts once the Dante
+# card has its IPv4 address, after 60 s all the same. The engine, which starts after it,
+# cannot play without that address either.
+ExecStartPre=-/bin/sh -c '[ -n "$$IEM_DANTE_IFACE" ] || exit 0; for n in $$(seq 300); do ip -4 -o addr show dev "$$IEM_DANTE_IFACE" 2>/dev/null | grep -q inet && exit 0; sleep 0.2; done; exit 1'
 ExecStart=/usr/local/bin/dmdns --api 0.0.0.0:8712 --machine ${IEM_MACHINE}
 # A look at the socket table, never a connect: the hub counts one as a refused link. A hub that
 # ended is not waited for: the engine's own restart would wait with it.
