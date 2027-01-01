@@ -61,7 +61,7 @@ set -euo pipefail
 #   old-setup what our own steps for the same values left before #210 goes
 #             (OLD_UNITS, OLD_FILES), so that no value is set twice. Only
 #             after dante-box succeeded: a run that fails leaves the old
-#             set-up whole for the next boot.
+#             set-up whole for the next boot, where it runs before dstack's.
 #   stack     none of the stack's units enabled (nothing of it starts at
 #             boot).
 #   sudoers   /etc/sudoers.d/iemmixer-gen3 (0440): sudo-lines.txt for the
@@ -87,7 +87,8 @@ SECRETS=/var/lib/iemmixer/site/secrets
 BOX_SETTINGS=/etc/dstack/box.toml
 BOX_PIN=/etc/iemmixer/dante-box.ref
 OLD_UNITS=(iem-napi.service iem-mdns-cap.service)
-OLD_FILES=(/etc/udev/rules.d/60-iemmixer-display.rules /etc/tmpfiles.d/iemmixer-display.conf
+OLD_ORDER=/etc/systemd/system/iem-napi.service.d/10-before-dante-box.conf
+OLD_FILES=("$OLD_ORDER" /etc/udev/rules.d/60-iemmixer-display.rules /etc/tmpfiles.d/iemmixer-display.conf
   /etc/tmpfiles.d/iemmixer-idle.conf /etc/tmpfiles.d/iemmixer-workqueue.conf
   /etc/systemd/journald.conf.d/50-iemmixer.conf /etc/iemmixer/dante-mdns-cap.nft
   /usr/local/lib/iemmixer/napi-priority /usr/local/lib/iemmixer/nic-standard-apply
@@ -508,9 +509,17 @@ step_phase_c() {
 step_dante_box() {
   local out rc=0 card
   put_file 0644 root root "$BOX_SETTINGS" "$work/box.toml"
+  # dante-box enables its boot unit before its last values hold: should this
+  # run end there, the next boot runs both units, and side by side they would
+  # build the card's queues over each other.
+  if [ -e "$R/etc/systemd/system/iem-napi.service" ]; then
+    printf '[Unit]\nBefore=dstack-box.service\n' > "$work/order.conf"
+    put_file 0644 root root "$OLD_ORDER" "$work/order.conf"
+    systemctl daemon-reload
+  fi
   out="$(python3 -I -B "$work/dante-box" setup 2>&1)" || rc=$?
-  for card in "$R"/sys/class/net/*; do
-    card="${card##*/}"
+  # The longest name first: one may begin with another.
+  for card in $(cd "$R/sys/class/net" && printf '%s\n' * | awk '{ print length, $0 }' | sort -rn | cut -d' ' -f2-); do
     [ "$card" = lo ] || out="${out//"$card"/<card>}"
   done
   sed 's/^/  /' <<< "$out"
@@ -538,24 +547,21 @@ step_old_setup() {
     rm -f -- "$R$path"
     changed=1
   done
+  for path in "${OLD_ORDER%/*}" /usr/local/lib/iemmixer; do
+    [ ! -d "$R$path" ] || rmdir --ignore-fail-on-non-empty -- "$R$path"
+  done
 }
 
 step_stack() {
   # Only the retired standalone device. The engine and the server are the
   # deploy's: enabled while the box serves the band, and a reboot must serve.
-  local unit
-  local -a todo=()
-  for unit in iem-dante.service; do
-    unit_states "$unit"
-    if is_enabled; then todo+=("$unit"); fi
-  done
-  [ "${#todo[@]}" -gt 0 ] || return 0
-  systemctl disable "${todo[@]}"
+  local unit=iem-dante.service
+  unit_states "$unit"
+  is_enabled || return 0
+  systemctl disable "$unit"
   changed=1
-  for unit in "${todo[@]}"; do
-    unit_states "$unit"
-    if is_enabled; then die "$unit is still '$file_state' after its disable"; fi
-  done
+  unit_states "$unit"
+  if is_enabled; then die "$unit is still '$file_state' after its disable"; fi
 }
 
 step_sudoers() {

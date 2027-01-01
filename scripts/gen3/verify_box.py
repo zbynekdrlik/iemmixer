@@ -36,7 +36,7 @@ with a fixed reason
   dstack-box.service sets at every boot (packet priority, interrupts, traffic
   limit, NIC standard, idle states, the service user's hold of
   /dev/cpu_dma_latency). Its lines name cards, so only the steps that FAIL
-  are named here.
+  are named here. The card it sets must be the one the deploy gave the engine.
 - mdns_hub: dmdns (dstack's one Dante mDNS process, #179) enabled and active,
   its status on 127.0.0.1:8712 with health ok (or the warning that passes a minute after an
   engine start), no record renamed, and, while the engine runs, `iem-engine` among the apps
@@ -61,12 +61,15 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 
 ROOT = os.environ.get("IEM_VERIFY_ROOT", "")
 SERVICE_USER = "iemmixer"
 STACK = ("iem-engine.service", "iem-server.service", "iem-dante.service")
 UNITS = (*STACK, "dmdns.service")
 DANTE_BOX = ("python3", "-I", "-B", "/usr/local/lib/dstack/dante-box", "check")
+ENVFILE = "/etc/iemmixer/iem-dante.env"
+BOX_SETTINGS = "/etc/dstack/box.toml"
 CREDENTIAL = "/etc/credstore.encrypted/iemmixer-pepper"
 SUDOERS = "/etc/sudoers.d/iemmixer-gen3"
 ALARM = "/etc/systemd/system/iem-alarm@.service"
@@ -243,6 +246,11 @@ def check_dante_box(box: Box) -> None:
     if not steps or r.returncode != int(bool(fails) or due) or r.stderr.strip():
         raise Failed(f"dante-box check gave no whole answer (exit {r.returncode})")
     box.restart_due = due
+    # It judges the card provision named; the engine uses the deploy's.
+    if os.path.isfile(at(ENVFILE)):
+        nic = tomllib.loads(read(BOX_SETTINGS)).get("dante_nic")
+        if f"IEM_DANTE_IFACE={nic}" not in read(ENVFILE).split("\n"):
+            raise Failed("dante-box sets another card than the engine's: provision and deploy got different --iface")
     if fails:
         raise Failed(f"dante-box check: FAIL {', '.join(fails)} (the lines: sudo {' '.join(DANTE_BOX)})")
 
