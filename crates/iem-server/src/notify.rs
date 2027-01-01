@@ -279,6 +279,29 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
+    /// #207: the phone in use is the newest in the list. Devices that are slow
+    /// to answer do not keep its notice waiting.
+    #[tokio::test]
+    async fn slow_devices_do_not_hold_up_the_others() {
+        let app = axum::Router::new().route(
+            "/{n}",
+            axum::routing::post(async || {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                axum::http::StatusCode::CREATED
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let devices: Vec<String> = (0..16).map(|n| format!("{base}/{n}")).collect();
+        let state = server(dir.path(), &devices).await;
+        let begun = std::time::Instant::now();
+        assert_eq!(push_engineers(&state, b"sos").await, 16);
+        let took = begun.elapsed();
+        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+    }
+
     #[tokio::test]
     async fn a_server_alarm_reaches_the_engineers_devices() {
         let (base, seen) = fake_push_service().await;
