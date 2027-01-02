@@ -25,6 +25,9 @@ set -euo pipefail
 #   update, the engine's only listen beside it), when the
 #   box has no python3 (the read back's probe), and when the staged binary's
 #   --version is not the tag's.
+# - v2.0.4 or newer (exit 2 otherwise): the unit does not wait for the network
+#   to be online (#212; that takes 120 s where no name server is set), so
+#   dsync has to wait for its card itself.
 # - The config must be a follower (exit 2 otherwise, values never printed):
 #   ntp_server set (the fleet's NTP master), ntp_server_mode.enabled false,
 #   system.gm_allowlist not empty (the audio network's subnet),
@@ -101,6 +104,9 @@ done
 case "$host" in -*) usage "--host must be an ssh destination, not an option" ;; esac
 [[ "$version" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || usage "--version is not a release tag vX.Y.Z"
 semver="${BASH_REMATCH[1]}"
+# The unit below does not wait for the network (#212), so the program has to.
+[ "$(printf '%s\n' 2.0.4 "$semver" | sort -V | head -n 1)" = 2.0.4 ] ||
+  usage "--version $version: v2.0.4 is the first that waits for its card itself, and the unit does not"
 [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || usage "--sha256 is not 64 lowercase hex digits"
 [ -f "$config" ] || usage "--config is not a file"
 
@@ -160,12 +166,11 @@ actual="$(sha256sum "$work/dantesync" | cut -d' ' -f1)"
 [ "$actual" = "$sha256" ] || die "the downloaded $ASSET's sha256 is $actual, not $sha256: nothing was copied"
 chmod 0755 "$work/dantesync"
 cp -- "$config" "$work/config.json"
-# The unit exactly as dantesync's install.sh writes it.
+# dsync's unit under the box's name for it: no network target, as its install.sh has it since v2.0.4
+# (#212). Its Type=notify is left out: no unit of the box starts after dantesync.
 cat > "$work/dantesync.service" <<EOF
 [Unit]
 Description=DanteSync PTP Time Sync Service v$semver
-After=network-online.target
-Wants=network-online.target
 
 [Service]
 # dsync#241: only programs in this slice may send on the Dante leg.

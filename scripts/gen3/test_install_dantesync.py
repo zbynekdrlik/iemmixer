@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 INSTALL = HERE / "install-dantesync.sh"
 PROBE = HERE / "dantesync_probe.py"
 HOST = "tester@gen3.test"
-TAG = "v1.18.0"
+TAG = "v2.0.4"
 GM = "10.0.0.11"
 STAGE = ".cache/dantesync-install"
 # dantesync's three files, never the folder: a stack unit of a deploy that did
@@ -73,7 +73,7 @@ elif cmd == ".cache/dantesync-install/dantesync --version":
     if not os.access(staged, os.X_OK):
         sys.stderr.write("bash: permission denied\n")
         sys.exit(126)
-    print(env("FAKE_STAGED_VERSION", "dantesync 1.18.0"))
+    print(env("FAKE_STAGED_VERSION", "dantesync 2.0.4"))
 elif cmd.startswith("set -e\n"):
     for line in cmd.splitlines()[1:]:
         if env("FAKE_SUDO_FAILS") and line.startswith("sudo -n "):
@@ -91,7 +91,7 @@ elif cmd.startswith("sha256sum "):
     data = open(os.path.join(root, path.lstrip("/")), "rb").read()
     print(env("FAKE_SHA", hashlib.sha256(data).hexdigest()) + "  " + path)
 elif cmd == "/usr/local/bin/dantesync --version":
-    print(env("FAKE_VERSION", "dantesync 1.18.0"))
+    print(env("FAKE_VERSION", "dantesync 2.0.4"))
 elif cmd == "systemctl is-active dantesync":
     state = env("FAKE_ACTIVE", "active")
     print(state)
@@ -132,9 +132,7 @@ for src in sources:
 '''
 
 UNIT = """[Unit]
-Description=DanteSync PTP Time Sync Service v1.18.0
-After=network-online.target
-Wants=network-online.target
+Description=DanteSync PTP Time Sync Service v2.0.4
 
 [Service]
 # dsync#241: only programs in this slice may send on the Dante leg.
@@ -267,7 +265,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((self.box / "probe.stdin").read_bytes(), PROBE.read_bytes())
         self.assertTrue(all("BatchMode=yes" in c for c in self.calls()))
         last = r.stdout.strip().splitlines()[-1]
-        self.assertIn("dantesync 1.18.0", last)
+        self.assertIn("dantesync 2.0.4", last)
         self.assertIn(f"sha256 {self.sha}", last)
         self.assertIn("dantesync active", last)
         self.assertIn(PROBE_OK, last)
@@ -404,10 +402,20 @@ class InstallTests(unittest.TestCase):
         self.assertIn("the download of dsync-linux-amd64 v9.9.9 failed", r.stderr)
         self.assertEqual(self.calls(), [])
 
+    def test_a_dsync_that_needs_the_network_s_wait_is_refused(self) -> None:
+        # The unit does not wait for the network, so the program must (#212).
+        for old in ("v2.0.3", "v1.25.0"):
+            r = self.install(args=["--host", HOST, "--version", old, "--sha256", self.sha, "--config", str(self.config)])
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("2.0.4 is the first that waits for its card itself", r.stderr)
+        self.assertEqual(self.calls(), [])
+        r = self.install(args=["--host", HOST, "--version", "v2.0.10", "--sha256", self.sha, "--config", str(self.config)])
+        self.assertIn("the download of dsync-linux-amd64 v2.0.10 failed", r.stderr)
+
     def test_a_staged_binary_of_another_version_is_never_installed(self) -> None:
-        r = self.install(FAKE_STAGED_VERSION="dantesync 1.17.2")
+        r = self.install(FAKE_STAGED_VERSION="dantesync 2.0.3")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("says 'dantesync 1.17.2', not 1.18.0: nothing installed", r.stderr)
+        self.assertIn("says 'dantesync 2.0.3', not 2.0.4: nothing installed", r.stderr)
         self.assert_nothing_installed()
 
     def test_a_missing_extension_fails_the_read_back_and_nothing_follows(self) -> None:
@@ -470,9 +478,9 @@ class InstallTests(unittest.TestCase):
         r = self.install(FAKE_SHA="f" * 64)
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"sha256 is {'f' * 64}, not {self.sha}", r.stderr)
-        r = self.install(FAKE_VERSION="dantesync 1.18.1")
+        r = self.install(FAKE_VERSION="dantesync 2.0.5")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("said 'dantesync 1.18.1', not 1.18.0", r.stderr)
+        self.assertIn("said 'dantesync 2.0.5', not 2.0.4", r.stderr)
 
     def test_a_refused_sudo_stops_before_the_read_back(self) -> None:
         r = self.install(FAKE_SUDO_FAILS="1")
@@ -500,7 +508,7 @@ class InstallTests(unittest.TestCase):
             (full + ["--host"], "--host needs a value"),
             (with_value("--host", "-oProxyCommand=true"), "not an option"),
             (with_value("--version", "latest"), "not a release tag"),
-            (with_value("--version", "1.18.0"), "not a release tag"),
+            (with_value("--version", "2.0.4"), "not a release tag"),
             (with_value("--sha256", self.sha.upper()), "64 lowercase hex"),
             (with_value("--config", str(self.tmp / "missing.json")), "--config is not a file"),
         ]
